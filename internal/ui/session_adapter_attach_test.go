@@ -328,6 +328,17 @@ func TestReplyCopiedMsgReports(t *testing.T) {
 	}
 }
 
+func TestValueCopiedMsgReportsDone(t *testing.T) {
+	t.Parallel()
+	m := buildModel(t)
+	if _, cmd := m.Update(valueCopiedMsg{notice: "copied the name of alpha"}); cmd != nil {
+		t.Fatal("a finished copy should not queue more work")
+	}
+	if m.errBar.done != "copied the name of alpha" {
+		t.Fatalf("errBar = %q done = %q", m.errBar.text, m.errBar.done)
+	}
+}
+
 // A copy the pane could not bound, and a pane no reply can be read from,
 // both name the tool behind the caveat and read as warnings rather than
 // as outcomes or failures.

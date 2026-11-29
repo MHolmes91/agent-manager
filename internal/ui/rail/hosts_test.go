@@ -259,8 +259,8 @@ func TestConnectionMenusOfferOnlyRemoteActions(t *testing.T) {
 		t.Errorf("M in the remote session menu = %+v", decision.Intent)
 	}
 	// The host archives, revives and moves agents only.
-	if got := labels(Selection{Kind: SessionRow, SessionID: "shell", Group: "ops", Host: "box"}); !slices.Equal(got, []string{"Attach", "Rename", "Kill"}) {
-		t.Errorf("remote terminal menu = %v, want Attach, Rename and Kill", got)
+	if got := labels(Selection{Kind: SessionRow, SessionID: "shell", Group: "ops", Host: "box"}); !slices.Equal(got, []string{"Attach", "Copy…", "Rename", "Kill"}) {
+		t.Errorf("remote terminal menu = %v, want Attach, Copy…, Rename and Kill", got)
 	}
 	if got := labels(Selection{Kind: GroupRow}); !slices.Contains(got, "New connection") {
 		t.Errorf("root menu = %v, want New connection", got)
@@ -269,18 +269,18 @@ func TestConnectionMenusOfferOnlyRemoteActions(t *testing.T) {
 		t.Errorf("remote group menu = %v, want Rename and Delete", got)
 	}
 	model.Reconcile(Snapshot{Hosts: []Host{{Name: "box", State: HostOnline, Sessions: []Session{{ID: "far", Name: "far", Tool: "claude", Status: "dead"}}}}})
-	if got := labels(Selection{Kind: SessionRow, SessionID: "far", Host: "box"}); !slices.Equal(got, []string{"Rename", "Move to group", "Revive", "Archive", "Delete"}) {
-		t.Errorf("dead remote session menu = %v, want Rename, Move to group, Revive, Archive and Delete", got)
+	if got := labels(Selection{Kind: SessionRow, SessionID: "far", Host: "box"}); !slices.Equal(got, []string{"Rename", "Move to group", "Copy…", "Revive", "Archive", "Delete"}) {
+		t.Errorf("dead remote session menu = %v, want Rename, Move to group, Copy…, Revive, Archive and Delete", got)
 	}
 	model.SetArchived(true)
 	model.Reconcile(Snapshot{Hosts: []Host{{Name: "box", State: HostOnline, Sessions: []Session{{ID: "far", Name: "far", Tool: "claude", Status: "dead", Archived: true}}}}})
-	if got := labels(Selection{Kind: SessionRow, SessionID: "far", Host: "box"}); !slices.Equal(got, []string{"Rename", "Move to group", "Restore", "Delete"}) {
-		t.Errorf("archived remote session menu = %v, want Rename, Move to group, Restore and Delete", got)
+	if got := labels(Selection{Kind: SessionRow, SessionID: "far", Host: "box"}); !slices.Equal(got, []string{"Rename", "Move to group", "Copy…", "Restore", "Delete"}) {
+		t.Errorf("archived remote session menu = %v, want Rename, Move to group, Copy…, Restore and Delete", got)
 	}
 	model.SetArchived(false)
 	model.Reconcile(Snapshot{Hosts: []Host{{Name: "box", State: HostOnline, Sessions: []Session{{ID: "far", Name: "far", Tool: "terminal", IsShell: true, Status: "dead"}}}}})
-	if got := labels(Selection{Kind: SessionRow, SessionID: "far", Host: "box"}); !slices.Equal(got, []string{"Rename", "Kill"}) {
-		t.Errorf("dead remote terminal menu = %v, want Rename and Kill", got)
+	if got := labels(Selection{Kind: SessionRow, SessionID: "far", Host: "box"}); !slices.Equal(got, []string{"Rename", "Copy…", "Kill"}) {
+		t.Errorf("dead remote terminal menu = %v, want Rename, Copy… and Kill", got)
 	}
 	// The archived view deletes only a group's archived rows, which the
 	// host has no call for.

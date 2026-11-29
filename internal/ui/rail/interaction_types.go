@@ -45,6 +45,10 @@ type menuItem struct {
 	label  string
 	action ActionKind
 	danger bool
+	// key is the entry's own letter, taken before the list keys, for a
+	// menu whose entries have no list key of their own.
+	key  string
+	copy Copy
 }
 
 type rowMenu struct {
@@ -59,6 +63,8 @@ type rowMenu struct {
 	items            []menuItem
 	index            int
 	anchorX, anchorY int
+	// atRow places the menu beside its row, for one a key opened.
+	atRow bool
 }
 
 type ActionKind uint8
@@ -93,11 +99,20 @@ const (
 	OpenReview
 	CancelEnd
 	NewConnection
+	CopyMenu
+	CopyValue
 )
 
 type Intent struct {
 	Kind   ActionKind
 	Target Selection
+	Copy   Copy
+}
+
+// Copy is the value a CopyValue intent puts on the clipboard, with what it
+// is and whose, for the confirmation.
+type Copy struct {
+	What, Value, Session string
 }
 
 type MutationKind uint8

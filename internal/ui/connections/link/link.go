@@ -107,6 +107,7 @@ func (s *State) RailHosts() []uirail.Host {
 			host.Sessions = append(host.Sessions, uirail.Session{
 				ID: sess.ID, Name: sess.Name, Tool: sess.Tool, Cwd: sess.Directory,
 				Group: sess.Group, Status: sess.Status, Archived: sess.Archived,
+				Branch: sess.Branch, AgentSessionID: sess.AgentSessionID,
 			})
 		}
 		for _, term := range state.Terminals {
@@ -136,6 +137,7 @@ func Facts(state remote.HostState) uiconnections.Host {
 		host.Sessions = append(host.Sessions, uiconnections.Session{
 			ID: sess.ID, Name: sess.Name, Tool: sess.Tool, Directory: sess.Directory,
 			Group: sess.Group, Status: sess.Status, Archived: sess.Archived,
+			Branch: sess.Branch, AgentSessionID: sess.AgentSessionID,
 		})
 	}
 	for _, term := range state.Snapshot.Terminals {

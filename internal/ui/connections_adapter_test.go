@@ -118,6 +118,20 @@ func TestRemoteActionsAlreadyInPlaceDoNothing(t *testing.T) {
 	}
 }
 
+// A copy menu value on a remote row is already in the rail, so it goes to
+// this machine's clipboard with no call to the host.
+func TestRemoteCopyValueMakesNoCall(t *testing.T) {
+	fake := &fakeSSH{}
+	m := connectedModel(t, fake)
+	intent := uirail.Intent{Kind: uirail.CopyValue, Target: boxSession("s1"), Copy: uirail.Copy{What: "name", Value: "api", Session: "api"}}
+	if _, cmd := m.runRailIntent(intent); cmd == nil || !m.remoteIdle() || m.errBar.text != "" {
+		t.Fatalf("copy on a remote row: cmd=%v idle=%v status=%q", cmd != nil, m.remoteIdle(), m.errBar.text)
+	}
+	if calls := fake.taken(); len(calls) != 0 {
+		t.Fatalf("calls = %q, want none", calls)
+	}
+}
+
 func TestUnsupportedRemoteActionsAreRefusedWithoutIO(t *testing.T) {
 	refused := map[uirail.ActionKind]string{
 		uirail.Restart: "restart", uirail.Fork: "fork", uirail.OpenReview: "review",

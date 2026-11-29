@@ -99,7 +99,8 @@ func (m Model) RowLegend(ctx LegendContext) Legend {
 	if session.IsShell {
 		// A shell has no conversation, so the keys that would prompt,
 		// review or fork one are left off rather than offered and refused.
-		title, leads, hint, conversation = "Shell", nil, "", nil
+		// Its copy menu still holds its name, id and directory.
+		title, leads, hint, conversation = "Shell", nil, "", conversation[:1]
 	}
 	pairs := [][2]string{{k(keybind.Open), enterHint}, {k(keybind.Attach), attachHint}}
 	if !ctx.MouseDisabled {

@@ -494,6 +494,9 @@ type replyCopiedMsg struct {
 	unbounded  bool
 }
 
+// valueCopiedMsg reports a copy menu value on the clipboard.
+type valueCopiedMsg struct{ notice string }
+
 type attachDoneMsg struct {
 	sessID string
 	err    error
@@ -511,6 +514,10 @@ func (m *Model) routeSessionMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		default:
 			m.reportErr(notice)
 		}
+		return routed(m, nil)
+
+	case valueCopiedMsg:
+		m.reportDone(msg.notice)
 		return routed(m, nil)
 
 	case uiinstall.CopiedMsg:

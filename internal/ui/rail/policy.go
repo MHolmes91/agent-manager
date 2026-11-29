@@ -245,7 +245,7 @@ func (m *Model) action(action string, ctx KeyContext) Decision {
 	case keybind.Prompt:
 		return m.intent(Prompt)
 	case keybind.CopyReply:
-		return m.intent(CopyReply)
+		return m.openCopyMenu(m.cursor, 0, 0, true)
 	case keybind.CancelEnd:
 		return m.intent(CancelEnd)
 	case keybind.FoldAll:

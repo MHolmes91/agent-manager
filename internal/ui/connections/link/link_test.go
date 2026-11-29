@@ -172,6 +172,18 @@ func TestRailHostsNameTheTrouble(t *testing.T) {
 	}
 }
 
+// A remote row's copy menu offers the branch and conversation id the host
+// reported.
+func TestRailHostsCarryTheCopyMenuValues(t *testing.T) {
+	state := listedState(t, &ssh{})
+	state.Refreshed("box", state.Gen(), Facts(remote.HostState{OK: true, Snapshot: sessioncmd.Snapshot{
+		Sessions: []sessioncmd.Session{{ID: "s1", Name: "api", Branch: "am/api", AgentSessionID: "conv-1"}},
+	}}))
+	if got := state.RailHosts()[0].Sessions[0]; got.Branch != "am/api" || got.AgentSessionID != "conv-1" {
+		t.Fatalf("rail session = %+v", got)
+	}
+}
+
 func TestPreviewReadsTheTrackedRowAndDropsAStaleRead(t *testing.T) {
 	fake := &ssh{screen: "building api"}
 	state := listedState(t, fake)
