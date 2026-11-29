@@ -157,12 +157,12 @@ func (r renderer) renderConnection(row treeRow, selected bool, width int, pad, b
 	if r.model.rowFolded(row) {
 		marker = r.glyphs().GroupClosedGlyph
 	}
-	tint := lipgloss.Color(r.ctx.Theme.Remote)
+	tint := colorOf(r.ctx.Theme.Remote)
 	nameStyle := lipgloss.NewStyle().Foreground(tint).Bold(true)
 	if selected {
-		nameStyle = nameStyle.Foreground(lipgloss.Color(r.ctx.Theme.Bright))
+		nameStyle = nameStyle.Foreground(colorOf(r.ctx.Theme.Bright))
 	}
-	label := lipgloss.NewStyle().Foreground(lipgloss.Color(r.ctx.Theme.Bg)).Background(tint).Bold(true).Render(" ssh ")
+	label := lipgloss.NewStyle().Foreground(colorOf(r.ctx.Theme.Bg)).Background(tint).Bold(true).Render(" ssh ")
 	head := pad + r.palette.subtle.Render(marker) + " " + r.palette.highlight(row.host, r.model.search, nameStyle) + " " + label
 	host, _ := r.model.host(row.host)
 	var meta string

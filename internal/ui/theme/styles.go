@@ -2,6 +2,8 @@ package theme
 
 import (
 	"strconv"
+	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/charmbracelet/lipgloss"
@@ -131,6 +133,41 @@ func completeColor(hex string) lipgloss.CompleteColor {
 		ANSI256:   strconv.Itoa(int(indexed)),
 		ANSI:      strconv.Itoa(int(basic)),
 	}
+}
+
+// completeColors keeps what CompleteColor resolved. A palette and the tones
+// mixed from it are a few dozen values; the cap only bounds a caller that
+// feeds it colors from somewhere else.
+var completeColors = struct {
+	sync.RWMutex
+	byHex map[string]lipgloss.CompleteColor
+}{byHex: map[string]lipgloss.CompleteColor{}}
+
+const completeColorCap = 1024
+
+// CompleteColor is hex as a color whose indexed forms are already worked
+// out, for a style built while a frame renders. A style holding a plain
+// lipgloss.Color searches the 256-color cube again for every segment it
+// paints on a terminal without truecolor. A value that is not a hex color
+// passes through, so it renders as lipgloss.Color would have rendered it.
+func CompleteColor(hex string) lipgloss.CompleteColor {
+	if !strings.HasPrefix(hex, "#") {
+		return lipgloss.CompleteColor{TrueColor: hex, ANSI256: hex, ANSI: hex}
+	}
+	completeColors.RLock()
+	color, resolved := completeColors.byHex[hex]
+	completeColors.RUnlock()
+	if resolved {
+		return color
+	}
+	color = completeColor(hex)
+	completeColors.Lock()
+	if len(completeColors.byHex) >= completeColorCap {
+		clear(completeColors.byHex)
+	}
+	completeColors.byHex[hex] = color
+	completeColors.Unlock()
+	return color
 }
 
 // Current is the live token set; renderers that need a raw SGR sequence
