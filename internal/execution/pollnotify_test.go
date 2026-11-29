@@ -84,6 +84,17 @@ func TestNotificationHooksFollowTheBannerTriggerWhateverTheBannerSetting(t *test
 	createSessionOn(t, m, "needy", "claude-hooked", t.TempDir())
 	sess := m.sessionRows()[0]
 	waitForPane(t, m, sess.ID, "Enter to confirm")
+	// waitForPane can return on the tty echo; cat's copy must land before the
+	// reset below, or it redraws the dialog over the working step
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		pane, _ := m.tmux.CapturePane(sess.ID)
+		if strings.Count(pane, "Enter to confirm") >= 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("cat never printed its copy of the dialog line: %q", pane)
+		}
+	}
 
 	configDir := t.TempDir()
 	notified := filepath.Join(configDir, "notified")
