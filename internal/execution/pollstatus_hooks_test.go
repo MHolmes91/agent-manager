@@ -142,6 +142,29 @@ func TestHookWaitingYieldsOnceTheDialogIsDismissed(t *testing.T) {
 	}
 }
 
+// An MCP server's elicitation form fires Notification and waits on the
+// user like a permission ask, so its waiting holds while the form is open.
+func TestHookWaitingHoldsOverAnMCPElicitation(t *testing.T) {
+	m := buildModel(t)
+	defaultEngine(t, m)
+	m.poller.statusSources["claude"] = hooks.StatusSourceClaude
+	sess := store.Session{ID: "hooked-elicit", Tool: "claude", Status: status.Waiting}
+	writeHookStatus(t, m, sess.ID, status.Waiting)
+
+	// real captures, Claude Code 2.1.332
+	turn := "❯ Call the mcp__elicit__ask_name tool once, then reply with what it returned.\n● Calling elicit · 15s…\n────\n" +
+		"  MCP server “elicit” requests your input\n  What name should I use?\n"
+	for name, pane := range map[string]string{
+		"text field": turn + "  ❯ * Name: Type something…\n    Accept    Decline\n" +
+			"  Esc to cancel · ↑/↓ to navigate · Backspace to unset",
+		"accept button": turn + "    * Name: not set\n  ❯ Accept    Decline\n  Esc to cancel · ↑/↓ to navigate",
+	} {
+		if got := deriveStatus(t, m, sess, pane, true); got != status.Waiting {
+			t.Fatalf("elicitation form, %s = %q, want waiting", name, got)
+		}
+	}
+}
+
 // Esc before the Notification hook fires, or during a running turn, leaves
 // the hook at working: no Stop follows. The user cut the turn short, so
 // it reads idle, with or without a band row the rules cannot read.
