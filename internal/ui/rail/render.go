@@ -16,6 +16,10 @@ type renderer struct {
 	palette  palette
 	previous Frame
 	frame    Frame
+	// listed is each host's listed sessions, read once a frame: every group
+	// row counts its subtree out of them, and the listing walks every
+	// stored session.
+	listed map[string][]Session
 }
 
 func (m Model) Render(ctx RenderContext, previous Frame) Frame {
@@ -324,7 +328,7 @@ func (r renderer) menuButton(selected bool, background string) string {
 	return paint(" "+style.Render(MenuGlyph), menuButtonWidth, background)
 }
 
-func (r renderer) renderTreeRow(row treeRow, selected bool, width, index int, background string) renderedTreeRow {
+func (r *renderer) renderTreeRow(row treeRow, selected bool, width, index int, background string) renderedTreeRow {
 	pad := strings.Repeat(" ", railInset)
 	guides := r.treeGuidesAt(index)
 	trail := r.treeGuideTrail(index)
@@ -565,7 +569,7 @@ func (r renderer) replyCell(session Session, quiet lipgloss.Style, room int) str
 	return r.palette.subtle.Render(r.glyphs().ReplyGlyph+" ") + style.Render(line)
 }
 
-func (r renderer) renderGroup(row treeRow, selected bool, width int, pad, guides, background string) renderedTreeRow {
+func (r *renderer) renderGroup(row treeRow, selected bool, width int, pad, guides, background string) renderedTreeRow {
 	marker := r.groupGlyph(row)
 	nameStyle := lipgloss.NewStyle().Foreground(lipgloss.Color(r.ctx.Theme.Accent2)).Bold(true)
 	name := presentation.EscapeControlsInline(BaseName(row.group))
@@ -590,9 +594,9 @@ func (r renderer) renderGroup(row treeRow, selected bool, width int, pad, guides
 
 // groupStatusGlyphs counts the agents in group's subtree; a whole host
 // counts every agent on it, where the local root counts only its own.
-func (r renderer) groupStatusGlyphs(host, group string, whole bool) string {
+func (r *renderer) groupStatusGlyphs(host, group string, whole bool) string {
 	counts := map[string]int{}
-	for _, session := range r.model.listed(host, r.model.sessionsOf(host)) {
+	for _, session := range r.listedOn(host) {
 		if !session.IsShell && (whole || InGroupSubtree(session.Group, group)) {
 			counts[session.Status]++
 		}
@@ -606,6 +610,18 @@ func (r renderer) groupStatusGlyphs(host, group string, whole bool) string {
 			Render(fmt.Sprintf("%s %d", r.glyphs().StatusGlyph(state), counts[state])))
 	}
 	return strings.Join(parts, r.palette.subtle.Render("  "))
+}
+
+func (r *renderer) listedOn(host string) []Session {
+	sessions, read := r.listed[host]
+	if !read {
+		sessions = r.model.listed(host, r.model.sessionsOf(host))
+		if r.listed == nil {
+			r.listed = map[string][]Session{}
+		}
+		r.listed[host] = sessions
+	}
+	return sessions
 }
 
 func (r renderer) glyphs() presentation.GlyphSet { return presentation.GlyphsFor(r.ctx.GlyphMode) }

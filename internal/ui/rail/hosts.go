@@ -152,7 +152,7 @@ func RemoteRefusal(action string) string {
 	return action + " isn't available on SSH connections yet"
 }
 
-func (r renderer) renderConnection(row treeRow, selected bool, width int, pad, background string) renderedTreeRow {
+func (r *renderer) renderConnection(row treeRow, selected bool, width int, pad, background string) renderedTreeRow {
 	marker := r.glyphs().GroupOpenGlyph
 	if r.model.rowFolded(row) {
 		marker = r.glyphs().GroupClosedGlyph
