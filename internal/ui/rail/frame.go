@@ -123,15 +123,15 @@ type palette struct {
 func newPalette(theme Theme) palette {
 	return palette{
 		theme:       theme,
-		section:     lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color(theme.Accent)),
-		muted:       lipgloss.NewStyle().Foreground(lipgloss.Color(theme.Dim)),
-		subtle:      lipgloss.NewStyle().Foreground(lipgloss.Color(theme.Subtle)),
-		value:       lipgloss.NewStyle().Foreground(lipgloss.Color(theme.Text)),
-		key:         lipgloss.NewStyle().Foreground(lipgloss.Color(theme.Accent)).Bold(true),
-		searchMatch: lipgloss.NewStyle().Foreground(lipgloss.Color(theme.Bg)).Background(lipgloss.Color(theme.Accent)),
-		scopeBadge:  lipgloss.NewStyle().Foreground(lipgloss.Color(theme.Bg)).Background(lipgloss.Color(theme.Accent2)).Bold(true).Padding(0, 1),
-		focusBadge:  lipgloss.NewStyle().Foreground(lipgloss.Color(theme.Bg)).Background(lipgloss.Color(theme.Accent)).Bold(true),
-		inboxBadge:  lipgloss.NewStyle().Foreground(lipgloss.Color(theme.Accent)).Bold(true),
+		section:     lipgloss.NewStyle().Bold(true).Foreground(colorOf(theme.Accent)),
+		muted:       lipgloss.NewStyle().Foreground(colorOf(theme.Dim)),
+		subtle:      lipgloss.NewStyle().Foreground(colorOf(theme.Subtle)),
+		value:       lipgloss.NewStyle().Foreground(colorOf(theme.Text)),
+		key:         lipgloss.NewStyle().Foreground(colorOf(theme.Accent)).Bold(true),
+		searchMatch: lipgloss.NewStyle().Foreground(colorOf(theme.Bg)).Background(colorOf(theme.Accent)),
+		scopeBadge:  lipgloss.NewStyle().Foreground(colorOf(theme.Bg)).Background(colorOf(theme.Accent2)).Bold(true).Padding(0, 1),
+		focusBadge:  lipgloss.NewStyle().Foreground(colorOf(theme.Bg)).Background(colorOf(theme.Accent)).Bold(true),
+		inboxBadge:  lipgloss.NewStyle().Foreground(colorOf(theme.Accent)).Bold(true),
 	}
 }
 
@@ -142,20 +142,28 @@ func (p palette) lifted() string      { return mix(p.theme.Surface, p.theme.Acce
 func (p palette) drop() string        { return mix(p.theme.Surface, p.theme.Accent2, 0.3) }
 func (p palette) restingMark() string { return mix(p.theme.Bg, p.theme.Text, 0.3) }
 
-func (p palette) statusColor(state string) lipgloss.Color {
+func (p palette) statusColor(state string) lipgloss.TerminalColor {
+	return colorOf(p.statusHex(state))
+}
+
+func (p palette) statusHex(state string) string {
 	switch state {
 	case "working", "starting":
-		return lipgloss.Color(p.theme.Working)
+		return p.theme.Working
 	case "waiting":
-		return lipgloss.Color(p.theme.Waiting)
+		return p.theme.Waiting
 	case "finished":
-		return lipgloss.Color(p.theme.Finished)
+		return p.theme.Finished
 	case "errored", "dead":
-		return lipgloss.Color(p.theme.Errored)
+		return p.theme.Errored
 	default:
-		return lipgloss.Color(p.theme.Idle)
+		return p.theme.Idle
 	}
 }
+
+// colorOf is a token as a color the rail can paint without converting it
+// again: these styles are built while a frame renders, once per row.
+func colorOf(hex string) lipgloss.TerminalColor { return theme.CompleteColor(hex) }
 
 func statusLabel(state string) string {
 	if state == "starting" {

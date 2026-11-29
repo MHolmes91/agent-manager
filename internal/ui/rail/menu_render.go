@@ -46,7 +46,7 @@ func (r renderer) renderMenu() []string {
 	}
 	width := min(need, menuMaxWidth, max(r.ctx.TerminalWidth, menuMinWidth))
 	inner := width - menuChrome
-	border := lipgloss.NewStyle().Foreground(lipgloss.Color(r.ctx.Theme.Border))
+	border := lipgloss.NewStyle().Foreground(colorOf(r.ctx.Theme.Border))
 	edge := border.Render("│")
 	background := mix(r.ctx.Theme.Bg, r.ctx.Theme.Surface, 0.35)
 	title := ansi.Truncate(r.model.menu.title, max(width-8, 1), "…")
@@ -60,15 +60,15 @@ func (r renderer) renderMenu() []string {
 		gap := strings.Repeat(" ", max(inner-ansi.StringWidth(item.label)-ansi.StringWidth(glyph), 1))
 		var line string
 		if i == r.model.menu.index {
-			ink := lipgloss.NewStyle().Foreground(lipgloss.Color(r.ctx.Theme.Bg)).Background(lipgloss.Color(r.ctx.Theme.Accent)).Bold(true)
+			ink := lipgloss.NewStyle().Foreground(colorOf(r.ctx.Theme.Bg)).Background(colorOf(r.ctx.Theme.Accent)).Bold(true)
 			if item.danger {
-				ink = ink.Background(lipgloss.Color(r.ctx.Theme.Errored))
+				ink = ink.Background(colorOf(r.ctx.Theme.Errored))
 			}
 			line = ink.Render(" " + item.label + gap + glyph + " ")
 		} else {
-			ink := lipgloss.NewStyle().Foreground(lipgloss.Color(r.ctx.Theme.Text))
+			ink := lipgloss.NewStyle().Foreground(colorOf(r.ctx.Theme.Text))
 			if item.danger {
-				ink = ink.Foreground(lipgloss.Color(r.ctx.Theme.Errored))
+				ink = ink.Foreground(colorOf(r.ctx.Theme.Errored))
 			}
 			line = " " + ink.Render(item.label) + gap + r.palette.subtle.Render(glyph) + " "
 		}
