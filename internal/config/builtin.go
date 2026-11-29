@@ -99,8 +99,9 @@ rules = [
   # a numbered selected option nor always a footer
   { state = "waiting", pattern = "(?m)^←  .*✔ Submit  →" },
   # an MCP server's elicitation form keeps this header while its footer
-  # changes with the focused row
-  { state = "waiting", pattern = "(?m)^  MCP server “[^”\\n]+” requests your input" },
+  # changes with the focused row; it indents two columns like a quote, so
+  # the form's top border at column 0, which no message draws, marks it live
+  { state = "waiting", pattern = "(?m)^[─q]{4,}.*\\n  MCP server “[^”\\n]+” requests your input" },
   # spinner row of an active turn, any duration format:
   # "✳ Drizzling… (6s · thinking)" / "✽ Zigzagging… (3m 18s · ↓ 1.4k tokens)"
   { state = "working", pattern = "(?m)^[✻✳✶✽✢·✦✧+*] \\S+… \\(" },

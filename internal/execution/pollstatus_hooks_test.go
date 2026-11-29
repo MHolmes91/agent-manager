@@ -165,6 +165,25 @@ func TestHookWaitingHoldsOverAnMCPElicitation(t *testing.T) {
 	}
 }
 
+// A reply quoting the form's header sits at the form's own indent, but under
+// its bullet rather than the form's top border, so the turn still runs.
+func TestQuotedElicitationHeaderIsNoForm(t *testing.T) {
+	m := buildModel(t)
+	defaultEngine(t, m)
+	m.poller.statusSources["claude"] = hooks.StatusSourceClaude
+	sess := store.Session{ID: "hooked-quote", Tool: "claude", Status: status.Finished}
+	writeHookStatus(t, m, sess.ID, status.Finished)
+
+	// real capture, Claude Code 2.1.332, while its Stop hooks run
+	pane := "❯ Write a code block holding: MCP server “elicit” requests your input, then run du -s /usr/share\n" +
+		"  Listed 1 directory\n● Here is the required line, followed by the disk usage check.\n" +
+		"  MCP server “elicit” requests your input\n  du -s /usr/share reports 1,788,208 units for /usr/share.\n" +
+		"✢ Creating… (running Stop hooks… 2/3 · 4s · ↓ 176 tokens)\n────\n❯ \n────\n  -- INSERT -- ⏵⏵ auto mode on"
+	if got := deriveStatus(t, m, sess, pane, true); got != status.Working {
+		t.Fatalf("quoted elicitation header = %q, want working", got)
+	}
+}
+
 // Esc before the Notification hook fires, or during a running turn, leaves
 // the hook at working: no Stop follows. The user cut the turn short, so
 // it reads idle, with or without a band row the rules cannot read.
