@@ -53,6 +53,18 @@ func Paint(s string, width int, bg string) string {
 	if bg == "" {
 		return Plain(s, width)
 	}
+	// The fill is the profile's sequence for bg, so the profile is part of
+	// what a painted line is.
+	key := paintedKey{line: s, width: width, bg: bg, profile: int(lipgloss.ColorProfile())}
+	if painted, kept := paintedLines.Get(key); kept {
+		return painted
+	}
+	painted := paint(s, width, bg)
+	paintedLines.Put(key, painted)
+	return painted
+}
+
+func paint(s string, width int, bg string) string {
 	w := ansi.StringWidth(s)
 	if w > width {
 		s = ansi.Truncate(s, width, "…")
@@ -68,6 +80,16 @@ func Paint(s string, width int, bg string) string {
 // Captured agent output is drawn this way so a session's CLI looks exactly
 // as it does inside the session.
 func Plain(s string, width int) string {
+	key := paintedKey{line: s, width: width}
+	if padded, kept := plainLines.Get(key); kept {
+		return padded
+	}
+	padded := plain(s, width)
+	plainLines.Put(key, padded)
+	return padded
+}
+
+func plain(s string, width int) string {
 	w := ansi.StringWidth(s)
 	if w > width {
 		s = ansi.Truncate(s, width, "")
@@ -89,10 +111,36 @@ func FillBackdrop(frame string, width int, backgroundHex, foregroundHex string) 
 	defer ansi.PutParser(parser)
 	lines := strings.Split(frame, "\n")
 	for i, line := range lines {
-		lines[i] = fillBackdropLine(line, width, fill, ink, parser)
+		key := filledKey{line: line, width: width, fill: fill, ink: ink}
+		filled, kept := filledLines.Get(key)
+		if !kept {
+			filled = fillBackdropLine(line, width, fill, ink, parser)
+			filledLines.Put(key, filled)
+		}
+		lines[i] = filled
 	}
 	return strings.Join(lines, "\n")
 }
+
+// paintedKey and filledKey name a painted line by everything it was painted
+// from, so a line found under one is the line painting would produce again.
+type paintedKey struct {
+	line    string
+	width   int
+	bg      string
+	profile int
+}
+
+type filledKey struct {
+	line      string
+	width     int
+	fill, ink string
+}
+
+var (
+	paintedLines, plainLines presentation.LineMemo[paintedKey]
+	filledLines              presentation.LineMemo[filledKey]
+)
 
 func fillBackdropLine(line string, width int, fill, ink string, parser *ansi.Parser) string {
 	var out strings.Builder
