@@ -260,8 +260,14 @@ func (m *Model) refreshExistingSessionUX() tea.Msg {
 	if err != nil {
 		return errMsg{err}
 	}
+	// One listing says which rows still have a window. Asking tmux about
+	// each row starts a process per stored session, archived ones included.
+	panes, err := m.services.tmux.Panes()
+	if err != nil {
+		return errMsg{err}
+	}
 	for _, sess := range sessions {
-		if !m.services.tmux.Exists(sess.ID) {
+		if _, live := panes[sess.ID]; !live {
 			continue
 		}
 		// Best-effort per session: one that dies between the check and here
