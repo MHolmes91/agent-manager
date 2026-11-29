@@ -19,6 +19,7 @@ import (
 	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/store"
 	"github.com/YoanWai/agent-manager/internal/testenv"
+	"github.com/YoanWai/agent-manager/internal/tmux"
 )
 
 // waitForCalls blocks until n notifications have landed. Delivery runs off
@@ -82,7 +83,7 @@ func TestNotificationHooksFollowTheBannerTriggerWhateverTheBannerSetting(t *test
 	m.cfg.Tools["claude-hooked"] = hooked
 	createSessionOn(t, m, "needy", "claude-hooked", t.TempDir())
 	sess := m.sessionRows()[0]
-	waitForPane(t, m, sess.ID, "boot-marker")
+	waitForPane(t, m, sess.ID, "Enter to confirm")
 
 	configDir := t.TempDir()
 	notified := filepath.Join(configDir, "notified")
@@ -146,7 +147,7 @@ func TestNotificationHooksFollowTheBannerTriggerWhateverTheBannerSetting(t *test
 	}
 	moveTo(status.Idle, status.Waiting)
 	got := lines(notified, 1)
-	if len(got) != 1 || !strings.HasPrefix(got[0], "waiting|needy") || !strings.HasSuffix(got[0], "Waiting: boot-marker") {
+	if len(got) != 1 || !strings.HasPrefix(got[0], "waiting|needy") || !strings.HasSuffix(got[0], "Waiting: Enter to confirm") {
 		t.Fatalf("banners off: a waiting trigger runs the notification hook with the banner title and body, got %q", got)
 	}
 	shownMu.Lock()
@@ -157,6 +158,11 @@ func TestNotificationHooksFollowTheBannerTriggerWhateverTheBannerSetting(t *test
 	}
 	if calls := banners.all(); len(calls) != 0 {
 		t.Fatalf("banners off: no banner shows, got %v", calls)
+	}
+
+	// the dialog closes before the turn goes on
+	if err := m.tmux.SendCommand("send-keys", "-R", "-t", tmux.PaneTarget(sess.ID)); err != nil {
+		t.Fatal(err)
 	}
 
 	moveTo(status.Waiting, status.Working)
