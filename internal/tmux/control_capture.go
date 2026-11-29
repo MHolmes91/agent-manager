@@ -1,0 +1,123 @@
+package tmux
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+)
+
+var captureSeq atomic.Uint64
+
+// tmux 3.2 through 3.5a never frees the text of a capture-pane -p that a
+// control client asked for: the print path for control clients skips the
+// free every other client gets (fixed in 3.6). A watcher captures on every
+// pane change, so on those servers each frame stayed in the server for good.
+// There the capture goes into a paste buffer, which tmux owns and replaces,
+// and the server writes it to a file this client reads back.
+type captureRoute struct {
+	once sync.Once
+	// leaks is whether this server keeps a printed capture.
+	leaks  bool
+	buffer string
+	path   string
+}
+
+// CapturePaneContext reads target's pane over the control pipe, with history
+// rows above the visible ones when history is positive, in the shape
+// capture-pane -p -e answers a control client with.
+func (c *Control) CapturePaneContext(ctx context.Context, target string, history int) (string, error) {
+	rows := ""
+	if history > 0 {
+		rows = " -S -" + strconv.Itoa(history) + " -E -"
+	}
+	c.capture.once.Do(func() { c.chooseCaptureRoute(ctx) })
+	if !c.capture.leaks {
+		return c.commandContext(ctx, "capture-pane -p -e -t "+target+rows, 1)
+	}
+	if _, err := c.commandContext(ctx, "capture-pane -e -b "+c.capture.buffer+" -t "+target+rows, 1); err != nil {
+		return "", err
+	}
+	if _, err := c.commandContext(ctx, "save-buffer -b "+c.capture.buffer+" "+quoteControlPath(c.capture.path), 1); err != nil {
+		return "", err
+	}
+	pane, err := os.ReadFile(c.capture.path)
+	if err != nil {
+		return "", fmt.Errorf("control capture: %w", err)
+	}
+	// The printed form drops the capture's last line break; the buffer keeps it.
+	return strings.TrimSuffix(string(pane), "\n"), nil
+}
+
+// chooseCaptureRoute asks the server its version once. A server that will
+// not say, or a file that cannot be made, leaves the printed capture in
+// place: it shows the pane correctly, which matters more than what it costs.
+func (c *Control) chooseCaptureRoute(ctx context.Context) {
+	version, err := c.commandContext(ctx, `display-message -p "#{version}"`, 1)
+	if err != nil || !capturePrintLeaks(version) {
+		return
+	}
+	file, err := os.CreateTemp("", "am-capture-*")
+	if err != nil {
+		return
+	}
+	path := file.Name()
+	if err := file.Close(); err != nil {
+		_ = os.Remove(path)
+		return
+	}
+	c.capture.buffer = fmt.Sprintf("am_capture_%d_%d", os.Getpid(), captureSeq.Add(1))
+	c.capture.path = path
+	c.capture.leaks = true
+}
+
+// releaseCapture drops what the buffered route left behind. The buffer goes
+// while the client can still ask; the file goes either way.
+func (c *Control) releaseCapture(ctx context.Context) {
+	if !c.capture.leaks {
+		return
+	}
+	_, _ = c.commandContext(ctx, "delete-buffer -b "+c.capture.buffer, 1)
+	_ = os.Remove(c.capture.path)
+}
+
+// capturePrintLeaks reports whether a server of this version keeps the text
+// of every capture printed to a control client. A version it cannot read is
+// taken as one that does not.
+func capturePrintLeaks(version string) bool {
+	major, minor, ok := parseVersion(version)
+	if !ok {
+		return false
+	}
+	return major == 3 && minor >= 2 && minor <= 5
+}
+
+// parseVersion reads the leading major.minor of what #{version} expands to:
+// "3.5a", "3.4", or "next-3.6" on a development build.
+func parseVersion(version string) (major, minor int, ok bool) {
+	version = strings.TrimPrefix(strings.TrimSpace(version), "next-")
+	head, rest, found := strings.Cut(version, ".")
+	if !found {
+		return 0, 0, false
+	}
+	digits := 0
+	for digits < len(rest) && rest[digits] >= '0' && rest[digits] <= '9' {
+		digits++
+	}
+	major, errMajor := strconv.Atoi(head)
+	minor, errMinor := strconv.Atoi(rest[:digits])
+	if errMajor != nil || errMinor != nil {
+		return 0, 0, false
+	}
+	return major, minor, true
+}
+
+// quoteControlPath writes path as one argument of a control command. tmux
+// expands formats in the path save-buffer is given, so # is doubled.
+func quoteControlPath(path string) string {
+	path = strings.ReplaceAll(path, "#", "##")
+	return "'" + strings.ReplaceAll(path, "'", `'\''`) + "'"
+}

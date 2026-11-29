@@ -316,9 +316,16 @@ func (w *Watcher) Query(command string) (string, bool) {
 // visible ones, in the exec capture's shape: over the serving control
 // client, or by a forked capture of the same rows when there is none.
 func (w *Watcher) History(id string, lines int) (string, bool) {
-	out, ok := w.Query(fmt.Sprintf(`capture-pane -p -e -t %s -S %d -E -`, tmux.PaneTarget(id), -lines))
-	if ok {
-		return MatchExecShape(out), true
+	w.mu.Lock()
+	control := w.control
+	w.mu.Unlock()
+	if control != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), controlCallTimeout)
+		out, err := control.CapturePaneContext(ctx, tmux.PaneTarget(id), lines)
+		cancel()
+		if err == nil {
+			return MatchExecShape(out), true
+		}
 	}
 	// No control client: a forked capture of the same rows comes back in
 	// the exec shape already.
@@ -438,7 +445,7 @@ func (w *Watcher) watch(ctx context.Context, id string, stop <-chan struct{}, in
 	clipboardWrites := control.WatchClipboard(strings.TrimSpace(paneID))
 	capture := func() (string, bool) {
 		callCtx, cancelCall := context.WithTimeout(ctx, controlCallTimeout)
-		pane, err := control.CommandContext(callCtx, "capture-pane -p -e -t "+target)
+		pane, err := control.CapturePaneContext(callCtx, target, 0)
 		cancelCall()
 		if err != nil {
 			w.report(stop, fmt.Errorf("preview client for %s: %w", id, err))
