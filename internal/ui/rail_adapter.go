@@ -130,10 +130,12 @@ func (m *Model) selectedGroup() (string, bool) { return m.rail.SelectedGroup() }
 
 func (m *Model) focusSession(id string) bool { return m.rail.FocusSession(id) }
 
+// sessionByID runs several times a frame over every stored session, so it
+// reads each row in place and copies only the one it returns.
 func (m *Model) sessionByID(id string) (store.Session, bool) {
-	for _, session := range m.workspace.sessions {
-		if session.ID == id {
-			return session, true
+	for i := range m.workspace.sessions {
+		if m.workspace.sessions[i].ID == id {
+			return m.workspace.sessions[i], true
 		}
 	}
 	return store.Session{}, false
