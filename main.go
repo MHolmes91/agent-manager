@@ -397,8 +397,7 @@ func run() (resultErr error) {
 	}
 	// The terminal's own text and background colors follow the theme while
 	// the manager runs, so window padding outside the cell grid matches the
-	// frame — through tmux's passthrough envelope when a multiplexer is
-	// hosting us.
+	// frame. Under a hosting tmux they stay the session's own.
 	ui.EnableTerminalPassthrough()
 	ui.SyncTerminalColors()
 	ctx, cancel := context.WithCancel(context.Background())

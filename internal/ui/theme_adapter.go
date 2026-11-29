@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"os"
 	"strconv"
 
 	"github.com/YoanWai/agent-manager/internal/status"
@@ -54,18 +55,18 @@ func ResetTerminalColors() {
 	emitToTerminal("\x1b]110\x07\x1b]111\x07")
 }
 
-// emitToTerminal sends a control sequence to whatever is actually drawing
-// the window. Run under tmux, only the passthrough envelope goes out: a
-// plain OSC would make tmux recolor our pane's default background, and a
-// recolored pane paints as explicit color while the terminal's padding
-// keeps blending its own — the exact ring the backdrop scheme exists to
-// avoid. EnableTerminalPassthrough must have opened the envelope first.
+// emitToTerminal sends the color sequences to the terminal, unless a tmux
+// hosts the manager: that terminal's default colors are shared by every pane
+// and window of the hosting session, and a killed manager never resets them.
 func emitToTerminal(seq string) {
+	if os.Getenv("TMUX") != "" {
+		return
+	}
 	_ = termseq.Emit(seq)
 }
 
-// EnableTerminalPassthrough opens the tmux passthrough envelope the backdrop
-// sync and the clipboard fallback both write through.
+// EnableTerminalPassthrough opens the tmux passthrough envelope the clipboard
+// fallback, notifications and pointer shape write through.
 func EnableTerminalPassthrough() {
 	termseq.EnablePassthrough()
 }
