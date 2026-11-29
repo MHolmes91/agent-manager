@@ -52,6 +52,8 @@ type Control struct {
 	// parser tests have no subprocess and receive an already-closed channel.
 	reaped        chan struct{}
 	cancelProcess context.CancelFunc
+
+	capture captureRoute
 }
 
 type reply struct {
@@ -374,6 +376,7 @@ func (c *Control) Close() error {
 // attach handshake. An error means the caller cannot assume the client was
 // reaped and may call CloseContext again with a fresh budget.
 func (c *Control) CloseContext(ctx context.Context) error {
+	c.releaseCapture(ctx)
 	c.mu.Lock()
 	c.closed = true
 	c.mu.Unlock()
