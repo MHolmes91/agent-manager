@@ -3,10 +3,14 @@
 package tmux
 
 import (
+	"context"
+	"crypto/rand"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -51,6 +55,33 @@ const ReportsCursorFlag = true
 func rootBinding(key keybind.Key, action ...string) []string {
 	passThrough := "send-keys " + strings.ReplaceAll(key.Tmux(), `\`, `\\`)
 	return []string{"bind-key", "-n", key.Tmux(), "if-shell", "-F", ownedBindingTest, strings.Join(action, " "), passThrough}
+}
+
+// agentPaneBindingTest holds in the agent's own pane alone. A CLI that
+// splits its window keeps the agent in pane 0 of the first window.
+const agentPaneBindingTest = "#{&&:" + ownedBindingTest + ",#{&&:#{window_start_flag},#{==:#{pane_index},0}}}"
+
+// AttachedPromptHead: ← at the prompt's start comes back from an attach.
+const AttachedPromptHead = true
+
+// promptHeadHint names ← in a session's footer while the server binds it,
+// so a footer never outlives the binding another process took off.
+const promptHeadHint = "#{?" + promptHeadOption + ",· ← prompt start = back ,}"
+
+// promptHeadBinding binds ← in the agent's pane to detach when check, run
+// with the session's name after it, exits zero, and to reach the pane as
+// itself otherwise. if-shell without -b holds the keys typed after ← until
+// the check answers, so none of them lands ahead of it. # is doubled so
+// tmux expands no format out of the path to the binary.
+func promptHeadBinding(check string) [][]string {
+	if check == "" {
+		return [][]string{{"set-option", "-g", promptHeadOption, "0"}}
+	}
+	ask := "if-shell " + ShellQuote(strings.ReplaceAll(check, "#", "##")+" #{q:session_name}") + " detach-client 'send-keys Left'"
+	return [][]string{
+		{"set-option", "-g", promptHeadOption, "1"},
+		{"bind-key", "-n", "Left", "if-shell", "-F", agentPaneBindingTest, ask, "send-keys Left"},
+	}
 }
 
 // requestAction leaves the request marker and detaches, as the one command
@@ -104,14 +135,71 @@ func (d *Driver) eachServer(fn func(id string) error) error {
 	return fn("")
 }
 
-// splitCommandList leaves a command list whole: tmux runs it in one go.
-func splitCommandList(args []string) [][]string {
-	return [][]string{args}
+// bindingAction is a binding's command as tmux takes it, verbatim.
+func bindingAction(action ...string) []string {
+	return action
 }
 
-// bindingArg is a bind-key argument as tmux takes it, verbatim.
-func bindingArg(s string) string {
-	return s
+// listArgs leaves a command list as it is: tmux reads it in one go.
+func listArgs(args []string) []string {
+	return args
+}
+
+// displayAndCapture runs both commands as one list, which tmux runs with no
+// pane output in between, so both describe the same frame.
+func (d *Driver) displayAndCapture(target, format string) (string, error) {
+	return d.run(commandList(
+		[]string{"display-message", "-p", "-t", target, format},
+		[]string{"capture-pane", "-p", "-e", "-t", target},
+	)...)
+}
+
+// CapturesAsList: one command list reads every session's pane.
+const CapturesAsList = true
+
+// captureListSize keeps one invocation's arguments, about 100 bytes a pane,
+// at half the 8 KB tmux 3.8 takes as one command; tmux 3.1 takes 16 KB.
+const captureListSize = 40
+
+// captureAll spawns tmux once per captureListSize panes rather than once a
+// pane.
+func (d *Driver) captureAll(ctx context.Context, ids []string, history int) map[string]string {
+	panes := make(map[string]string, len(ids))
+	for chunk := range slices.Chunk(ids, captureListSize) {
+		captured, err := d.captureList(ctx, chunk, history)
+		if err != nil {
+			// tmux stops a list at its first failure, so one pane that just
+			// closed costs every other pane its capture.
+			captured = d.captureEach(ctx, chunk, history)
+		}
+		maps.Copy(panes, captured)
+	}
+	return panes
+}
+
+// captureList captures every pane in one command list. A pane can show any
+// text, so the captures are told apart by a line minted for this call.
+func (d *Driver) captureList(ctx context.Context, ids []string, history int) (map[string]string, error) {
+	boundary := rand.Text()
+	commands := make([][]string, 0, 2*len(ids))
+	for _, id := range ids {
+		commands = append(commands, captureCommand(id, history), []string{"display-message", "-p", boundary})
+	}
+	ctx, cancel := context.WithTimeout(ctx, CommandTimeout)
+	defer cancel()
+	out, err := d.runContext(ctx, commandList(commands...)...)
+	if err != nil {
+		return nil, err
+	}
+	captures := strings.Split(out, boundary+"\n")
+	if len(captures) != len(ids)+1 {
+		return nil, fmt.Errorf("tmux capture list: %d boundaries for %d panes", len(captures)-1, len(ids))
+	}
+	panes := make(map[string]string, len(ids))
+	for i, id := range ids {
+		panes[id] = captures[i]
+	}
+	return panes, nil
 }
 
 // SocketPath is the file the server this driver talks to listens on. The

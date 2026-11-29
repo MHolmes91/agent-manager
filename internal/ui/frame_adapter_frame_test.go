@@ -200,7 +200,7 @@ func TestUpdatePublishesPreparedFrame(t *testing.T) {
 
 func preparedView(m *Model) string {
 	m.prepareFrame()
-	return m.View()
+	return uiframe.StripCursorStamps(m.View())
 }
 
 func TestHeaderShowsUpdateBadgeBesideWordmark(t *testing.T) {
@@ -402,7 +402,7 @@ func TestSessionNameCannotDriveTheTerminal(t *testing.T) {
 		t.Errorf("the review notice leaks a control byte near %q", stray)
 	}
 	m.errBar.text = "rename failed for rev\x1b]0;PWNED\x07iew"
-	if stray := strayControl(m.statusMessage(m.glyphs().ErroredGlyph, m.glyphs().FinishedGlyph, "▲")); stray != "" {
+	if stray := strayControl(m.statusMessage(m.glyphs().CrossGlyph, m.glyphs().FinishedGlyph, "▲")); stray != "" {
 		t.Errorf("the status bar leaks a control byte near %q", stray)
 	}
 }
@@ -912,5 +912,22 @@ func TestQuickPromptFooterKeys(t *testing.T) {
 	}
 	if !strings.Contains(footerTwo, "ctrl+t worktree") {
 		t.Errorf("missing ctrl+t worktree pair: %q", footerTwo)
+	}
+}
+
+// The focused footer names the divider key in the split, where the gesture
+// can move something, and leaves it out full screen, where its footer keeps
+// one row.
+func TestFocusedFooterNamesTheDividerOnlyInTheSplit(t *testing.T) {
+	t.Parallel()
+	m := focusedModel(t)
+	m.layout.width, m.layout.height = 120, 40
+	preparedView(m)
+	if footer := ansi.Strip(m.viewFooter()); !strings.Contains(footer, "ctrl+] resize") {
+		t.Fatalf("focused footer omits the divider: %q", footer)
+	}
+	m.prefs.fullLayout = true
+	if footer := ansi.Strip(m.viewFooter()); strings.Contains(footer, "resize") {
+		t.Fatalf("full focus footer names the divider: %q", footer)
 	}
 }

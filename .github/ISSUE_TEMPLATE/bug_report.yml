@@ -1,6 +1,7 @@
 name: Bug report
 description: Something in the manager behaves differently than documented
 type: Bug
+labels: ["needs-triage"]
 body:
   - type: markdown
     attributes:
@@ -64,6 +65,7 @@ body:
         - Oh My Pi
         - Cursor CLI
         - Kiro CLI
+        - GitHub Copilot CLI
         - Not tool specific
 
   - type: input

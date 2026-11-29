@@ -26,6 +26,7 @@ import (
 	"github.com/YoanWai/agent-manager/internal/testfixture"
 	"github.com/YoanWai/agent-manager/internal/tmux"
 	uidialogs "github.com/YoanWai/agent-manager/internal/ui/dialogs"
+	uieffects "github.com/YoanWai/agent-manager/internal/ui/effects"
 	uifocus "github.com/YoanWai/agent-manager/internal/ui/focus"
 	focusruntime "github.com/YoanWai/agent-manager/internal/ui/focus/runtime"
 	uigeometry "github.com/YoanWai/agent-manager/internal/ui/geometry"
@@ -469,14 +470,17 @@ func TestDoubleClickFocusesTheRowUnderThePointer(t *testing.T) {
 
 	line := paintedRailLines(t, m, "alpha")[0]
 	y0, _ := m.bodyYRange()
+	ctx := m.railMouseContext()
+	ctx.Now = time.Unix(1, 0)
 	press := tea.MouseMsg{X: 2, Y: y0 + line, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft}
-	updated, _ := m.handleMouse(press)
+	updated, _ := m.listPress(press, ctx)
 	m.drainEffects(t)
 	m = updated.(*Model)
 	m.drainEffects(t)
 	m.selectSessionRow(t, "beta")
 
-	updated, _ = m.handleMouse(press)
+	ctx.Now = ctx.Now.Add(100 * time.Millisecond)
+	updated, _ = m.listPress(press, ctx)
 	m.drainEffects(t)
 	m = updated.(*Model)
 	m.drainEffects(t)
@@ -505,10 +509,12 @@ func TestDoubleClickPairsAcrossARebuild(t *testing.T) {
 	createSession(t, m, "target", dir, "zzz")
 
 	y0, _ := m.bodyYRange()
+	ctx := m.railMouseContext()
+	ctx.Now = time.Unix(1, 0)
 	line := paintedRailLines(t, m, "target")[0]
-	updated, _ := m.handleMouse(tea.MouseMsg{
+	updated, _ := m.listPress(tea.MouseMsg{
 		X: 2, Y: y0 + line, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft,
-	})
+	}, ctx)
 	m = updated.(*Model)
 	m.drainEffects(t)
 	before := m.rail.Cursor()
@@ -523,9 +529,10 @@ func TestDoubleClickPairsAcrossARebuild(t *testing.T) {
 	}
 	setRailCursor(m, before)
 
-	updated, _ = m.handleMouse(tea.MouseMsg{
+	ctx.Now = ctx.Now.Add(100 * time.Millisecond)
+	updated, _ = m.listPress(tea.MouseMsg{
 		X: 2, Y: y0 + line, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft,
-	})
+	}, ctx)
 	m = updated.(*Model)
 	m.drainEffects(t)
 	if !m.focused() {
@@ -617,15 +624,18 @@ func TestDoubleClickFocusesTheRowJustSelected(t *testing.T) {
 
 	line := paintedRailLines(t, m, "alpha")[0]
 	y0, _ := m.bodyYRange()
+	ctx := m.railMouseContext()
+	ctx.Now = time.Unix(1, 0)
 	press := tea.MouseMsg{X: 2, Y: y0 + line, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft}
-	updated, _ := m.handleMouse(press)
+	updated, _ := m.listPress(press, ctx)
 	m.drainEffects(t)
 	m = updated.(*Model)
 	m.drainEffects(t)
 	if !m.onList() {
 		t.Fatalf("first click should select, screen = %v", m.screenID())
 	}
-	updated, _ = m.handleMouse(press)
+	ctx.Now = ctx.Now.Add(100 * time.Millisecond)
+	updated, _ = m.listPress(press, ctx)
 	m.drainEffects(t)
 	m = updated.(*Model)
 	m.drainEffects(t)
@@ -644,12 +654,15 @@ func TestDoubleClickFocusesWhenEnterAttaches(t *testing.T) {
 
 	line := paintedRailLines(t, m, "alpha")[0]
 	y0, _ := m.bodyYRange()
+	ctx := m.railMouseContext()
+	ctx.Now = time.Unix(1, 0)
 	press := tea.MouseMsg{X: 2, Y: y0 + line, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft}
-	updated, _ := m.handleMouse(press)
+	updated, _ := m.listPress(press, ctx)
 	m.drainEffects(t)
 	m = updated.(*Model)
 	m.drainEffects(t)
-	updated, _ = m.handleMouse(press)
+	ctx.Now = ctx.Now.Add(100 * time.Millisecond)
+	updated, _ = m.listPress(press, ctx)
 	m.drainEffects(t)
 	m = updated.(*Model)
 	m.drainEffects(t)
@@ -669,10 +682,11 @@ func TestSlowSecondClickDoesNotFocus(t *testing.T) {
 	y0, _ := m.bodyYRange()
 	press := tea.MouseMsg{X: 2, Y: y0 + line, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft}
 	ctx := m.railMouseContext()
-	ctx.Now = time.Now().Add(-time.Second)
+	ctx.Now = time.Unix(1, 0)
 	m.applyRailDecision(m.rail.Mouse(press, m.layout.displayedRail, ctx))
 	m.drainEffects(t)
-	updated, _ := m.handleMouse(press)
+	ctx.Now = ctx.Now.Add(time.Second)
+	updated, _ := m.listPress(press, ctx)
 	m.drainEffects(t)
 	m = updated.(*Model)
 	m.drainEffects(t)
@@ -697,12 +711,15 @@ func TestClickOnSelectedGroupTogglesCollapse(t *testing.T) {
 
 	line := paintedGroupLines(t, m, "work")[0]
 	y0, _ := m.bodyYRange()
+	ctx := m.railMouseContext()
+	ctx.Now = time.Unix(1, 0)
 	press := tea.MouseMsg{X: 2, Y: y0 + line, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft}
-	updated, _ := m.handleMouse(press)
+	updated, _ := m.listPress(press, ctx)
 	m.drainEffects(t)
 	m = updated.(*Model)
 	m.drainEffects(t)
-	updated, _ = m.handleMouse(press)
+	ctx.Now = ctx.Now.Add(100 * time.Millisecond)
+	updated, _ = m.listPress(press, ctx)
 	m.drainEffects(t)
 	m = updated.(*Model)
 	m.drainEffects(t)
@@ -713,11 +730,13 @@ func TestClickOnSelectedGroupTogglesCollapse(t *testing.T) {
 	line = paintedGroupLines(t, m, "work")[0]
 	y0, _ = m.bodyYRange()
 	press.Y = y0 + line
-	updated, _ = m.handleMouse(press)
+	ctx.Now = ctx.Now.Add(100 * time.Millisecond)
+	updated, _ = m.listPress(press, ctx)
 	m.drainEffects(t)
 	m = updated.(*Model)
 	m.drainEffects(t)
-	updated, _ = m.handleMouse(press)
+	ctx.Now = ctx.Now.Add(100 * time.Millisecond)
+	updated, _ = m.listPress(press, ctx)
 	m.drainEffects(t)
 	m = updated.(*Model)
 	m.drainEffects(t)
@@ -777,7 +796,7 @@ func TestClickInContentColumnFocusesTheSelectedSession(t *testing.T) {
 }
 
 // A press directly on the divider arms the drag on the spot: it must not
-// need `|` pressed first. It arms dragging alone, leaving resizeMode — the
+// need the resize key pressed first. It arms dragging alone, leaving resizeMode — the
 // keyboard's own gate — off, and it moves nothing until the pointer does.
 func TestDividerPressArmsDragWithoutResizeMode(t *testing.T) {
 	m := &Model{
@@ -2730,40 +2749,45 @@ func TestDividerDragInFocusCancelsOnEsc(t *testing.T) {
 	}
 }
 
-// wroteToFocus reports whether the focused pane's next queued write sends
-// text, and whether that write carries want. Typed runes travel as a hex
-// send-keys command, so this reads the write itself: a pane is not asked to
-// echo it back, which psmux does not always do by the time a test looks.
+// wroteToFocus reports whether the focused pane's queued writes send want,
+// in order, whether as one write or a write per key. Typed runes travel as a
+// hex send-keys command, so this reads the writes themselves: a pane is not
+// asked to echo them back, which psmux does not always do by the time a test
+// looks.
 func wroteToFocus(m *Model, want string) bool {
-	job := m.effects.Input.Active
-	if job == nil {
-		return false
-	}
-	request, ok := job.Request.(focusruntime.InputRequest)
-	if !ok || request.Value.Kind != focusruntime.Keys {
-		return false
+	var sent []string
+	for _, job := range append([]*uieffects.Job{m.effects.Input.Active}, m.effects.Input.Pending...) {
+		if job == nil {
+			continue
+		}
+		request, ok := job.Request.(focusruntime.InputRequest)
+		if !ok || request.Value.Kind != focusruntime.Keys {
+			continue
+		}
+		if _, bytes, ok := strings.Cut(request.Value.Command, "-H "); ok {
+			sent = append(sent, bytes)
+		}
 	}
 	var hex []string
 	for i := 0; i < len(want); i++ {
 		hex = append(hex, fmt.Sprintf("%02x", want[i]))
 	}
-	return strings.Contains(request.Value.Command, "-H "+strings.Join(hex, " "))
+	return strings.Contains(strings.Join(sent, " "), strings.Join(hex, " "))
 }
 
-// The resize key belongs to the agent while focused: the divider's drag
-// adds no keyboard grab of its own, so "|" is typed into the pane and never
-// arms resize mode.
-func TestFocusedResizeKeyStillReachesTheAgent(t *testing.T) {
+// Ordinary typing reaches the agent while focused, the "|" the old split key
+// used included: the divider's gesture takes its own key and nothing else.
+func TestFocusedTypingStillReachesTheAgent(t *testing.T) {
 	t.Parallel()
 	m := focusedModel(t)
 	preparedView(m)
-	updated, _ := m.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("a|b")})
+	updated, _ := m.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("|")})
 	m = updated.(*Model)
 	if m.layout.split.ResizeMode || m.layout.split.Dragging || !m.focused() {
 		t.Fatalf("resize = %v, dragging = %v, focused = %v", m.layout.split.ResizeMode, m.layout.split.Dragging, m.focused())
 	}
-	if !wroteToFocus(m, "a|b") {
-		t.Fatal("the resize key never reached the pane")
+	if !wroteToFocus(m, "|") {
+		t.Fatal("the old split key never reached the pane")
 	}
 }
 

@@ -209,6 +209,7 @@ func (m *Model) openFork() {
 	}
 	m.gens.dialog++
 	m.push(uidialogs.NewForkSurface(forkRoot{m, entry.sess}, entry.sess.Name, entry.sess.Group, int(m.gens.dialog)))
+	m.syncForkFieldWidth()
 	m.clearErr()
 }
 
@@ -222,6 +223,13 @@ func (m *Model) viewFork(form *uidialogs.Fork) string {
 		Input:       uiframe.TextInputView,
 	})
 	return m.CardSized(m.cardWidth(), card.Title, card.Body, card.Hints)
+}
+
+// syncForkFieldWidth fits an open fork card's name field to the card.
+func (m *Model) syncForkFieldWidth() {
+	if s, ok := surfaceOf[*uidialogs.ForkSurface](m); ok {
+		s.SetWidth(m.formValueWidth() - 3)
+	}
 }
 
 // queueFork admits the fork dialog's request onto the effect lane once per
@@ -399,7 +407,7 @@ func (m *Model) applyRenameOutcome(job *uieffects.Job, result uiapply.Outcome, e
 			m.workspace.groups, m.workspace.sessions = renamed.Groups, renamed.Sessions
 			m.workspace.groupPaths, m.workspace.groupWorktrees = renamed.GroupPaths, renamed.GroupWorktrees
 			m.workspace.groupBases, m.workspace.groupEnvs = renamed.GroupBases, renamed.GroupEnvs
-			m.queueRail(m.rail.RenameGroup(request.OldGroup, request.NewGroup).Mutations, 0, true)
+			m.queueRail(m.rail.RenameGroup("", request.OldGroup, request.NewGroup).Mutations, 0, true)
 		}
 	} else {
 		m.workspace.sessions = inventory.RenamedSession(request.SessID, stages, request.Name, result.Branch, request.Tool)
@@ -449,7 +457,7 @@ func (m *Model) renameGroupLocally(old, newPath, dir, worktree, base, env string
 	m.workspace.groups, m.workspace.sessions = renamed.Groups, renamed.Sessions
 	m.workspace.groupPaths, m.workspace.groupWorktrees = renamed.GroupPaths, renamed.GroupWorktrees
 	m.workspace.groupBases, m.workspace.groupEnvs = renamed.GroupBases, renamed.GroupEnvs
-	m.queueRail(m.rail.RenameGroup(old, newPath).Mutations, 0, true)
+	m.queueRail(m.rail.RenameGroup("", old, newPath).Mutations, 0, true)
 }
 
 // openGroupForm opens the New Group card, seeded with the parent picker and

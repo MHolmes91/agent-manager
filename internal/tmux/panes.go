@@ -32,6 +32,43 @@ func (d *Driver) CapturePaneHistoryContext(ctx context.Context, id string, lines
 	return d.runContext(ctx, "capture-pane", "-p", "-e", "-S", "-"+strconv.Itoa(lines), "-t", PaneTarget(id))
 }
 
+// CapturePanes is CapturePane for every session in ids, in as few tmux
+// invocations as the multiplexer allows. A session whose pane could not be
+// read is absent from the result.
+func (d *Driver) CapturePanes(ids []string) map[string]string {
+	return d.captureAll(context.Background(), ids, 0)
+}
+
+// CapturePanesHistoryContext is CapturePaneHistoryContext for every session
+// in ids, the way CapturePanes is CapturePane.
+func (d *Driver) CapturePanesHistoryContext(ctx context.Context, ids []string, lines int) map[string]string {
+	return d.captureAll(ctx, ids, lines)
+}
+
+// captureCommand captures a session's agent pane with history rows above
+// the visible ones.
+func captureCommand(id string, history int) []string {
+	args := []string{"capture-pane", "-p", "-e"}
+	if history > 0 {
+		args = append(args, "-S", "-"+strconv.Itoa(history))
+	}
+	return append(args, "-t", PaneTarget(id))
+}
+
+// captureEach is captureAll at one invocation a pane.
+func (d *Driver) captureEach(ctx context.Context, ids []string, history int) map[string]string {
+	panes := make(map[string]string, len(ids))
+	for _, id := range ids {
+		paneCtx, cancel := context.WithTimeout(ctx, CommandTimeout)
+		pane, err := d.runContext(paneCtx, captureCommand(id, history)...)
+		cancel()
+		if err == nil {
+			panes[id] = pane
+		}
+	}
+	return panes
+}
+
 func (d *Driver) capturePlainContext(ctx context.Context, target string) (string, error) {
 	return d.runContext(ctx, "capture-pane", "-p", "-t", target)
 }
@@ -40,6 +77,14 @@ func (d *Driver) capturePlainContext(ctx context.Context, target string) (string
 // that read pane state without a control client.
 func (d *Driver) Display(id, format string) (string, error) {
 	return d.run("display-message", "-p", "-t", PaneTarget(id), format)
+}
+
+// DisplayAndCapture expands format against the agent's pane and captures
+// it, as one frame where the multiplexer can run both in one go.
+func (d *Driver) DisplayAndCapture(id, format string) (expanded, pane string, err error) {
+	out, err := d.displayAndCapture(PaneTarget(id), format)
+	expanded, pane, _ = strings.Cut(out, "\n")
+	return expanded, pane, err
 }
 
 // DisplayContext is Display bounded by ctx.
@@ -134,10 +179,14 @@ func (d *Driver) Panes() (map[string]Pane, error) {
 		}
 		return nil, fmt.Errorf("tmux list-panes: %w: %s", err, strings.TrimSpace(string(out)))
 	}
+	return parsePanes(string(out)), nil
+}
+
+func parsePanes(out string) map[string]Pane {
 	panes := map[string]Pane{}
 	// Only the final line break is trimmed: the last line may end in a
 	// space that is its path, or the separator before an empty one.
-	for _, line := range strings.Split(strings.TrimSuffix(string(out), "\n"), "\n") {
+	for _, line := range strings.Split(strings.TrimSuffix(out, "\n"), "\n") {
 		name, geometry, ok := strings.Cut(line, " ")
 		if !ok || !strings.HasPrefix(name, prefix) {
 			continue
@@ -150,14 +199,14 @@ func (d *Driver) Panes() (map[string]Pane, error) {
 		if len(fields) < 8 {
 			continue
 		}
-		pane := Pane{TTY: fields[6], Path: fields[7]}
+		pane := Pane{TTY: fields[6], Path: strings.TrimSuffix(fields[7], "\r")}
 		var index, altScreen int
 		if _, err := fmt.Sscanf(geometry, "%d %d %d %d %d %d", &index, &pane.PID, &pane.Width, &pane.Height, &pane.Panes, &altScreen); err == nil && index == 0 {
 			pane.AltScreen = altScreen == 1
 			panes[id] = pane
 		}
 	}
-	return panes, nil
+	return panes
 }
 
 var paneIDPattern = regexp.MustCompile(`^%[0-9]+$`)

@@ -28,7 +28,10 @@ func (m *Model) View() string {
 	if m.layout.frame == "" {
 		return "loading..."
 	}
-	return m.layout.frame
+	if m.focus.imeCursor == nil {
+		return m.layout.frame
+	}
+	return m.focus.imeCursor.Stamp() + m.layout.frame
 }
 
 func (m *Model) prepareFrame() {
@@ -309,7 +312,7 @@ func (m *Model) footer() legend {
 		return m.quickFooter(m.quick())
 	}
 	if s, ok := surfaceOf[*uigeometry.Surface](m); ok {
-		return m.transientFooter(legendSection{Title: "Resize", Pairs: s.FooterFor(presentation.NavigationLabel(m.prefs.glyphMode, "←→"), strings.TrimPrefix(m.listGlyph(keybind.Resize)+" / release", " / "))})
+		return m.transientFooter(legendSection{Title: "Resize", Pairs: s.FooterFor(presentation.NavigationLabel(m.prefs.glyphMode, "←→"), strings.TrimPrefix(m.resizeGlyph()+" / release", " / "))})
 	}
 	if s, ok := surfaceOf[*uidialogs.RenameSurface](m); ok {
 		return m.transientFooter(legendSection{Title: "Rename", Pairs: s.Footer()})
@@ -317,12 +320,12 @@ func (m *Model) footer() legend {
 	if m.focused() {
 		return footer.Transient(footer.Focused(m.focusFooter()))
 	}
-	return m.listLegend()
+	return footer.ListLegend()
 }
 
 // footerOf is the footer's height rule, over the base screen's tiers.
 func (m *Model) footerOf() uiframe.Footer {
-	return uiframe.Footer{
+	footer := uiframe.Footer{
 		Mode:        m.prefs.glyphMode,
 		List:        m.listTiers(),
 		Measurement: m.layout.footer.Measure(m.legendReference(), m.layout.width, max(uiframe.MaxRows, (m.layout.height-m.listChromeRows()-1)/2), m.prefs.glyphMode),
@@ -330,6 +333,8 @@ func (m *Model) footerOf() uiframe.Footer {
 		FullLayout:  m.prefs.fullLayout,
 		ArrowStep:   m.prefs.arrowStep,
 	}
+	footer.ListHeight = func() int { return m.layout.footer.ListHeight(footer) }
+	return footer
 }
 
 // listTiers is the base screen's tiers: the cursor's row, then the keys that
@@ -343,6 +348,7 @@ func (m *Model) focusFooter() uiframe.Focus {
 	focus := uiframe.Focus{
 		Keys: uiframe.FocusKeys{
 			Detach:      m.services.keys.Binding(keybind.Detach).Label(),
+			Resize:      m.services.keys.Binding(keybind.Resize).Label(),
 			Review:      m.services.keys.Binding(keybind.Review).Label(),
 			Editor:      m.services.keys.Binding(keybind.Editor).Label(),
 			SavedPrompt: m.services.keys.Binding(keybind.SavedPrompt).Label(),
@@ -438,7 +444,7 @@ func (m *Model) viewListFrame() string {
 	}
 	leftWidth, rightWidth := m.splitWidths()
 	footer := m.footer()
-	bodyHeight := m.listBodyHeight()
+	bodyHeight := m.listBodyHeightForFooter(footer.Text)
 	contentWidth := rightWidth - 1
 
 	frame := []string{}
@@ -484,7 +490,7 @@ func (m *Model) fullRows() bool { return m.prefs.fullLayout && !m.focused() }
 
 func (m *Model) viewFullListFrame() string {
 	footer := m.footer()
-	bodyHeight := m.listBodyHeight()
+	bodyHeight := m.listBodyHeightForFooter(footer.Text)
 	railWidth := m.layout.width - 1
 
 	frame := []string{}

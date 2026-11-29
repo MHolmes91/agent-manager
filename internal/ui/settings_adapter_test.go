@@ -29,26 +29,6 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-func TestSettingsTogglesQuickClose(t *testing.T) {
-	m := buildModel(t)
-	m.openSettings()
-	if m.settingsCard().State().QuickCloseSend {
-		t.Fatal("settings should open on stay-open by default")
-	}
-	for i := 0; i < uisettings.FieldQuickClose; i++ {
-		m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyDown})
-	}
-	if m.settingsCard().State().Field != uisettings.FieldQuickClose {
-		t.Fatalf("stepping down should reach the quick send field, got %d", m.settingsCard().State().Field)
-	}
-	m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyRight})
-	_, cmd := m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyEnter})
-	m.applyCmd(t, cmd)
-	if chosen, err := m.services.store.Setting(uisettings.QuickCloseSetting); err != nil || chosen != "close" {
-		t.Fatalf("close choice = %q err %v, want persisted close", chosen, err)
-	}
-}
-
 func TestSettingsTogglesReviewLayout(t *testing.T) {
 	m := buildModel(t)
 	m.openSettings()
@@ -1875,6 +1855,7 @@ func TestSettingKeysMatchTheStore(t *testing.T) {
 		uisettings.CoordinationSetting: store.CoordinationSetting,
 		uisettings.EditorSetting:       store.EditorSetting,
 		uisettings.HiddenToolsSetting:  store.HiddenToolsSetting,
+		uisettings.ArrowStepSetting:    store.ArrowStepSetting,
 	} {
 		if got != want {
 			t.Errorf("settings key %q, store reads %q", got, want)
@@ -2083,8 +2064,11 @@ func TestFlexChromeRowsMatchThePaintedCard(t *testing.T) {
 	}
 }
 
-// The key picker spends every row the terminal has on its list, short of
-// the one a table heading can push past the window.
+// The key picker spends every row the terminal has on its list. It can fall
+// short by two when the next row would open a new table, since that costs a
+// blank line and a heading before the row itself. TestKeyWindowFitsAndShowsTheCursor
+// in the settings package pins what is left: the window fits its room and
+// keeps the cursor's row visible at every cursor position.
 func TestKeyPickerFillsTheTerminal(t *testing.T) {
 	m := buildModel(t)
 	m.layout.width = 160
@@ -2094,7 +2078,7 @@ func TestKeyPickerFillsTheTerminal(t *testing.T) {
 		m.settingsCard().State().Field = uisettings.FieldKeybindings
 		m.handleSettingsKey(key("enter"))
 		m.viewSettings()
-		if rows := m.layout.card.bottom - m.layout.card.top; rows > height || rows < height-1 {
+		if rows := m.layout.card.bottom - m.layout.card.top; rows > height || rows < height-2 {
 			t.Fatalf("height %d: the key picker card is %d rows tall", height, rows)
 		}
 	}

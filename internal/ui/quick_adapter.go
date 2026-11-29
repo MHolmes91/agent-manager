@@ -7,7 +7,6 @@ import (
 	"github.com/YoanWai/agent-manager/internal/store"
 	"github.com/YoanWai/agent-manager/internal/tmux"
 	"github.com/YoanWai/agent-manager/internal/ui/composer"
-	uieffects "github.com/YoanWai/agent-manager/internal/ui/effects"
 	uiframe "github.com/YoanWai/agent-manager/internal/ui/frame"
 	uiinstall "github.com/YoanWai/agent-manager/internal/ui/launchhint/install"
 	uipreview "github.com/YoanWai/agent-manager/internal/ui/preview"
@@ -54,7 +53,6 @@ func (m *Model) openQuickModeWithReader(reader uipersist.Reader) tea.Cmd {
 	aim, _ := m.rail.Selected()
 	q := newQuickSurface(m)
 	q.Composer = composer.Composer{Input: input, MaxRows: uiquick.BarMaxRows, Gen: m.nextComposerGen()}
-	q.CloseAfterSend = m.closeAfterSend()
 	q.Aim = quickAim(aim)
 	// The bar is on the stack before its choice starts, so a bar aimed at
 	// a connection starts on the host's defaults.
@@ -74,7 +72,6 @@ func (m *Model) applyCachedQuickDefaults() tea.Cmd {
 	q := m.quick()
 	before := q.Tool()
 	q.SetTools(m.cachedDefaultToolSelection())
-	q.CloseAfterSend = m.closeAfterSend()
 	q.DefaultWorktree(m.cachedSpawnWorktreeDefault(m.quickTargetGroup()))
 	toolName := q.Tool()
 	if toolName == before || toolName == "" {
@@ -235,11 +232,7 @@ func (m *Model) quickAnswerRow(entry treeRow, name string, width int) string {
 // quickSendRoot is the root as a finished send reaches it.
 type quickSendRoot struct{ m *Model }
 
-func (r quickSendRoot) ClearAccepted(composerGen int, draft string, closeAfterSend bool) {
-	r.m.clearAccepted(composerGen, draft, closeAfterSend)
-}
-
-func (r quickSendRoot) RestoreImages(request uiquicksend.SendRequest) tea.Cmd {
+func (r quickSendRoot) ReturnRefused(request uiquicksend.SendRequest) tea.Cmd {
 	return r.m.returnQuickSendImages(request)
 }
 
@@ -258,41 +251,29 @@ func (r quickSendRoot) MarkSent(session store.Session, text string) {
 
 var _ uiquicksend.Root = quickSendRoot{}
 
-func (m *Model) dispatchQuickSend(request uiquicksend.SendRequest) bool {
-	jobs := append([]*uieffects.Job{m.effects.Main.Active}, m.effects.Main.Pending...)
-	for _, job := range jobs {
-		if job == nil {
-			continue
-		}
-		pending, ok := job.Request.(uiquicksend.SendRequest)
-		if ok && pending.ComposerGen == request.ComposerGen {
-			m.reportErr("this prompt is already being sent")
-			return false
-		}
-	}
-	request.Images = slices.Clone(request.Images)
-	m.quick().Attachments = nil
-	m.enqueueEffect(request, 0, false)
-	return true
-}
-
-// clearAccepted empties the bar a confirmed send came from, unless its
-// prompt has changed since, and closes it when the setting asks.
-func (m *Model) clearAccepted(composerGen int, draft string, closeAfterSend bool) {
-	if !m.quickHolds(composerGen, draft) {
-		return
-	}
+func (m *Model) dispatchQuickSend(request uiquicksend.SendRequest) {
 	q := m.quick()
-	q.Input.SetValue("")
-	q.ResetEnterDebounce()
-	q.Saved = nil
-	if closeAfterSend {
-		m.closeQuick()
-	}
+	request.Submission = q.Submission()
+	request.Images = slices.Clone(q.Attachments)
+	m.enqueueEffect(request, 0, false)
+	m.acceptQuick(request.Submission)
 }
 
+func (m *Model) acceptQuick(submission spawn.Submission) {
+	q := m.quick()
+	q.Accept(submission)
+	q.ResetEnterDebounce()
+}
+
+func (m *Model) restoreRefused(composerGen int, submission spawn.Submission) bool {
+	q, ok := m.quickFor(composerGen)
+	return ok && q.Restore(submission)
+}
+
+// A bar that moved on keeps its own prompt, so the refused images leave.
 func (m *Model) returnQuickSendImages(request uiquicksend.SendRequest) tea.Cmd {
-	if q, ok := m.quickFor(request.ComposerGen); ok {
+	if m.restoreRefused(request.ComposerGen, request.Submission) {
+		q := m.quick()
 		q.Attachments = append(request.Images, q.Attachments...)
 		return nil
 	}
@@ -352,11 +333,9 @@ func (m *Model) quickFor(composerGen int) (*uiquick.Surface, bool) {
 	return q, q != nil && q.Gen == composerGen
 }
 
-// quickHolds is whether the bar composerGen came from still shows draft
-// and no image: a send or spawn of exactly that prompt may clear it.
-func (m *Model) quickHolds(composerGen int, draft string) bool {
+func (m *Model) quickUntouched(composerGen int, submitted uint64) bool {
 	q, ok := m.quickFor(composerGen)
-	return ok && q.Input.Value() == draft && len(q.Attachments) == 0
+	return ok && q.Untouched(submitted)
 }
 
 // closeQuick takes the bar off the stack wherever it sits: a send can

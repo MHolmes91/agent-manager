@@ -86,9 +86,8 @@ func TestOpenQuickModeDefersSettingsReadAndGuardsDefaults(t *testing.T) {
 			started: make(chan struct{}),
 			release: make(chan struct{}),
 			values: map[string]string{
-				"default_tool":               "ready-tool",
-				uisettings.QuickCloseSetting: "close",
-				uisettings.WorktreeSetting:   "on",
+				"default_tool":             "ready-tool",
+				uisettings.WorktreeSetting: "on",
 			},
 		}
 		cmd := m.openQuickModeWithReader(reader)
@@ -105,8 +104,8 @@ func TestOpenQuickModeDefersSettingsReadAndGuardsDefaults(t *testing.T) {
 		if got := m.quickTool(); got != "ready-tool" {
 			t.Fatalf("refreshed quick tool = %q, want ready-tool", got)
 		}
-		if !m.quick().CloseAfterSend || !m.quick().Worktree() {
-			t.Fatalf("quick defaults were not refreshed: close=%t worktree=%t", m.quick().CloseAfterSend, m.quick().Worktree())
+		if !m.quick().Worktree() {
+			t.Fatal("quick defaults were not refreshed: worktree off")
 		}
 	})
 
@@ -841,42 +840,6 @@ func TestQuickSeedsFromLastFormSpawn(t *testing.T) {
 	}
 }
 
-func TestQuickCloseAfterSendDefaultsToStayingOpen(t *testing.T) {
-	t.Parallel()
-	m := buildModel(t)
-	if m.settings.Cache.Value(uisettings.QuickCloseSetting) == "close" {
-		t.Fatal("quick bar should stay open by default")
-	}
-	if err := m.services.store.SetSetting(uisettings.QuickCloseSetting, "close"); err != nil {
-		t.Fatal(err)
-	}
-	m.applyTestMsg(t, m.openQuickMode()())
-	if !m.quick().CloseAfterSend {
-		t.Fatal("refreshed close choice should opt in")
-	}
-}
-
-func TestQuickPromptClosesAfterSendWhenEnabled(t *testing.T) {
-	t.Parallel()
-	m := buildModel(t)
-	createSession(t, m, "answer-me", t.TempDir(), "")
-	m.selectSessionRow(t, "answer-me")
-	if err := m.services.store.SetSetting(uisettings.QuickCloseSetting, "close"); err != nil {
-		t.Fatal(err)
-	}
-
-	m.applyTestMsg(t, m.openQuickMode()())
-	m.quick().Input.SetValue("carry on with the plan")
-	_, cmd := m.submitQuick()
-	m.applyTestMsg(t, cmd())
-	if m.errBar.text != "" {
-		t.Fatalf("send: %q", m.errBar.text)
-	}
-	if m.quick() != nil {
-		t.Fatal("quick mode should close after a send when the setting is on")
-	}
-}
-
 func TestQuickWorktreeToggle(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
@@ -1444,14 +1407,14 @@ func TestBlockedQuickSendsKeepUpdateResponsiveRunFIFOAndDrainOnQuit(t *testing.T
 	if first == nil {
 		t.Fatal("first send did not activate its effect")
 	}
-	if _, duplicate := m.submitQuick(); duplicate != nil || m.errBar.text != "this prompt is already being sent" {
-		t.Fatalf("duplicate accepted: cmd=%v err=%q", duplicate != nil, m.errBar.text)
+	if _, duplicate := m.submitQuick(); duplicate != nil || len(m.effects.Main.Pending) != 0 {
+		t.Fatalf("an Enter on the emptied bar queued a send: cmd=%v pending=%d", duplicate != nil, len(m.effects.Main.Pending))
 	}
-	m.openQuickMode()
 	m.quick().Input.SetValue("second")
 	if _, second := m.submitQuick(); second != nil || len(m.effects.Main.Pending) != 1 {
 		t.Fatalf("second send did not queue behind the first: cmd=%v pending=%d", second != nil, len(m.effects.Main.Pending))
 	}
+	m.quick().Input.SetValue("still typing")
 
 	completed := make(chan tea.Msg, 1)
 	go func() { completed <- first() }()
@@ -1469,7 +1432,7 @@ func TestBlockedQuickSendsKeepUpdateResponsiveRunFIFOAndDrainOnQuit(t *testing.T
 	msg := <-completed
 	updated, _ = m.Update(msg)
 	m = updated.(*Model)
-	if got := m.quick().Input.Value(); got != "second" {
+	if got := m.quick().Input.Value(); got != "still typing" {
 		t.Fatalf("first completion replaced newer composer: %q", got)
 	}
 	if m.effects.Main.Active == nil {
@@ -1801,7 +1764,7 @@ func TestClearingQuickPromptDebouncesEmptyEnter(t *testing.T) {
 	m.openQuickMode()
 	q := m.quick()
 	q.Input.SetValue("ship it")
-	m.clearAccepted(q.Gen, "ship it", false)
+	m.acceptQuick(q.Submission())
 	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	if q, ok := surfaceOf[*uiquick.Surface](m); !ok || q.Input.Value() != "" {
 		t.Fatal("Enter just after clearing should leave the empty prompt open")
