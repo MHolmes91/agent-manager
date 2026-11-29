@@ -2,6 +2,7 @@ package rail
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -216,4 +217,30 @@ func TestRenderCacheCopiesSurviveUnrelatedMiss(t *testing.T) {
 	m.rows[3].sess.Queued++
 	ctx.Foot[0].Text = "changed stats again"
 	assertCachedFrame(t, &cache, m, ctx, frame, now)
+}
+
+// The cache compares its inputs field by field. A field added to any of
+// them has to be weighed here: compared in render_cache.go when the renderer
+// reads it, and listed below either way.
+func TestRenderCacheNamesEveryInputField(t *testing.T) {
+	for _, known := range []struct {
+		value  any
+		fields string
+	}{
+		{Model{}, "snapshot rows cursor reorder menu lifts listClickAt listClickKey clickFocusKey showArchived hideEmptyGroups filter collapsed hostFolds search searching"},
+		{RenderContext{}, "GlyphMode Width Height TerminalWidth TerminalHeight BodyOriginY Theme ListKeys ComfortableRows MouseDisabled Focused EnterFocuses StartupPhase CursorMarker Rename Foot"},
+		{Snapshot{}, "Sessions Groups ArchivedGroups Hosts"},
+		{Host{}, "Name State Err Trouble Groups ArchivedGroups Sessions"},
+		{reorderState{}, "active lift key dragging moved offset drop autoscroll"},
+		{rowMenu{}, "active held pressed key title items index anchorX anchorY"},
+	} {
+		kind := reflect.TypeOf(known.value)
+		names := make([]string, kind.NumField())
+		for i := range names {
+			names[i] = kind.Field(i).Name
+		}
+		if got := strings.Join(names, " "); got != known.fields {
+			t.Fatalf("%s fields are now %q; decide whether RenderCache must compare the new one, then update this list", kind.Name(), got)
+		}
+	}
 }
