@@ -51,11 +51,12 @@ func (m *Model) pasteFocused(sess store.Session, text string) tea.Cmd {
 	return m.nextEffectCmd()
 }
 
-// A message that kept its frame and then changed the stack has a frame to
-// paint after all, so both ways of changing it say so.
+// A message that changed the stack has a frame to paint whatever else it
+// left alone, and whichever surface asked to keep the old one. Both ways of
+// changing it count the turn, which Update compares.
 func (m *Model) push(s uisurface.Surface) {
 	m.surfaces = append(m.surfaces, s)
-	m.layout.keepFrame = false
+	m.layout.stackTurns++
 }
 
 func (m *Model) Pop() {
@@ -66,7 +67,7 @@ func (m *Model) Pop() {
 	top := m.surfaces[n-1]
 	m.surfaces[n-1] = nil
 	m.surfaces = m.surfaces[:n-1]
-	m.layout.keepFrame = false
+	m.layout.stackTurns++
 	top.Leave(m)
 }
 

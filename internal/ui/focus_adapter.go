@@ -336,16 +336,14 @@ func copyTextCmd(text string, done func(chars int) tea.Msg) tea.Cmd {
 // the agent, the mouse over the pane, and the fence a key sets.
 type focusRoot struct{ *Model }
 
-// Key keeps the frame when the press left everything the manager paints as
-// it was. A key the agent takes changes nothing here: what the agent does
-// with it arrives as a pane frame of its own, and building a frame for the
-// press first only delays that one.
+// Key asks to keep the frame: a key the agent takes changes nothing the
+// manager paints. What the agent does with it arrives as a pane frame of its
+// own, and building a frame for the press first only delays that one. Update
+// decides, since the press may have ended something on its way here, such as
+// a divider gesture.
 func (r focusRoot) Key(msg tea.KeyMsg) tea.Cmd {
-	before := r.focusStill()
 	_, cmd := r.handleFocusKey(msg)
-	if r.focusStill() == before {
-		r.layout.keepFrame = true
-	}
+	r.layout.keepIfStill = true
 	return cmd
 }
 
@@ -353,7 +351,7 @@ func (r focusRoot) Key(msg tea.KeyMsg) tea.Cmd {
 // can change of what the manager paints, besides the pane's own text.
 type focusStill struct {
 	base     baseScreen
-	surfaces int
+	stack    uint64
 	selected string
 	painted  uifocus.Painted
 	// caret is whether the manager draws the caret cell itself.
@@ -367,7 +365,7 @@ func (m *Model) focusStill() focusStill {
 	selected, _ := m.rail.SelectedSession()
 	return focusStill{
 		base:     m.base,
-		surfaces: len(m.surfaces),
+		stack:    m.layout.stackTurns,
 		selected: selected,
 		painted:  m.focus.pane.Painted(),
 		caret:    m.focus.pane.CursorOn() && !m.hostCursorMarksCaret(),

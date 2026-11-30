@@ -156,3 +156,45 @@ func TestFinishedWriteKeepsTheFrameUnlessItFailed(t *testing.T) {
 		t.Fatalf("a refused write kept the frame (kept=%t, status line = %q)", kept, m.errBar.text)
 	}
 }
+
+// A key can end something on its way to the pane: the surface above the
+// focused one takes it as the end of a divider gesture and passes it on. The
+// agent still gets the key, and the gesture's hint and seam have to go.
+func TestAgentKeyThatEndsADividerGestureBuildsAFrame(t *testing.T) {
+	t.Parallel()
+	for name, during := range map[string][]tea.KeyMsg{
+		"armed":         nil,
+		"nudged":        {{Type: tea.KeyLeft}, {Type: tea.KeyLeft}},
+		"several runes": nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := stillFocusedModel(t)
+			updateKeeping(t, m, tea.KeyMsg{Type: tea.KeyCtrlCloseBracket})
+			if !m.layout.split.ResizeMode {
+				t.Fatal("test setup: resize mode did not arm")
+			}
+			for _, key := range during {
+				updateKeeping(t, m, key)
+				m.drainEffects(t)
+			}
+			if !m.layout.split.ResizeMode {
+				t.Fatal("test setup: the gesture ended before the agent's key")
+			}
+			key := runes("a")
+			if name == "several runes" {
+				key = runes("ab")
+			}
+			if kept, _ := updateKeeping(t, m, key); kept {
+				t.Fatal("the key that ended the gesture kept the frame that showed it")
+			}
+			if m.layout.split.ResizeMode {
+				t.Fatal("the gesture outlived the agent's key")
+			}
+			// With the gesture over, the next key is an ordinary one again.
+			m.drainEffects(t)
+			if kept, _ := updateKeeping(t, m, runes("c")); !kept {
+				t.Fatal("a key after the gesture built a frame")
+			}
+		})
+	}
+}

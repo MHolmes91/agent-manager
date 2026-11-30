@@ -142,11 +142,8 @@ func (m *Model) handleEffectCompleted(msg uieffects.Completed) (tea.Model, tea.C
 		result, _ := msg.Result.(focusruntime.Result)
 		// A write that landed paints nothing: the pane's echo of it comes as
 		// a frame of its own. One that failed says so on the status line.
-		before := m.focusStill()
 		m.applyInputEffect(result, msg.Err)
-		if !m.effects.Quitting && m.focusStill() == before {
-			m.layout.keepFrame = true
-		}
+		m.layout.keepIfStill = !m.effects.Quitting
 		return m, m.nextEffectCmd()
 	}
 	switch job.Request.(type) {

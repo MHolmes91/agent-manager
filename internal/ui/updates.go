@@ -15,13 +15,16 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 	}
+	// Taken before the message is routed: a surface above the one that asks
+	// to keep the frame may have changed the screen on the message's way down.
+	still := m.focusStill()
 	model, cmd := m.handleMsg(msg)
 	if mm, ok := model.(*Model); ok {
 		mm.flushPendingNotice()
-		if !mm.layout.keepFrame {
+		if !mm.layout.keepFrame && !(mm.layout.keepIfStill && mm.focusStill() == still) {
 			mm.prepareFrame()
 		}
-		mm.layout.keepFrame = false
+		mm.layout.keepFrame, mm.layout.keepIfStill = false, false
 		mm.focus.runtime.Pace(mm.focused())
 		mm.syncPointerShape()
 		return mm, tea.Batch(cmd, mm.syncMouseCapture(), mm.refreshSpawnBase(), mm.nextEffectCmd())

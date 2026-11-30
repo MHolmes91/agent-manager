@@ -93,6 +93,12 @@ type layoutState struct {
 	reviewFilesTop int
 	// keepFrame skips the next render: the message left the frame as drawn.
 	keepFrame bool
+	// keepIfStill asks for the same where the handler cannot know it alone:
+	// Update honors it only if what the manager paints around a focused
+	// pane is as it was before the message was routed.
+	keepIfStill bool
+	// stackTurns counts pushes and pops, so two stacks of one depth differ.
+	stackTurns uint64
 }
 
 type focusState struct {
