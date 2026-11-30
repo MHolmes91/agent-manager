@@ -131,9 +131,10 @@ func (a *ArmedCapture) Close(ctx context.Context, control *Control) {
 	if client == nil {
 		return
 	}
-	// A reader closed before its control client ever opened has none.
+	// A reader closed before its control client ever opened has none, and
+	// nothing has signaled its client yet.
 	if control == nil {
-		client.abandon(a.driver)
+		client.release(a.driver)
 		return
 	}
 	if _, err := control.commandContext(ctx, "wait-for -S "+client.channel, 1); err != nil {
@@ -180,11 +181,8 @@ func (a *ArmedCapture) startArmed() *armedClient {
 	return client
 }
 
-// abandon ends a client nobody will read. Signaled, it captures once and
-// exits; killed while it waits, the server would keep its place in the
-// queue until the server itself exits. The control client that would have
-// signaled it is gone or busy, so a forked client does. A signal that
-// failed may still have reached the server, and a second one would undo it,
+// abandon ends a client whose signal over the control client failed. That
+// signal may still have reached the server, and a second one would undo it,
 // so the client gets a moment to show that it was released first.
 func (c *armedClient) abandon(d *Driver) {
 	select {
@@ -193,6 +191,14 @@ func (c *armedClient) abandon(d *Driver) {
 		return
 	case <-time.After(armedGrace):
 	}
+	c.release(d)
+}
+
+// release ends a client nobody will read and nothing has signaled. Signaled,
+// it captures once and exits; killed while it waits, the server would keep
+// its place in the queue until the server itself exits. The control client
+// that would have signaled it is gone or busy, so a forked client does.
+func (c *armedClient) release(d *Driver) {
 	ctx, cancel := context.WithTimeout(context.Background(), CommandTimeout)
 	defer cancel()
 	if _, err := d.runContext(ctx, "wait-for", "-S", c.channel); err == nil {
