@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"os"
 	"sync"
 	"sync/atomic"
@@ -24,10 +25,19 @@ import (
 // waiting client prints. The capture is of the pane at that moment, by a
 // client that is not a control client, so its text is freed and no other
 // client is told anything.
+//
+// tmux keeps a channel that was waited on and then signaled until the server
+// exits, and frees one that is signaled first and waited on after. So once
+// it is released the client signals its own channel and waits on it again
+// before it captures, which leaves the server nothing per read.
 type ArmedCapture struct {
-	driver  *Driver
-	control *Control
-	id      string
+	driver *Driver
+	id     string
+	// name is this reader's part of its channel names. It is random: a
+	// channel a reader of an earlier manager left signaled, under a name
+	// this one came to use, would answer a read with the screen as it was
+	// when the client started.
+	name string
 
 	mu     sync.Mutex
 	next   *armedClient
@@ -47,14 +57,19 @@ var armedSeq atomic.Uint64
 
 var errArmedCaptureClosed = errors.New("tmux capture-pane: the reader was closed")
 
-// ArmCapture returns a reader for the agent pane of session id that is
-// released over control. Nothing starts until the first Read.
-func (d *Driver) ArmCapture(control *Control, id string) *ArmedCapture {
-	return &ArmedCapture{driver: d, control: control, id: id}
+// ArmCapture returns a reader for the agent pane of session id. Nothing
+// starts until Arm or the first Read.
+func (d *Driver) ArmCapture(id string) *ArmedCapture {
+	return &ArmedCapture{driver: d, id: id, name: fmt.Sprintf("am_read_%d_%016x", os.Getpid(), rand.Uint64())}
 }
 
+// Arm starts the first client ahead of the first Read, for a caller that
+// knows a read is coming and has something else to wait for meanwhile.
+func (a *ArmedCapture) Arm() { go a.arm() }
+
 // Read returns the pane's screen as a forked capture-pane -p -e prints it.
-func (a *ArmedCapture) Read(ctx context.Context) (string, error) {
+// The client that reads is released over control.
+func (a *ArmedCapture) Read(ctx context.Context, control *Control) (string, error) {
 	a.mu.Lock()
 	if a.closed {
 		a.mu.Unlock()
@@ -67,12 +82,12 @@ func (a *ArmedCapture) Read(ctx context.Context) (string, error) {
 		// The first read, or one that came before the next client was
 		// started: this one finds its channel already signaled when it gets
 		// there, and the read costs what a plain forked capture costs.
-		client = a.driver.startArmed(a.id)
+		client = a.startArmed()
 	}
 	if client == nil {
 		return a.driver.CapturePaneContext(ctx, a.id)
 	}
-	if _, err := a.control.commandContext(ctx, "wait-for -S "+client.channel, 1); err != nil {
+	if _, err := control.commandContext(ctx, "wait-for -S "+client.channel, 1); err != nil {
 		go client.abandon(a.driver)
 		return "", err
 	}
@@ -100,12 +115,12 @@ func (a *ArmedCapture) arm() {
 	if a.closed || a.next != nil {
 		return
 	}
-	a.next = a.driver.startArmed(a.id)
+	a.next = a.startArmed()
 }
 
-// Close lets the waiting client go. It is safe from another goroutine than
-// the one reading, and before the control client is closed.
-func (a *ArmedCapture) Close(ctx context.Context) {
+// Close lets the waiting client go, over control. It is safe from another
+// goroutine than the one reading, and comes before control is closed.
+func (a *ArmedCapture) Close(ctx context.Context, control *Control) {
 	a.mu.Lock()
 	a.closed = true
 	client := a.next
@@ -114,7 +129,12 @@ func (a *ArmedCapture) Close(ctx context.Context) {
 	if client == nil {
 		return
 	}
-	if _, err := a.control.commandContext(ctx, "wait-for -S "+client.channel, 1); err != nil {
+	// A reader closed before its control client ever opened has none.
+	if control == nil {
+		client.abandon(a.driver)
+		return
+	}
+	if _, err := control.commandContext(ctx, "wait-for -S "+client.channel, 1); err != nil {
 		client.abandon(a.driver)
 		return
 	}
@@ -125,18 +145,25 @@ func (a *ArmedCapture) Close(ctx context.Context) {
 	client.end()
 }
 
-// startArmed starts a client that waits on a channel of its own and then
-// captures the pane. It is started outside the gate: it is not a control
-// client and nothing it does is told to one, and a gate held while it waits
-// would hold every attach behind it. Nil means it could not be started.
-func (d *Driver) startArmed(id string) *armedClient {
+// startArmed starts a client that waits on a channel of its own, clears the
+// channel once it is released, and then captures the pane. It is started
+// outside the gate: it is not a control client and nothing it does is told
+// to one, and a gate held while it waits would hold every attach behind it.
+// Nil means it could not be started.
+func (a *ArmedCapture) startArmed() *armedClient {
+	d := a.driver
 	ctx, end := context.WithCancel(context.Background())
 	client := &armedClient{
-		channel: fmt.Sprintf("am_read_%d_%d", os.Getpid(), armedSeq.Add(1)),
+		channel: fmt.Sprintf("%s_%d", a.name, armedSeq.Add(1)),
 		end:     end,
 		done:    make(chan struct{}),
 	}
-	cmd := d.commandContext(ctx, listArgs(commandList([]string{"wait-for", client.channel}, captureCommand(id, 0)))...)
+	cmd := d.commandContext(ctx, listArgs(commandList(
+		[]string{"wait-for", client.channel},
+		[]string{"wait-for", "-S", client.channel},
+		[]string{"wait-for", client.channel},
+		captureCommand(a.id, 0),
+	))...)
 	configureBoundedCommand(cmd)
 	endWithManager(cmd)
 	cmd.Stdout = &client.out

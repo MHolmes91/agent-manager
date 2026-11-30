@@ -10,7 +10,7 @@ import (
 )
 
 // armedPane is a live session with a control client on it and a reader.
-func armedPane(t *testing.T) (*Driver, string, *ArmedCapture) {
+func armedPane(t *testing.T) (*Driver, string, *armedReader) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("the manager does not use psmux control mode")
@@ -26,7 +26,7 @@ func armedPane(t *testing.T) (*Driver, string, *ArmedCapture) {
 		t.Fatalf("OpenControl: %v", err)
 	}
 	t.Cleanup(func() { control.Close() })
-	reader := driver.ArmCapture(control, id)
+	reader := &armedReader{ArmedCapture: driver.ArmCapture(id), control: control}
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -35,7 +35,20 @@ func armedPane(t *testing.T) (*Driver, string, *ArmedCapture) {
 	return driver, id, reader
 }
 
-func readArmed(t *testing.T, reader *ArmedCapture) string {
+// armedReader is a reader with the control client that releases it, as the
+// watcher holds the two.
+type armedReader struct {
+	*ArmedCapture
+	control *Control
+}
+
+func (r *armedReader) Read(ctx context.Context) (string, error) {
+	return r.ArmedCapture.Read(ctx, r.control)
+}
+
+func (r *armedReader) Close(ctx context.Context) { r.ArmedCapture.Close(ctx, r.control) }
+
+func readArmed(t *testing.T, reader *armedReader) string {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -47,7 +60,7 @@ func readArmed(t *testing.T, reader *ArmedCapture) string {
 }
 
 // waiting is the reader's client for the next read, once it has one.
-func waiting(t *testing.T, reader *ArmedCapture) *armedClient {
+func waiting(t *testing.T, reader *armedReader) *armedClient {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
