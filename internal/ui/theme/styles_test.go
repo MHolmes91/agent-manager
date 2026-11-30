@@ -95,11 +95,22 @@ func TestCompleteColorRendersAsThePlainColor(t *testing.T) {
 		for _, profile := range []termenv.Profile{termenv.TrueColor, termenv.ANSI256, termenv.ANSI, termenv.Ascii} {
 			lipgloss.SetColorProfile(profile)
 			for _, token := range tokens {
-				got := lipgloss.NewStyle().Foreground(CompleteColor(token)).Background(CompleteColor(token)).Render("cell")
 				want := lipgloss.NewStyle().Foreground(lipgloss.Color(token)).Background(lipgloss.Color(token)).Render("cell")
-				if got != want {
-					t.Fatalf("%s %q: got %q, want %q", profile.Name(), token, got, want)
+				if got := lipgloss.NewStyle().Foreground(CompleteColor(token)).Background(CompleteColor(token)).Render("cell"); got != want {
+					t.Fatalf("%s %q: CompleteColor rendered %q, want %q", profile.Name(), token, got, want)
 				}
+				if got := lipgloss.NewStyle().Foreground(StyleColor(token)).Background(StyleColor(token)).Render("cell"); got != want {
+					t.Fatalf("%s %q: StyleColor rendered %q, want %q", profile.Name(), token, got, want)
+				}
+				// A style outlives the profile it was built under.
+				built := lipgloss.NewStyle().Foreground(StyleColor(token))
+				for _, later := range []termenv.Profile{termenv.ANSI256, termenv.TrueColor, termenv.ANSI} {
+					lipgloss.SetColorProfile(later)
+					if got, want := built.Render("cell"), lipgloss.NewStyle().Foreground(lipgloss.Color(token)).Render("cell"); got != want {
+						t.Fatalf("built under %s, rendered under %s, %q: got %q, want %q", profile.Name(), later.Name(), token, got, want)
+					}
+				}
+				lipgloss.SetColorProfile(profile)
 			}
 		}
 	}

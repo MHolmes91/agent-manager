@@ -65,10 +65,10 @@ func BenchmarkInlineStyleRender(b *testing.B) {
 				benchmarkStyleOutput = lipgloss.NewStyle().Foreground(lipgloss.Color(accent)).Render("● 3")
 			}
 		})
-		b.Run(profile.Name()+"/complete", func(b *testing.B) {
+		b.Run(profile.Name()+"/style", func(b *testing.B) {
 			b.ReportAllocs()
 			for i := 0; i < b.N; i++ {
-				benchmarkStyleOutput = lipgloss.NewStyle().Foreground(CompleteColor(accent)).Render("● 3")
+				benchmarkStyleOutput = lipgloss.NewStyle().Foreground(StyleColor(accent)).Render("● 3")
 			}
 		})
 	}
