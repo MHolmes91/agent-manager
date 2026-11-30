@@ -205,3 +205,40 @@ func TestArmedCaptureReadAndCloseDoNotRace(t *testing.T) {
 		}
 	}
 }
+
+// A watcher starts its first client before its control client exists, once
+// its driver knows the server needs one, and a watcher whose control client
+// never opens has to let that client go without one.
+func TestArmedCaptureStartsAndClosesWithoutAControlClient(t *testing.T) {
+	driver, id, _ := armedPane(t)
+	if driver.PrintedCaptureKnownToLeak() != (driver.printedCapture.Load() == printedCaptureKept) {
+		t.Fatal("PrintedCaptureKnownToLeak disagrees with what the driver holds")
+	}
+	driver.printedCapture.Store(printedCaptureUnknown)
+	if driver.PrintedCaptureKnownToLeak() {
+		t.Fatal("a driver that has not asked claims to know")
+	}
+	t.Cleanup(func() { driver.printedCapture.Store(printedCaptureUnknown) })
+
+	early := &armedReader{ArmedCapture: driver.ArmCapture(id)}
+	early.Arm()
+	client := waiting(t, early)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	early.ArmedCapture.Close(ctx, nil)
+	cancel()
+	if !ended(client, 10*time.Second) {
+		t.Fatal("a client started ahead of a control client that never opened is still waiting")
+	}
+
+	// Closed before the start has run, nothing is started at all.
+	never := driver.ArmCapture(id)
+	never.Close(context.Background(), nil)
+	never.Arm()
+	time.Sleep(50 * time.Millisecond)
+	never.mu.Lock()
+	left := never.next
+	never.mu.Unlock()
+	if left != nil {
+		t.Fatal("a closed reader started a client")
+	}
+}
