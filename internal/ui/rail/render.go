@@ -18,7 +18,8 @@ type renderer struct {
 	frame    Frame
 	// listed is each host's listed sessions, read once a frame: every group
 	// row counts its subtree out of them, and the listing walks every
-	// stored session.
+	// stored session. It is never read again, so a renderer is good for the
+	// one frame Render builds it for.
 	listed map[string][]Session
 }
 
