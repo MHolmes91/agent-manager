@@ -853,7 +853,8 @@ func TestOpenControlReturnsWhenTheClientExitsUngreeted(t *testing.T) {
 }
 
 // stubTmux logs each tmux call and holds a control client's greeting and its
-// exit until the test releases "greet" and "leave".
+// exit until the test releases "greet" and "leave". A client attached to
+// "unanswered" exits on "greet" without one.
 func stubTmux(t *testing.T) (*Driver, string, func(step string)) {
 	t.Helper()
 	dir := t.TempDir()
@@ -863,6 +864,9 @@ released() { i=0; until [ -e DIR/$1 ] || [ $i -ge 500 ]; do sleep 0.01; i=$((i+1
 case "$*" in
 *attach-session*ungreeted*)
 	echo attach >> CALLS ;;
+*attach-session*unanswered*)
+	echo attach >> CALLS
+	released greet ;;
 *attach-session*)
 	echo attach >> CALLS
 	released greet

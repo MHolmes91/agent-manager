@@ -171,6 +171,20 @@ func (d *Driver) OpenControlContext(ctx context.Context, id string) (*Control, e
 		// losing the process object they historically received.
 		return control, nil
 	case <-ctx.Done():
+		// A control client killed between its identify messages takes a tmux
+		// before 3.7 down with it, and every session on the server: the
+		// server stops a control client whose control state it has not made
+		// yet. So a canceled open lets the handshake finish first, still
+		// under the exclusive gate, and leaves once the client is greeted. A
+		// client that does not greet in attachGrace is one tmux is not
+		// answering, and is killed as before.
+		grace := time.NewTimer(attachGrace)
+		select {
+		case <-control.ready:
+		case <-control.done:
+		case <-grace.C:
+		}
+		grace.Stop()
 		control.abort(ctx.Err())
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), commandTimeout)
 		reapErr := control.waitReaped(cleanupCtx)
@@ -178,6 +192,12 @@ func (d *Driver) OpenControlContext(ctx context.Context, id string) (*Control, e
 		return nil, errors.Join(fmt.Errorf("control attach: %w", ctx.Err()), reapErr)
 	}
 }
+
+// attachGrace is how long a canceled open waits for its client to finish
+// attaching before it kills it: ten times what an attach takes on a slow
+// machine, and short enough that a watcher being closed is not held long by
+// a server that has hung.
+const attachGrace = 400 * time.Millisecond
 
 // newControl wires the protocol loop over raw pipes. Split from OpenControl
 // so tests can drive the parser without a tmux server.
