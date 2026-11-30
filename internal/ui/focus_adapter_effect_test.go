@@ -481,8 +481,11 @@ func TestPendingFocusDistinguishesIgnoredAndBoundKeys(t *testing.T) {
 }
 
 // A live focus watcher carries keys over its existing control client. The
-// driver wrapper logs every new tmux process, so an empty log after runInput
-// proves the acknowledged control command did not also take the forked path.
+// driver wrapper logs every new tmux process, so a log without a send after
+// runInput proves the acknowledged control command did not also take the
+// forked path. The watcher's own reads of the pane may be in the log: on a
+// server that keeps what it prints to a control client, a forked client
+// does the reading.
 func TestInputKeysUseServingControlWithoutDriverFallback(t *testing.T) {
 	skipControlMode(t)
 	m := buildModel(t)
@@ -531,8 +534,10 @@ func TestInputKeysUseServingControlWithoutDriverFallback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(invocations) != 0 {
-		t.Fatalf("serving control key also forked tmux: %q", invocations)
+	for _, invocation := range strings.Split(strings.TrimSpace(string(invocations)), "\n") {
+		if invocation != "" && !strings.Contains(invocation, " capture-pane -p -e ") {
+			t.Fatalf("serving control key also forked tmux: %q", invocations)
+		}
 	}
 	deadline = time.Now().Add(5 * time.Second)
 	for {
