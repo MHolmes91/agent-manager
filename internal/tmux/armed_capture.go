@@ -9,6 +9,7 @@ import (
 	"os"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 // ArmedCapture reads one pane's screen through a forked tmux client, on a
@@ -94,8 +95,9 @@ func (a *ArmedCapture) Read(ctx context.Context, control *Control) (string, erro
 	select {
 	case <-client.done:
 	case <-ctx.Done():
-		// Signaled, so it is past its wait and ends on its own or here.
-		client.end()
+		// Signaled, so it captures once and ends on its own. Ended here it
+		// might not have reached the server yet, and its signal would stay.
+		go client.finish()
 		return "", fmt.Errorf("tmux capture-pane: %w", ctx.Err())
 	}
 	client.end()
@@ -181,8 +183,16 @@ func (a *ArmedCapture) startArmed() *armedClient {
 // abandon ends a client nobody will read. Signaled, it captures once and
 // exits; killed while it waits, the server would keep its place in the
 // queue until the server itself exits. The control client that would have
-// signaled it is gone or busy, so a forked client does.
+// signaled it is gone or busy, so a forked client does. A signal that
+// failed may still have reached the server, and a second one would undo it,
+// so the client gets a moment to show that it was released first.
 func (c *armedClient) abandon(d *Driver) {
+	select {
+	case <-c.done:
+		c.end()
+		return
+	case <-time.After(armedGrace):
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), CommandTimeout)
 	defer cancel()
 	if _, err := d.runContext(ctx, "wait-for", "-S", c.channel); err == nil {
@@ -193,3 +203,18 @@ func (c *armedClient) abandon(d *Driver) {
 	}
 	c.end()
 }
+
+// finish lets a client that was signaled run to its end, and ends it if it
+// has not got there in the time any tmux command is given.
+func (c *armedClient) finish() {
+	select {
+	case <-c.done:
+	case <-time.After(CommandTimeout):
+	}
+	c.end()
+}
+
+// armedGrace is how long a client that may already have been released is
+// given to end before it is signaled again: several times what tmux takes
+// to start on a slow machine.
+const armedGrace = 200 * time.Millisecond

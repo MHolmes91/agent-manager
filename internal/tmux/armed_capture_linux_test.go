@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -17,7 +18,33 @@ import (
 // server a little with every frame: the leak this reader exists to avoid,
 // only smaller. The server's own log says what it added and what it removed.
 func TestArmedCaptureLeavesNoWaitChannelOnTheServer(t *testing.T) {
-	driver, _, reader := armedPane(t)
+	if _, err := exec.LookPath(Binary); err != nil {
+		t.Skip(Binary + " not installed")
+	}
+	// A server of its own, started in a temporary directory: tmux writes its
+	// log where the server runs, and that must not be the source tree.
+	socket := fmt.Sprintf("%s-waitlog-%d", testSocket, os.Getpid())
+	started := t.TempDir()
+	anchor := exec.Command(Binary, SocketArgs(socket, "new-session", "-d", "-s", "anchor", "sleep 600")...)
+	anchor.Dir = started
+	if out, err := anchor.CombinedOutput(); err != nil {
+		t.Fatalf("start a server: %v: %s", err, out)
+	}
+	t.Cleanup(func() { _ = exec.Command(Binary, SocketArgs(socket, "kill-server")...).Run() })
+	driver, err := NewWithSocket(socket)
+	if err != nil {
+		t.Fatalf("NewWithSocket: %v", err)
+	}
+	id := "wch" + strings.ReplaceAll(time.Now().Format("150405.000000"), ".", "")
+	if err := driver.Create(id, paneDir(), "", nil, 80, 24); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	control, err := driver.OpenControl(id)
+	if err != nil {
+		t.Fatalf("OpenControl: %v", err)
+	}
+	t.Cleanup(func() { control.Close() })
+	reader := &armedReader{ArmedCapture: driver.ArmCapture(id), control: control}
 	pidText, err := driver.run("display-message", "-p", "#{pid}")
 	if err != nil {
 		t.Fatalf("server pid: %v", err)
@@ -26,14 +53,8 @@ func TestArmedCaptureLeavesNoWaitChannelOnTheServer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("server pid %q: %v", pidText, err)
 	}
-	// SIGUSR2 turns the server's log on and off; it is written in the
-	// directory the server runs in.
-	started, err := os.Readlink(fmt.Sprintf("/proc/%d/cwd", pid))
-	if err != nil {
-		t.Fatalf("where the server runs: %v", err)
-	}
 	logFile := filepath.Join(started, fmt.Sprintf("tmux-server-%d.log", pid))
-	_ = os.Remove(logFile)
+	// SIGUSR2 turns the server's log on and off.
 	server, err := os.FindProcess(pid)
 	if err != nil {
 		t.Fatal(err)
@@ -41,17 +62,13 @@ func TestArmedCaptureLeavesNoWaitChannelOnTheServer(t *testing.T) {
 	if err := server.Signal(syscall.SIGUSR2); err != nil {
 		t.Fatalf("turn the server log on: %v", err)
 	}
-	t.Cleanup(func() {
-		_ = server.Signal(syscall.SIGUSR2)
-		_ = os.Remove(logFile)
-	})
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		if _, err := os.Stat(logFile); err == nil {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Skipf("this tmux did not start a log at %s", logFile)
+			t.Fatalf("the server did not start a log at %s", logFile)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
