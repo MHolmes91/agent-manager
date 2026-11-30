@@ -51,7 +51,12 @@ func (m *Model) pasteFocused(sess store.Session, text string) tea.Cmd {
 	return m.nextEffectCmd()
 }
 
-func (m *Model) push(s uisurface.Surface) { m.surfaces = append(m.surfaces, s) }
+// A message that kept its frame and then changed the stack has a frame to
+// paint after all, so both ways of changing it say so.
+func (m *Model) push(s uisurface.Surface) {
+	m.surfaces = append(m.surfaces, s)
+	m.layout.keepFrame = false
+}
 
 func (m *Model) Pop() {
 	n := len(m.surfaces)
@@ -61,6 +66,7 @@ func (m *Model) Pop() {
 	top := m.surfaces[n-1]
 	m.surfaces[n-1] = nil
 	m.surfaces = m.surfaces[:n-1]
+	m.layout.keepFrame = false
 	top.Leave(m)
 }
 

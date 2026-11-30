@@ -196,6 +196,19 @@ func (m Model) PagesScrollback(sessionID string) bool {
 
 func (m Model) CursorOn() bool { return m.cursorOn }
 
+// Painted is what of the pane's own state a frame shows beyond the captured
+// text: how far back it is scrolled, what is selected, and the count a copy
+// reported. Two equal values paint the same pane over the same capture.
+type Painted struct {
+	scroll    int
+	selection selection
+	copied    int
+}
+
+func (m Model) Painted() Painted {
+	return Painted{scroll: m.scroll, selection: m.selection, copied: m.copied}
+}
+
 func (m *Model) Blink() { m.cursorOn = !m.cursorOn }
 
 func (m *Model) clearSelection() {

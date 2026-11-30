@@ -336,9 +336,51 @@ func copyTextCmd(text string, done func(chars int) tea.Msg) tea.Cmd {
 // the agent, the mouse over the pane, and the fence a key sets.
 type focusRoot struct{ *Model }
 
+// Key keeps the frame when the press left everything the manager paints as
+// it was. A key the agent takes changes nothing here: what the agent does
+// with it arrives as a pane frame of its own, and building a frame for the
+// press first only delays that one.
 func (r focusRoot) Key(msg tea.KeyMsg) tea.Cmd {
+	before := r.focusStill()
 	_, cmd := r.handleFocusKey(msg)
+	if r.focusStill() == before {
+		r.layout.keepFrame = true
+	}
 	return cmd
+}
+
+// focusStill is everything a key or a finished write in a focused session
+// can change of what the manager paints, besides the pane's own text.
+type focusStill struct {
+	base     baseScreen
+	surfaces int
+	selected string
+	painted  uifocus.Painted
+	// caret is whether the manager draws the caret cell itself.
+	caret    bool
+	errBar   errBar
+	split    uigeometry.Gesture
+	quitting bool
+}
+
+func (m *Model) focusStill() focusStill {
+	selected, _ := m.rail.SelectedSession()
+	return focusStill{
+		base:     m.base,
+		surfaces: len(m.surfaces),
+		selected: selected,
+		painted:  m.focus.pane.Painted(),
+		caret:    m.focus.pane.CursorOn() && !m.hostCursorMarksCaret(),
+		errBar:   m.errBar,
+		split:    m.layout.split,
+		quitting: m.effects.Quitting,
+	}
+}
+
+// hostCursorMarksCaret reports whether the terminal's own cursor shows where
+// typing lands, which leaves the caret cell unpainted.
+func (m *Model) hostCursorMarksCaret() bool {
+	return m.agentOwnsKeyboard() && m.focus.imeCursor != nil
 }
 
 func (r focusRoot) Mouse(msg tea.MouseMsg) tea.Cmd {
