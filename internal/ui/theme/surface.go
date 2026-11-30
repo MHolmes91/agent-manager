@@ -53,18 +53,22 @@ func Paint(s string, width int, bg string) string {
 	if bg == "" {
 		return Plain(s, width)
 	}
-	// The fill is the profile's sequence for bg, so the profile is part of
-	// what a painted line is.
-	key := paintedKey{line: s, width: width, bg: bg, profile: int(lipgloss.ColorProfile())}
+	// The fill is the profile's sequence for bg. It is read once, and the
+	// key and the painting both use that reading, so a profile that changes
+	// in between cannot leave a line under the wrong key.
+	fill := BgSeq(bg)
+	key := paintedKey{line: s, width: width, fill: fill}
 	if painted, kept := paintedLines.Get(key); kept {
 		return painted
 	}
-	painted := paint(s, width, bg)
+	painted := paint(s, width, fill)
 	paintedLines.Put(key, painted)
 	return painted
 }
 
-func paint(s string, width int, bg string) string {
+// paint pads s and fills it the way presentation.Fill does, with the fill
+// sequence already worked out.
+func paint(s string, width int, fill string) string {
 	w := ansi.StringWidth(s)
 	if w > width {
 		s = ansi.Truncate(s, width, "…")
@@ -73,7 +77,10 @@ func paint(s string, width int, bg string) string {
 	if w < width {
 		s += strings.Repeat(" ", width-w)
 	}
-	return presentation.Fill(s, bg)
+	if fill == "" {
+		return s
+	}
+	return fill + strings.ReplaceAll(s, "\x1b[0m", "\x1b[0m"+fill) + "\x1b[0m"
 }
 
 // Plain pads a line to width without filling it, leaving it on the backdrop.
@@ -125,10 +132,15 @@ func FillBackdrop(frame string, width int, backgroundHex, foregroundHex string) 
 // paintedKey and filledKey name a painted line by everything it was painted
 // from, so a line found under one is the line painting would produce again.
 type paintedKey struct {
-	line    string
-	width   int
-	bg      string
-	profile int
+	line  string
+	width int
+	fill  string
+}
+
+// A line is a slice of the frame it was split from; a kept key holds a copy.
+func (key paintedKey) owned() paintedKey {
+	key.line = strings.Clone(key.line)
+	return key
 }
 
 type filledKey struct {
@@ -137,9 +149,15 @@ type filledKey struct {
 	fill, ink string
 }
 
+func (key filledKey) owned() filledKey {
+	key.line = strings.Clone(key.line)
+	return key
+}
+
 var (
-	paintedLines, plainLines presentation.LineMemo[paintedKey]
-	filledLines              presentation.LineMemo[filledKey]
+	paintedLines = presentation.LineMemo[paintedKey]{Own: paintedKey.owned}
+	plainLines   = presentation.LineMemo[paintedKey]{Own: paintedKey.owned}
+	filledLines  = presentation.LineMemo[filledKey]{Own: filledKey.owned}
 )
 
 func fillBackdropLine(line string, width int, fill, ink string, parser *ansi.Parser) string {
