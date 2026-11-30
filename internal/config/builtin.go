@@ -98,10 +98,11 @@ rules = [
   # screen, its Submit row and review screen included, which carry neither
   # a numbered selected option nor always a footer
   { state = "waiting", pattern = "(?m)^←  .*✔ Submit  →" },
-  # an MCP server's elicitation form keeps this header while its footer
-  # changes with the focused row; it indents two columns like a quote, so
-  # the form's top border at column 0, which no message draws, marks it live
-  { state = "waiting", pattern = "(?m)^[─q]{4,}.*\\n  MCP server “[^”\\n]+” requests your input" },
+  # an MCP server's elicitation dialogs (a form, a URL to open) start their
+  # title this way, and a narrow pane wraps or cuts the rest; they indent two
+  # columns like a quote, so the top border at column 0, which no message
+  # draws, marks one live
+  { state = "waiting", pattern = "(?m)^[─q]{4,}.*\\n  MCP server\\s+“" },
   # spinner row of an active turn, any duration format:
   # "✳ Drizzling… (6s · thinking)" / "✽ Zigzagging… (3m 18s · ↓ 1.4k tokens)"
   { state = "working", pattern = "(?m)^[✻✳✶✽✢·✦✧+*] \\S+… \\(" },

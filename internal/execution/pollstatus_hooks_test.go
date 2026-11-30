@@ -142,8 +142,8 @@ func TestHookWaitingYieldsOnceTheDialogIsDismissed(t *testing.T) {
 	}
 }
 
-// An MCP server's elicitation form fires Notification and waits on the
-// user like a permission ask, so its waiting holds while the form is open.
+// An MCP server's elicitation dialog waits on the user like a permission
+// ask, so a waiting hook holds while one is open.
 func TestHookWaitingHoldsOverAnMCPElicitation(t *testing.T) {
 	m := buildModel(t)
 	defaultEngine(t, m)
@@ -158,9 +158,26 @@ func TestHookWaitingHoldsOverAnMCPElicitation(t *testing.T) {
 		"text field": turn + "  ❯ * Name: Type something…\n    Accept    Decline\n" +
 			"  Esc to cancel · ↑/↓ to navigate · Backspace to unset",
 		"accept button": turn + "    * Name: not set\n  ❯ Accept    Decline\n  Esc to cancel · ↑/↓ to navigate",
+		// a narrow pane wraps the header on the default renderer, 44 columns
+		"wrapped header": "❯ Call the ask_name tool of the elicit-form\n  -server-with-a-rather-long-name MCP\n" +
+			"  server once, then reply with what it\n  returned.\n" +
+			"● Calling elicit-form-server-with-a-rather-l\n  ong-name… (ctrl+o to expand)\n────\n" +
+			"  MCP server “elicit-form-server-with-a-ra\n  ther-long-name” requests your input\n" +
+			"  What name should I use?\n  ❯ * Name: Type something…\n    Accept    Decline\n" +
+			"  Esc to cancel · ↑/↓ to navigate ·\n  Backspace to unset",
+		// and cuts it short on the fullscreen one, 24 columns
+		"cut header": "❯ Call the ask_name\n  tool of the\n  elicit-form-server-wi\n  th-a-rather-long-name\n" +
+			"  MCP server once,\n  then reply with what\n  it returned.\n" +
+			"  Calling\n  elicit-form-server-wit\n  h-a-rather-long-name ·\n  6m 41s…\n────\n" +
+			"  MCP server “…” requ…\n  What name should I\n  use?\n  ❯ * Nam: Type somet…\n      e\n" +
+			"    Accept    Decline\n  Esc to cancel · ↑/↓\n  to navigate ·\n  Backspace to unset",
+		"url to open": "❯ Call the open_page tool of the elicit-form-server-with-a-rather-long-name MCP server once,\n" +
+			"  then reply with what it returned.\n  Calling elicit-form-server-with-a-rather-long-name… (ctrl+o to expand)\n────\n" +
+			"  MCP server “elicit-form-server-with-a-rather-long-name” wants to open a URL\n" +
+			"  Sign in to continue\n  https://example.com/signin\n  ❯ Accept    Decline\n  Esc to cancel · ←/→ to switch",
 	} {
 		if got := deriveStatus(t, m, sess, pane, true); got != status.Waiting {
-			t.Fatalf("elicitation form, %s = %q, want waiting", name, got)
+			t.Fatalf("elicitation dialog, %s = %q, want waiting", name, got)
 		}
 	}
 }
