@@ -163,7 +163,7 @@ func (p palette) statusHex(state string) string {
 
 // colorOf is a token as a color the rail can paint without converting it
 // again: these styles are built while a frame renders, once per row.
-func colorOf(hex string) lipgloss.TerminalColor { return theme.CompleteColor(hex) }
+func colorOf(hex string) lipgloss.TerminalColor { return theme.StyleColor(hex) }
 
 func statusLabel(state string) string {
 	if state == "starting" {

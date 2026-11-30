@@ -145,6 +145,18 @@ var completeColors = struct {
 
 const completeColorCap = 1024
 
+// StyleColor is hex as the cheapest color a style built now can hold. Where
+// the terminal takes truecolor that is the hex itself, which renders with
+// no conversion at all; elsewhere it is CompleteColor. Either renders
+// correctly under any profile, so a profile that changes after the style
+// was built only changes what it costs.
+func StyleColor(hex string) lipgloss.TerminalColor {
+	if lipgloss.ColorProfile() == termenv.TrueColor {
+		return lipgloss.Color(hex)
+	}
+	return CompleteColor(hex)
+}
+
 // CompleteColor is hex as a color whose indexed forms are already worked
 // out, for a style built while a frame renders. A style holding a plain
 // lipgloss.Color searches the 256-color cube again for every segment it
