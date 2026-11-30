@@ -34,11 +34,16 @@ func Line(line string, width int) string {
 
 // paintedLines keeps the rows Line painted: a pane's rows mostly repeat from
 // one frame to the next.
-var paintedLines presentation.LineMemo[paintedLine]
+var paintedLines = presentation.LineMemo[paintedLine]{Own: paintedLine.owned}
 
 type paintedLine struct {
 	line  string
 	width int
+}
+
+func (key paintedLine) owned() paintedLine {
+	key.line = strings.Clone(key.line)
+	return key
 }
 
 func paintLine(line string, width int) string {

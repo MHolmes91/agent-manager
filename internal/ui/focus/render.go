@@ -174,13 +174,19 @@ func splitCursorLine(line string, startByte, endByte int) (string, string) {
 // cleaned, stripped and fitted several times on its way into a frame, so the
 // results are kept by the row they came from.
 var (
-	safePaneLines, plainPaneLines presentation.LineMemo[string]
-	fittedPaneLines               presentation.LineMemo[fittedPaneLine]
+	safePaneLines   = presentation.LineMemo[string]{Own: strings.Clone}
+	plainPaneLines  = presentation.LineMemo[string]{Own: strings.Clone}
+	fittedPaneLines = presentation.LineMemo[fittedPaneLine]{Own: fittedPaneLine.owned}
 )
 
 type fittedPaneLine struct {
 	line  string
 	width int
+}
+
+func (key fittedPaneLine) owned() fittedPaneLine {
+	key.line = strings.Clone(key.line)
+	return key
 }
 
 func fitPaneLine(line string, width int) string {
