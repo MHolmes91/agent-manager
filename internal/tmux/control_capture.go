@@ -86,3 +86,14 @@ func parseVersion(version string) (major, minor int, ok bool) {
 	}
 	return major, minor, true
 }
+
+// exited reports whether the client has already gone, so that nothing
+// written to it now could reach the server.
+func (c *Control) exited() bool {
+	select {
+	case <-c.done:
+		return true
+	default:
+		return false
+	}
+}

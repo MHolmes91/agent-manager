@@ -132,8 +132,10 @@ func (a *ArmedCapture) Close(ctx context.Context, control *Control) {
 		return
 	}
 	// A reader closed before its control client ever opened has none, and
-	// nothing has signaled its client yet.
-	if control == nil {
+	// one whose control client is already gone, as a command canceled in
+	// flight leaves it, cannot be signaled over it. Either way nothing has
+	// signaled its client yet.
+	if control == nil || control.exited() {
 		client.release(a.driver)
 		return
 	}
@@ -199,6 +201,14 @@ func (c *armedClient) abandon(d *Driver) {
 // its place in the queue until the server itself exits. The control client
 // that would have signaled it is gone or busy, so a forked client does.
 func (c *armedClient) release(d *Driver) {
+	select {
+	case <-c.done:
+		// Ended from outside before anything let it go. A signal now would
+		// stay on the server with no client left to take it.
+		c.end()
+		return
+	default:
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), CommandTimeout)
 	defer cancel()
 	if _, err := d.runContext(ctx, "wait-for", "-S", c.channel); err == nil {

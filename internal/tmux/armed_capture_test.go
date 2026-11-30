@@ -4,9 +4,12 @@ import (
 	"context"
 	"fmt"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // armedPane is a live session with a control client on it and a reader.
@@ -246,5 +249,43 @@ func TestArmedCaptureStartsAndClosesWithoutAControlClient(t *testing.T) {
 	never.mu.Unlock()
 	if left != nil {
 		t.Fatal("a closed reader started a client")
+	}
+}
+
+// A command canceled in flight ends the control client it was on, which is
+// how a watcher stopped during a read comes to close its reader. Nothing can
+// be signaled over that client, so nothing was: the reader's client is let
+// go at once, not after the grace of one whose signal may have got through.
+func TestArmedCaptureClosedAfterItsControlClientWentIsNotKeptWaiting(t *testing.T) {
+	_, _, reader := armedPane(t)
+	readArmed(t, reader)
+	client := waiting(t, reader)
+	reader.control.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	closing := time.Now()
+	reader.Close(ctx)
+	if !ended(client, 10*time.Second) {
+		t.Fatal("the waiting client outlived its reader")
+	}
+	if took := time.Since(closing); took >= armedGrace {
+		t.Fatalf("closing a reader whose control client had gone took %v, the grace of one that was signaled", took)
+	}
+}
+
+// A waiting client can be ended from outside before anything lets it go.
+// A signal sent after that would stay on the server, with no client left to
+// take it, until the server exits.
+func TestArmedCaptureClosedAfterItsClientEndedSignalsNothing(t *testing.T) {
+	testenv.SkipPOSIXShell(t)
+	driver, calls, _ := stubTmux(t)
+	reader := &armedReader{ArmedCapture: driver.ArmCapture("first")}
+	reader.Arm()
+	if !ended(waiting(t, reader), 5*time.Second) {
+		t.Fatal("the stub client did not end")
+	}
+	reader.ArmedCapture.Close(context.Background(), nil)
+	if got, want := readCalls(t, calls), []string{"wait-for"}; !slices.Equal(got, want) {
+		t.Fatalf("tmux calls = %q, want %q: the client's own start and no signal after it", got, want)
 	}
 }
