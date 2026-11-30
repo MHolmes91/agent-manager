@@ -24,6 +24,9 @@ type captureRoute struct {
 	leaks  bool
 	buffer string
 	path   string
+	// reading holds the buffer and the file for one capture at a time: a
+	// frame and a scrollback read can ask on two goroutines.
+	reading sync.Mutex
 }
 
 // CapturePaneContext reads target's pane over the control pipe, with history
@@ -38,23 +41,38 @@ func (c *Control) CapturePaneContext(ctx context.Context, target string, history
 	if !c.capture.leaks {
 		return c.commandContext(ctx, "capture-pane -p -e -t "+target+rows, 1)
 	}
+	c.capture.reading.Lock()
+	defer c.capture.reading.Unlock()
 	if _, err := c.commandContext(ctx, "capture-pane -e -b "+c.capture.buffer+" -t "+target+rows, 1); err != nil {
 		return "", err
 	}
+	pane, err := c.savedBuffer(ctx)
+	if err != nil {
+		return "", err
+	}
+	// The printed form drops the capture's last line break; the buffer keeps it.
+	return strings.TrimSuffix(pane, "\n"), nil
+}
+
+// savedBuffer has the server write the capture buffer to the capture file
+// and reads it back.
+func (c *Control) savedBuffer(ctx context.Context) (string, error) {
 	if _, err := c.commandContext(ctx, "save-buffer -b "+c.capture.buffer+" "+quoteControlPath(c.capture.path), 1); err != nil {
 		return "", err
 	}
-	pane, err := os.ReadFile(c.capture.path)
+	saved, err := os.ReadFile(c.capture.path)
 	if err != nil {
 		return "", fmt.Errorf("control capture: %w", err)
 	}
-	// The printed form drops the capture's last line break; the buffer keeps it.
-	return strings.TrimSuffix(string(pane), "\n"), nil
+	return string(saved), nil
 }
 
-// chooseCaptureRoute asks the server its version once. A server that will
-// not say, or a file that cannot be made, leaves the printed capture in
-// place: it shows the pane correctly, which matters more than what it costs.
+// chooseCaptureRoute asks the server its version once, and on a server that
+// leaks proves the buffered route before trusting it: the file has to come
+// back holding what the server was told to write, which it does not when
+// the server sees another filesystem than this process does. Anything
+// short of that leaves the printed capture in place: it shows the pane
+// correctly, which matters more than what it costs.
 func (c *Control) chooseCaptureRoute(ctx context.Context) {
 	version, err := c.commandContext(ctx, `display-message -p "#{version}"`, 1)
 	if err != nil || !capturePrintLeaks(version) {
@@ -64,14 +82,18 @@ func (c *Control) chooseCaptureRoute(ctx context.Context) {
 	if err != nil {
 		return
 	}
-	path := file.Name()
-	if err := file.Close(); err != nil {
-		_ = os.Remove(path)
-		return
-	}
+	c.capture.path = file.Name()
 	c.capture.buffer = fmt.Sprintf("am_capture_%d_%d", os.Getpid(), captureSeq.Add(1))
-	c.capture.path = path
-	c.capture.leaks = true
+	if err := file.Close(); err == nil {
+		if _, err = c.commandContext(ctx, "set-buffer -b "+c.capture.buffer+" "+c.capture.buffer, 1); err == nil {
+			if saved, err := c.savedBuffer(ctx); err == nil && saved == c.capture.buffer {
+				c.capture.leaks = true
+				return
+			}
+		}
+	}
+	_, _ = c.commandContext(ctx, "delete-buffer -b "+c.capture.buffer, 1)
+	_ = os.Remove(c.capture.path)
 }
 
 // releaseCapture drops what the buffered route left behind. The buffer goes

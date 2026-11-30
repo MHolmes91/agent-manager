@@ -2,6 +2,7 @@ package tmux
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"regexp"
 	"runtime"
@@ -97,34 +98,80 @@ func TestControlCaptureGoesThroughABufferWhereThePrintLeaks(t *testing.T) {
 	call := startCapture(server.control, "am_x:0.0", 0)
 	waitWritten(t, server, "#{version}")
 	server.send("%begin 2 1 0", "3.5a", "%end 2 1 0")
-	waitWritten(t, server, " -t am_x:0.0\n")
-	server.send("%begin 3 2 0", "%end 3 2 0")
-	waitWritten(t, server, "save-buffer -b ")
-	sent := server.writes.String()
-	parts := regexp.MustCompile(`capture-pane -e -b (am_capture_\d+_\d+) -t am_x:0\.0\nsave-buffer -b (am_capture_\d+_\d+) '([^']+)'\n$`).FindStringSubmatch(sent)
-	if parts == nil || parts[1] != parts[2] {
-		t.Fatalf("commands = %q, want a buffered capture then a save of the same buffer", sent)
-	}
-	if strings.Contains(sent, "capture-pane -p") {
-		t.Fatalf("commands = %q: a printed capture is the leak", sent)
-	}
-	path := parts[3]
+	// The route is proven first: the server writes the buffer's own name
+	// to the file and the client has to read it back.
+	buffer, path := answerCaptureProof(t, server, 3, true)
+	waitWritten(t, server, "capture-pane -e -b "+buffer+" -t am_x:0.0\n")
+	server.send("%begin 5 4 0", "%end 5 4 0")
+	waitWritten(t, server, "am_x:0.0\nsave-buffer -b "+buffer+" '"+path+"'\n")
 	// tmux writes the buffer with the capture's last line break in place.
 	if err := os.WriteFile(path, []byte("row one\nrow two\n\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	server.send("%begin 4 3 0", "%end 4 3 0")
+	server.send("%begin 6 5 0", "%end 6 5 0")
 	call.want(t, "row one\nrow two\n")
+	if sent := server.writes.String(); strings.Contains(sent, "capture-pane -p") {
+		t.Fatalf("commands = %q: a printed capture is the leak", sent)
+	}
 
 	closed := make(chan error, 1)
 	go func() { closed <- server.control.Close() }()
-	waitWritten(t, server, "delete-buffer -b "+parts[1]+"\n")
-	server.send("%begin 5 4 0", "%end 5 4 0")
+	waitWritten(t, server, "delete-buffer -b "+buffer+"\n")
+	server.send("%begin 7 6 0", "%end 7 6 0")
 	if err := <-closed; err != nil {
 		t.Fatalf("Close: %v", err)
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatalf("capture file %s outlived the client: %v", path, err)
+	}
+}
+
+// answerCaptureProof plays the server's side of the proof: it acknowledges
+// the set-buffer, writes the file as save-buffer would when honest is set,
+// and acknowledges the save. It returns the buffer and file the client chose.
+func answerCaptureProof(t *testing.T, server *fakeServer, block int, honest bool) (buffer, path string) {
+	t.Helper()
+	waitWritten(t, server, "set-buffer -b ")
+	server.send(fmt.Sprintf("%%begin %d %d 0", block, block-1), fmt.Sprintf("%%end %d %d 0", block, block-1))
+	waitWritten(t, server, "save-buffer -b ")
+	deadline := time.Now().Add(2 * time.Second)
+	var parts []string
+	for parts == nil {
+		parts = regexp.MustCompile(`set-buffer -b (am_capture_\d+_\d+) (am_capture_\d+_\d+)\nsave-buffer -b (am_capture_\d+_\d+) '([^']+)'\n`).FindStringSubmatch(server.writes.String())
+		if parts == nil && time.Now().After(deadline) {
+			t.Fatalf("commands = %q, want the buffer set to its own name and saved", server.writes.String())
+		}
+	}
+	if parts[1] != parts[2] || parts[1] != parts[3] {
+		t.Fatalf("proof used buffers %q, %q, %q; want one", parts[1], parts[2], parts[3])
+	}
+	buffer, path = parts[1], parts[4]
+	if honest {
+		if err := os.WriteFile(path, []byte(buffer), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	server.send(fmt.Sprintf("%%begin %d %d 0", block+1, block), fmt.Sprintf("%%end %d %d 0", block+1, block))
+	return buffer, path
+}
+
+// A server that writes the file somewhere this process cannot read, as one
+// in another mount namespace does, fails the proof and keeps the printed
+// capture: a pane that shows beats a pane that is blank.
+func TestControlCaptureKeepsPrintingWhenTheFileDoesNotComeBack(t *testing.T) {
+	server := newFakeServer()
+	server.send("%begin 1 0 0", "%end 1 0 0")
+	call := startCapture(server.control, "am_x:0.0", 0)
+	waitWritten(t, server, "#{version}")
+	server.send("%begin 2 1 0", "3.4", "%end 2 1 0")
+	buffer, path := answerCaptureProof(t, server, 3, false)
+	waitWritten(t, server, "delete-buffer -b "+buffer+"\n")
+	server.send("%begin 5 4 0", "%end 5 4 0")
+	waitWritten(t, server, "capture-pane -p -e -t am_x:0.0\n")
+	server.send("%begin 6 5 0", "row one", "%end 6 5 0")
+	call.want(t, "row one")
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("capture file %s was left behind: %v", path, err)
 	}
 }
 
