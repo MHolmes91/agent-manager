@@ -55,9 +55,9 @@ type Driver struct {
 	socketPath        atomic.Pointer[string]
 	sessionKeys       atomic.Pointer[keybind.Table]
 	promptHead        atomic.Pointer[string]
-	// captureRoute is how a control client on this server has to read a
-	// pane, once the first one has found out.
-	captureRoute atomic.Int32
+	// printedCapture is what this server does with a capture a control
+	// client asks for, once one of its control clients has found out.
+	printedCapture atomic.Int32
 }
 
 func (d *Driver) SetSessionKeys(keys keybind.Table) {

@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/sync/semaphore"
@@ -21,6 +22,10 @@ import (
 type Control struct {
 	cmd    *exec.Cmd
 	socket string
+
+	// printedCapture is the server's answer to PrintedCaptureLeaks, shared
+	// with every other client its driver opens.
+	printedCapture *atomic.Int32
 
 	// writeGate serializes stdin writes and, held across the queue append,
 	// keeps write order identical to waiter order. A channel rather than a
@@ -52,8 +57,6 @@ type Control struct {
 	// parser tests have no subprocess and receive an already-closed channel.
 	reaped        chan struct{}
 	cancelProcess context.CancelFunc
-
-	capture captureRoute
 }
 
 type reply struct {
@@ -136,7 +139,7 @@ func (d *Driver) OpenControlContext(ctx context.Context, id string) (*Control, e
 	control := newControl(stdin, stdout)
 	control.cmd = cmd
 	control.socket = d.socket
-	control.capture.known = &d.captureRoute
+	control.printedCapture = &d.printedCapture
 	control.cancelProcess = cancelProcess
 	control.reaped = make(chan struct{})
 	go func() {
@@ -195,6 +198,8 @@ func newControl(stdin io.WriteCloser, stdout io.Reader) *Control {
 		ready:     make(chan struct{}),
 		done:      make(chan struct{}),
 		reaped:    reaped,
+
+		printedCapture: new(atomic.Int32),
 	}
 	control.writeGate <- struct{}{}
 	go control.readLoop(stdout)
@@ -377,7 +382,6 @@ func (c *Control) Close() error {
 // attach handshake. An error means the caller cannot assume the client was
 // reaped and may call CloseContext again with a fresh budget.
 func (c *Control) CloseContext(ctx context.Context) error {
-	c.releaseCapture(ctx)
 	c.mu.Lock()
 	c.closed = true
 	c.mu.Unlock()
