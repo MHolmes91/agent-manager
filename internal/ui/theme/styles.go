@@ -160,11 +160,13 @@ func StyleColor(hex string) lipgloss.TerminalColor {
 // CompleteColor is hex as a color whose indexed forms are already worked
 // out, for a style built while a frame renders. A style holding a plain
 // lipgloss.Color searches the 256-color cube again for every segment it
-// paints on a terminal without truecolor. A value that is not a hex color
-// passes through, so it renders as lipgloss.Color would have rendered it.
+// paints on a terminal without truecolor. A value that is not a hex color,
+// with or without a leading #, passes through, so it renders as
+// lipgloss.Color would have rendered it.
 func CompleteColor(hex string) lipgloss.CompleteColor {
+	unresolved := lipgloss.CompleteColor{TrueColor: hex, ANSI256: hex, ANSI: hex}
 	if !strings.HasPrefix(hex, "#") {
-		return lipgloss.CompleteColor{TrueColor: hex, ANSI256: hex, ANSI: hex}
+		return unresolved
 	}
 	completeColors.RLock()
 	color, resolved := completeColors.byHex[hex]
@@ -172,7 +174,15 @@ func CompleteColor(hex string) lipgloss.CompleteColor {
 	if resolved {
 		return color
 	}
-	color = completeColor(hex)
+	indexed, isColor := termenv.ANSI256.Color(hex).(termenv.ANSI256Color)
+	if !isColor {
+		return unresolved
+	}
+	basic, isColor := termenv.ANSI.Convert(indexed).(termenv.ANSIColor)
+	if !isColor {
+		return unresolved
+	}
+	color = lipgloss.CompleteColor{TrueColor: hex, ANSI256: strconv.Itoa(int(indexed)), ANSI: strconv.Itoa(int(basic))}
 	completeColors.Lock()
 	if len(completeColors.byHex) >= completeColorCap {
 		clear(completeColors.byHex)

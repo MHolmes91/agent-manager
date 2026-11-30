@@ -32,14 +32,16 @@ func PadRight(s string, width int) string {
 // foreground under the live color profile, so a 256-color terminal gets an
 // indexed sequence. It is empty when the profile has no colors.
 func ColorSequence(hex string, background bool) string {
-	key := colorSequenceKey{profile: int(lipgloss.ColorProfile()), hex: hex, background: background}
+	// Read once: the answer is kept under the profile it was worked out for.
+	profile := lipgloss.ColorProfile()
+	key := colorSequenceKey{profile: int(profile), hex: hex, background: background}
 	colorSequences.RLock()
 	sequence, resolved := colorSequences.byColor[key]
 	colorSequences.RUnlock()
 	if resolved {
 		return sequence
 	}
-	if sequence = lipgloss.ColorProfile().Color(hex).Sequence(background); sequence != "" {
+	if sequence = profile.Color(hex).Sequence(background); sequence != "" {
 		sequence = "\x1b[" + sequence + "m"
 	}
 	colorSequences.Lock()
