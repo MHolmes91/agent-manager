@@ -68,7 +68,10 @@ const paneStateFormat = "#{cursor_x},#{cursor_y},#{cursor_flag},#{mouse_any_flag
 // tmux pushes an event the moment the pane paints and the capture rides
 // the same pipe, so the focused preview updates event-driven, with no
 // polling interval and no process forks. Where the multiplexer has no
-// usable control client the watcher polls forked captures instead.
+// usable control client the watcher polls forked captures instead, and on
+// a tmux that keeps every capture it prints to a control client (3.2
+// through 3.5a) a forked client started ahead of each frame reads the pane
+// when the control client says to.
 type Watcher struct {
 	driver *tmux.Driver
 	sink   Sink
@@ -358,11 +361,12 @@ func (w *Watcher) servingPrintsLeak() bool {
 
 // capturePane reads the screen of the pane control watches, in the exec
 // capture's shape. Over the control client that is a line on a pipe already
-// open; a forked client costs a process, and is used only where the server
-// would keep what the control client was sent.
-func (w *Watcher) capturePane(ctx context.Context, control *tmux.Control, id string) (string, error) {
+// open. Where the server would keep what the control client was sent, a
+// forked client reads instead: reader has one started and waiting, so the
+// frame does not wait for a process to start.
+func (w *Watcher) capturePane(ctx context.Context, control *tmux.Control, reader *tmux.ArmedCapture, id string) (string, error) {
 	if w.printsLeak(ctx, control) {
-		return w.driver.CapturePaneContext(ctx, id)
+		return reader.Read(ctx)
 	}
 	pane, err := control.CommandContext(ctx, "capture-pane -p -e -t "+tmux.PaneTarget(id))
 	if err != nil {
@@ -445,8 +449,13 @@ func (w *Watcher) watch(ctx context.Context, id string, stop <-chan struct{}, in
 		w.clearIfCurrent(id, stop)
 		return
 	}
+	// Where the server keeps what it prints to a control client, a forked
+	// client started ahead of each frame does the reading; it is released
+	// over the control client, so it goes first.
+	reader := w.driver.ArmCapture(control, id)
 	closeControl := func() {
 		closeCtx, cancelClose := context.WithTimeout(context.Background(), controlCallTimeout)
+		reader.Close(closeCtx)
 		_ = control.CloseContext(closeCtx)
 		cancelClose()
 	}
@@ -481,7 +490,7 @@ func (w *Watcher) watch(ctx context.Context, id string, stop <-chan struct{}, in
 	clipboardWrites := control.WatchClipboard(strings.TrimSpace(paneID))
 	capture := func() (string, bool) {
 		callCtx, cancelCall := context.WithTimeout(ctx, controlCallTimeout)
-		pane, err := w.capturePane(callCtx, control, id)
+		pane, err := w.capturePane(callCtx, control, reader, id)
 		cancelCall()
 		if err != nil {
 			w.report(stop, fmt.Errorf("preview client for %s: %w", id, err))
