@@ -49,6 +49,13 @@ func (c *Control) PrintedCaptureLeaks(ctx context.Context) bool {
 	return false
 }
 
+// PrintedCaptureKnownToLeak reports what an earlier control client of this
+// driver learned, without asking: true only once a server has said it is one
+// that keeps its printed captures.
+func (d *Driver) PrintedCaptureKnownToLeak() bool {
+	return d.printedCapture.Load() == printedCaptureKept
+}
+
 // capturePrintLeaks reports whether a server of this version leaks what
 // capture-pane -p prints to a control client: 3.2, which gave control
 // clients a print path of their own, up to the fix in 3.6.

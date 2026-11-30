@@ -485,7 +485,7 @@ func TestPendingFocusDistinguishesIgnoredAndBoundKeys(t *testing.T) {
 // runInput proves the acknowledged control command did not also take the
 // forked path. The watcher's own reads of the pane may be in the log: on a
 // server that keeps what it prints to a control client, a forked client
-// does the reading.
+// does the reading, and another lets go of one that was left waiting.
 func TestInputKeysUseServingControlWithoutDriverFallback(t *testing.T) {
 	skipControlMode(t)
 	m := buildModel(t)
@@ -535,7 +535,7 @@ func TestInputKeysUseServingControlWithoutDriverFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, invocation := range strings.Split(strings.TrimSpace(string(invocations)), "\n") {
-		if invocation != "" && !strings.Contains(invocation, " capture-pane -p -e ") {
+		if invocation != "" && !strings.Contains(invocation, " capture-pane -p -e ") && !strings.Contains(invocation, " wait-for -S ") {
 			t.Fatalf("serving control key also forked tmux: %q", invocations)
 		}
 	}

@@ -366,7 +366,7 @@ func (w *Watcher) servingPrintsLeak() bool {
 // frame does not wait for a process to start.
 func (w *Watcher) capturePane(ctx context.Context, control *tmux.Control, reader *tmux.ArmedCapture, id string) (string, error) {
 	if w.printsLeak(ctx, control) {
-		return reader.Read(ctx)
+		return reader.Read(ctx, control)
 	}
 	pane, err := control.CommandContext(ctx, "capture-pane -p -e -t "+tmux.PaneTarget(id))
 	if err != nil {
@@ -436,9 +436,22 @@ func (w *Watcher) watch(ctx context.Context, id string, stop <-chan struct{}, in
 		w.clearIfCurrent(id, stop)
 		return
 	}
+	// Where the server keeps what it prints to a control client, a forked
+	// client started ahead of each frame does the reading. Once one watcher
+	// has learned that of this server, the next starts its first reader
+	// here, so it is ready by the time the control client has attached.
+	reader := w.driver.ArmCapture(id)
+	if w.keepsPrints == nil && w.driver.PrintedCaptureKnownToLeak() {
+		reader.Arm()
+	}
 	openCtx, cancelOpen = context.WithTimeout(ctx, controlOpenTimeout)
 	control, err := w.driver.OpenControlContext(openCtx, id)
 	cancelOpen()
+	if err != nil {
+		closeCtx, cancelClose := context.WithTimeout(context.Background(), controlCallTimeout)
+		reader.Close(closeCtx, nil)
+		cancelClose()
+	}
 	if errors.Is(err, tmux.ErrControlUnavailable) {
 		w.poll(ctx, id, stop, input)
 		return
@@ -449,13 +462,9 @@ func (w *Watcher) watch(ctx context.Context, id string, stop <-chan struct{}, in
 		w.clearIfCurrent(id, stop)
 		return
 	}
-	// Where the server keeps what it prints to a control client, a forked
-	// client started ahead of each frame does the reading; it is released
-	// over the control client, so it goes first.
-	reader := w.driver.ArmCapture(control, id)
 	closeControl := func() {
 		closeCtx, cancelClose := context.WithTimeout(context.Background(), controlCallTimeout)
-		reader.Close(closeCtx)
+		reader.Close(closeCtx, control)
 		_ = control.CloseContext(closeCtx)
 		cancelClose()
 	}
