@@ -224,10 +224,16 @@ func TestArmedCaptureStartsAndClosesWithoutAControlClient(t *testing.T) {
 	early.Arm()
 	client := waiting(t, early)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	closing := time.Now()
 	early.ArmedCapture.Close(ctx, nil)
 	cancel()
 	if !ended(client, 10*time.Second) {
 		t.Fatal("a client started ahead of a control client that never opened is still waiting")
+	}
+	// The grace is for a client whose signal may have got through. Nothing
+	// signaled this one, and a watcher whose open was canceled waits here.
+	if took := time.Since(closing); took >= armedGrace {
+		t.Fatalf("closing a reader nothing had signaled took %v, the grace of one that was", took)
 	}
 
 	// Closed before the start has run, nothing is started at all.

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -187,5 +188,81 @@ exit 0
 	}
 	if elapsed := time.Since(started); elapsed > time.Second {
 		t.Fatalf("look outlived its cancelled context by %v", elapsed)
+	}
+}
+
+// A watcher is closed on two goroutines: the one its cancel starts and the
+// one that watched. The client waiting to do the next read is let go with a
+// line over the control client. When one of the two closed that client under
+// the other, the line was lost and a forked tmux had to let the reader go a
+// moment later, on every change of selection, with the watcher held until it
+// had.
+func TestFocusWatchStoppedLetsItsReaderGoOverTheControlClient(t *testing.T) {
+	driver := requireDriver(t)
+	id := "rg" + strings.ReplaceAll(time.Now().Format("150405.000000"), ".", "")
+	if err := driver.Create(id, os.TempDir(), "", nil, 80, 24); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	t.Cleanup(func() { driver.Kill(id) })
+
+	realTmux, err := exec.LookPath(tmux.Binary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	log := filepath.Join(dir, "invocations")
+	script := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> " + tmux.ShellQuote(log) + "\nexec " + tmux.ShellQuote(realTmux) + " \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "tmux"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	logged, err := tmux.NewWithSocket(testSocket)
+	if err != nil {
+		t.Fatalf("NewWithSocket: %v", err)
+	}
+	// readers counts the clients started to read: one per line that captures.
+	readers := func() int {
+		invocations, _ := os.ReadFile(log)
+		return strings.Count(string(invocations), " capture-pane ")
+	}
+
+	for round := 1; round <= 8; round++ {
+		frames := make(chan struct{}, 256)
+		watch := newTestWatcher(logged, func(msg any) {
+			if _, ok := msg.(Frame); ok {
+				select {
+				case frames <- struct{}{}:
+				default:
+				}
+			}
+		})
+		watch.keepsPrints = func(context.Context, *tmux.Control) bool { return true }
+		started := readers()
+		watch.SetFocus(id)
+		select {
+		case <-frames:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("round %d: no frame", round)
+		}
+		// The first read started one client, and the one for the next read
+		// follows it: that is the client the close has to let go.
+		deadline := time.Now().Add(5 * time.Second)
+		for readers() < started+2 {
+			if time.Now().After(deadline) {
+				t.Fatalf("round %d: no client was started for the next read", round)
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		watch.Close()
+	}
+
+	invocations, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, invocation := range strings.Split(string(invocations), "\n") {
+		if strings.Contains(invocation, " wait-for -S ") && !strings.Contains(invocation, " capture-pane ") {
+			t.Fatalf("a forked tmux let a reader go, which its control client does with one line: %q", invocation)
+		}
 	}
 }

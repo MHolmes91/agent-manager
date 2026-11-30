@@ -462,11 +462,17 @@ func (w *Watcher) watch(ctx context.Context, id string, stop <-chan struct{}, in
 		w.clearIfCurrent(id, stop)
 		return
 	}
+	// The cancel below and this goroutine's return both close, and the
+	// reader's client is let go over the control client: whichever comes
+	// second waits for the first, or it would close that client under it.
+	var closing sync.Once
 	closeControl := func() {
-		closeCtx, cancelClose := context.WithTimeout(context.Background(), controlCallTimeout)
-		reader.Close(closeCtx, control)
-		_ = control.CloseContext(closeCtx)
-		cancelClose()
+		closing.Do(func() {
+			closeCtx, cancelClose := context.WithTimeout(context.Background(), controlCallTimeout)
+			reader.Close(closeCtx, control)
+			_ = control.CloseContext(closeCtx)
+			cancelClose()
+		})
 	}
 	defer closeControl()
 	// A Bubble Tea send normally unblocks when its program stops, but the sink
