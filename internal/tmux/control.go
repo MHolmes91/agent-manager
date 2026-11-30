@@ -136,6 +136,7 @@ func (d *Driver) OpenControlContext(ctx context.Context, id string) (*Control, e
 	control := newControl(stdin, stdout)
 	control.cmd = cmd
 	control.socket = d.socket
+	control.capture.known = &d.captureRoute
 	control.cancelProcess = cancelProcess
 	control.reaped = make(chan struct{})
 	go func() {

@@ -27,7 +27,16 @@ type captureRoute struct {
 	// reading holds the buffer and the file for one capture at a time: a
 	// frame and a scrollback read can ask on two goroutines.
 	reading sync.Mutex
+	// known is what an earlier client on this driver's server found, so a
+	// client opened for each selection does not ask again.
+	known *atomic.Int32
 }
+
+const (
+	captureUnknown int32 = iota
+	capturePrinted
+	captureBuffered
+)
 
 // CapturePaneContext reads target's pane over the control pipe, with history
 // rows above the visible ones when history is positive, in the shape
@@ -74,9 +83,22 @@ func (c *Control) savedBuffer(ctx context.Context) (string, error) {
 // short of that leaves the printed capture in place: it shows the pane
 // correctly, which matters more than what it costs.
 func (c *Control) chooseCaptureRoute(ctx context.Context) {
-	version, err := c.commandContext(ctx, `display-message -p "#{version}"`, 1)
-	if err != nil || !capturePrintLeaks(version) {
+	known := captureUnknown
+	if c.capture.known != nil {
+		known = c.capture.known.Load()
+	}
+	if known == capturePrinted {
 		return
+	}
+	if known == captureUnknown {
+		version, err := c.commandContext(ctx, `display-message -p "#{version}"`, 1)
+		if err != nil {
+			return
+		}
+		if !capturePrintLeaks(version) {
+			c.rememberCaptureRoute(capturePrinted)
+			return
+		}
 	}
 	file, err := os.CreateTemp("", "am-capture-*")
 	if err != nil {
@@ -85,15 +107,26 @@ func (c *Control) chooseCaptureRoute(ctx context.Context) {
 	c.capture.path = file.Name()
 	c.capture.buffer = fmt.Sprintf("am_capture_%d_%d", os.Getpid(), captureSeq.Add(1))
 	if err := file.Close(); err == nil {
+		if known == captureBuffered {
+			c.capture.leaks = true
+			return
+		}
 		if _, err = c.commandContext(ctx, "set-buffer -b "+c.capture.buffer+" "+c.capture.buffer, 1); err == nil {
 			if saved, err := c.savedBuffer(ctx); err == nil && saved == c.capture.buffer {
 				c.capture.leaks = true
+				c.rememberCaptureRoute(captureBuffered)
 				return
 			}
 		}
 	}
 	_, _ = c.commandContext(ctx, "delete-buffer -b "+c.capture.buffer, 1)
 	_ = os.Remove(c.capture.path)
+}
+
+func (c *Control) rememberCaptureRoute(route int32) {
+	if c.capture.known != nil {
+		c.capture.known.Store(route)
+	}
 }
 
 // releaseCapture drops what the buffered route left behind. The buffer goes
