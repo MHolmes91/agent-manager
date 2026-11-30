@@ -101,7 +101,6 @@ func TestKeysTheManagerActsOnBuildAFrame(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			t.Parallel()
 			m := stillFocusedModel(t)
 			key := press(m)
 			if kept, _ := updateKeeping(t, m, key); kept {

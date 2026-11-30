@@ -92,9 +92,15 @@ func (s *Model) KeyPress(h KeyHost, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if keys.Saved {
 		return nil, h.Saved()
 	}
+	// Rows is read only by a key that scrolls the pane or brings a scrolled
+	// pane back, and asking for it lays out the footer.
+	rows := 0
+	if s.scroll != 0 || (!msg.Alt && (msg.Type == tea.KeyPgUp || msg.Type == tea.KeyPgDown) && s.PagesScrollback(id)) {
+		rows = h.PaneRows()
+	}
 	result := s.Key(msg, KeyContext{
 		SessionID:   id,
-		Rows:        h.PaneRows(),
+		Rows:        rows,
 		Detach:      keys.Detach,
 		Resize:      keys.Resize,
 		Editor:      keys.Editor,
