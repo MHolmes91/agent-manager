@@ -84,7 +84,8 @@ func TestThemeStylesApplyReplacement(t *testing.T) {
 func TestCompleteColorRendersAsThePlainColor(t *testing.T) {
 	previous := lipgloss.ColorProfile()
 	t.Cleanup(func() { lipgloss.SetColorProfile(previous) })
-	tokens := []string{"", "5", "12", "200", "#fff", "#000000", "not-a-color"}
+	// The last five start like a hex color and are not one.
+	tokens := []string{"", "5", "12", "200", "#fff", "#000000", "#ABCDEF", "not-a-color", "#", "#12", "#12345", "#gggggg", "#1234567"}
 	for _, palette := range Palettes {
 		tokens = append(tokens, palette.Bg, palette.Surface, palette.Overlay, palette.Border, palette.Bright, palette.Text,
 			palette.Dim, palette.Subtle, palette.Accent, palette.Accent2, palette.Remote, palette.Working, palette.Waiting,
