@@ -127,6 +127,40 @@ func TestControlCaptureGoesThroughABufferWhereThePrintLeaks(t *testing.T) {
 	}
 }
 
+// A client is closed from another goroutine than the one capturing through
+// it, the moment its watcher is stopped.
+func TestControlCaptureAndCloseDoNotRace(t *testing.T) {
+	for _, version := range []string{"3.5a", "3.6a"} {
+		server := newFakeServer()
+		server.send("%begin 1 0 0", "%end 1 0 0")
+		call := startCapture(server.control, "am_x:0.0", 0)
+		waitWritten(t, server, "#{version}")
+		closed := make(chan error, 1)
+		go func() { closed <- server.control.Close() }()
+		server.send("%begin 2 1 0", version, "%end 2 1 0")
+		// Whatever the client asks next gets an empty answer, until it is done.
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			for block := 3; block < 40; block++ {
+				select {
+				case <-server.control.Done():
+					return
+				case <-time.After(5 * time.Millisecond):
+				}
+				server.send(fmt.Sprintf("%%begin %d %d 0", block, block-1), fmt.Sprintf("%%end %d %d 0", block, block-1))
+			}
+		}()
+		<-call.text
+		<-call.err
+		if err := <-closed; err != nil {
+			t.Fatalf("%s: Close: %v", version, err)
+		}
+		server.feed.Close()
+		<-done
+	}
+}
+
 // What the first client found out about a server is not asked again by the
 // client the next selection opens.
 func TestControlCaptureAsksAServerOnce(t *testing.T) {
@@ -234,16 +268,14 @@ func TestControlCaptureRoutesAgreeOnALivePane(t *testing.T) {
 	target := PaneTarget(id)
 	printed, buffered := openControl(t, driver, id), openControl(t, driver, id)
 	// Pin each client to one route, whatever this server's version says.
-	printed.capture.once.Do(func() {})
-	buffered.capture.once.Do(func() {
-		file, err := os.CreateTemp("", "am-capture-*")
-		if err != nil {
-			t.Fatal(err)
-		}
-		file.Close()
-		buffered.capture.leaks, buffered.capture.buffer, buffered.capture.path = true, "am_capture_test_"+id, file.Name()
-	})
-	path := buffered.capture.path
+	printed.capture.chosen = true
+	file, err := os.CreateTemp("", "am-capture-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file.Close()
+	path := file.Name()
+	buffered.capture = captureRoute{chosen: true, leaks: true, buffer: "am_capture_test_" + id, path: path}
 
 	deadline := time.Now().Add(10 * time.Second)
 	for {

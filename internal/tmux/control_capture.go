@@ -19,14 +19,15 @@ var captureSeq atomic.Uint64
 // There the capture goes into a paste buffer, which tmux owns and replaces,
 // and the server writes it to a file this client reads back.
 type captureRoute struct {
-	once sync.Once
+	// mu guards the fields below, and holds the buffer and the file for one
+	// capture at a time: a frame and a scrollback read ask on two
+	// goroutines, and a close arrives on a third.
+	mu     sync.Mutex
+	chosen bool
 	// leaks is whether this server keeps a printed capture.
 	leaks  bool
 	buffer string
 	path   string
-	// reading holds the buffer and the file for one capture at a time: a
-	// frame and a scrollback read can ask on two goroutines.
-	reading sync.Mutex
 	// known is what an earlier client on this driver's server found, so a
 	// client opened for each selection does not ask again.
 	known *atomic.Int32
@@ -46,12 +47,16 @@ func (c *Control) CapturePaneContext(ctx context.Context, target string, history
 	if history > 0 {
 		rows = " -S -" + strconv.Itoa(history) + " -E -"
 	}
-	c.capture.once.Do(func() { c.chooseCaptureRoute(ctx) })
+	c.capture.mu.Lock()
+	if !c.capture.chosen {
+		c.chooseCaptureRoute(ctx)
+		c.capture.chosen = true
+	}
 	if !c.capture.leaks {
+		c.capture.mu.Unlock()
 		return c.commandContext(ctx, "capture-pane -p -e -t "+target+rows, 1)
 	}
-	c.capture.reading.Lock()
-	defer c.capture.reading.Unlock()
+	defer c.capture.mu.Unlock()
 	if _, err := c.commandContext(ctx, "capture-pane -e -b "+c.capture.buffer+" -t "+target+rows, 1); err != nil {
 		return "", err
 	}
@@ -76,8 +81,9 @@ func (c *Control) savedBuffer(ctx context.Context) (string, error) {
 	return string(saved), nil
 }
 
-// chooseCaptureRoute asks the server its version once, and on a server that
-// leaks proves the buffered route before trusting it: the file has to come
+// chooseCaptureRoute runs under the route's lock, once a client. It asks the
+// server its version, and on a server that
+// leaks it proves the buffered route before trusting it: the file has to come
 // back holding what the server was told to write, which it does not when
 // the server sees another filesystem than this process does. Anything
 // short of that leaves the printed capture in place: it shows the pane
@@ -130,9 +136,14 @@ func (c *Control) rememberCaptureRoute(route int32) {
 }
 
 // releaseCapture drops what the buffered route left behind. The buffer goes
-// while the client can still ask; the file goes either way.
+// while the client can still ask; the file goes either way. A capture that
+// arrives after it prints, so nothing is left behind a second time.
 func (c *Control) releaseCapture(ctx context.Context) {
-	if !c.capture.leaks {
+	c.capture.mu.Lock()
+	defer c.capture.mu.Unlock()
+	buffered := c.capture.leaks
+	c.capture.chosen, c.capture.leaks = true, false
+	if !buffered {
 		return
 	}
 	_, _ = c.commandContext(ctx, "delete-buffer -b "+c.capture.buffer, 1)
