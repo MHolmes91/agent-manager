@@ -6,6 +6,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/YoanWai/agent-manager/internal/ui/presentation"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/muesli/termenv"
@@ -34,7 +35,7 @@ func TestKeptLinesMatchAFreshPaint(t *testing.T) {
 					for _, bg := range []string{"", "#101010", "#c0ffee"} {
 						want := plain(line, width)
 						if bg != "" {
-							want = paint(line, width, bg)
+							want = paintedBefore(line, width, bg)
 						}
 						if got := Paint(line, width, bg); got != want {
 							t.Fatalf("round %d %s width %d bg %q: Paint(%q) = %q, want %q", round, profile.Name(), width, bg, line, got, want)
@@ -76,7 +77,7 @@ func TestPaintIsSafeFromSeveralGoroutines(t *testing.T) {
 			defer painters.Done()
 			for i := range 400 {
 				line := fmt.Sprintf("row %d of painter %d", i%50, painter%2)
-				if got, want := Paint(line, 40, "#202020"), paint(line, 40, "#202020"); got != want {
+				if got, want := Paint(line, 40, "#202020"), paintedBefore(line, 40, "#202020"); got != want {
 					t.Errorf("Paint(%q) = %q, want %q", line, got, want)
 					return
 				}
@@ -85,4 +86,18 @@ func TestPaintIsSafeFromSeveralGoroutines(t *testing.T) {
 		}()
 	}
 	painters.Wait()
+}
+
+// paintedBefore is Paint as it was before lines were kept: padded to the
+// width, then filled by presentation.Fill, which reads the profile itself.
+func paintedBefore(s string, width int, bg string) string {
+	w := ansi.StringWidth(s)
+	if w > width {
+		s = ansi.Truncate(s, width, "…")
+		w = ansi.StringWidth(s)
+	}
+	if w < width {
+		s += strings.Repeat(" ", width-w)
+	}
+	return presentation.Fill(s, bg)
 }
