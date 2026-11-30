@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -124,6 +125,46 @@ func TestControlCaptureGoesThroughABufferWhereThePrintLeaks(t *testing.T) {
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatalf("capture file %s outlived the client: %v", path, err)
 	}
+}
+
+// What the first client found out about a server is not asked again by the
+// client the next selection opens.
+func TestControlCaptureAsksAServerOnce(t *testing.T) {
+	var known atomic.Int32
+	first := newFakeServer()
+	first.control.capture.known = &known
+	first.send("%begin 1 0 0", "%end 1 0 0")
+	call := startCapture(first.control, "am_x:0.0", 0)
+	waitWritten(t, first, "#{version}")
+	first.send("%begin 2 1 0", "3.5a", "%end 2 1 0")
+	buffer, path := answerCaptureProof(t, first, 3, true)
+	waitWritten(t, first, "capture-pane -e -b "+buffer+" -t am_x:0.0\n")
+	first.send("%begin 5 4 0", "%end 5 4 0")
+	waitWritten(t, first, "am_x:0.0\nsave-buffer -b "+buffer+" '"+path+"'\n")
+	if err := os.WriteFile(path, []byte("row\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	first.send("%begin 6 5 0", "%end 6 5 0")
+	call.want(t, "row")
+
+	second := newFakeServer()
+	second.control.capture.known = &known
+	second.send("%begin 1 0 0", "%end 1 0 0")
+	call = startCapture(second.control, "am_y:0.0", 0)
+	waitWritten(t, second, " -t am_y:0.0\n")
+	second.send("%begin 2 1 0", "%end 2 1 0")
+	waitWritten(t, second, "save-buffer -b ")
+	sent := second.writes.String()
+	parts := regexp.MustCompile(`^capture-pane -e -b (am_capture_\d+_\d+) -t am_y:0\.0\nsave-buffer -b (am_capture_\d+_\d+) '([^']+)'\n$`).FindStringSubmatch(sent)
+	if parts == nil || parts[1] != parts[2] || parts[1] == buffer {
+		t.Fatalf("second client sent %q; want a buffered capture into a buffer of its own and nothing before it", sent)
+	}
+	if err := os.WriteFile(parts[3], []byte("other row\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	second.send("%begin 3 2 0", "%end 3 2 0")
+	call.want(t, "other row")
+	t.Cleanup(func() { os.Remove(path); os.Remove(parts[3]) })
 }
 
 // answerCaptureProof plays the server's side of the proof: it acknowledges
