@@ -10,6 +10,7 @@ import (
 // with no Model.
 type fakeKeyHost struct {
 	id       string
+	measured int
 	selected bool
 	keys     Bindings
 	pressed  []string
@@ -27,7 +28,10 @@ type fakeKeyHost struct {
 
 func (h *fakeKeyHost) Session() (string, bool) { return h.id, h.selected }
 
-func (h *fakeKeyHost) PaneRows() int { return 10 }
+func (h *fakeKeyHost) PaneRows() int {
+	h.measured++
+	return 10
+}
 
 func (h *fakeKeyHost) Bindings(pressed string) Bindings {
 	h.pressed = append(h.pressed, pressed)
@@ -287,5 +291,27 @@ func TestKeyPressArmsTheDividerOnTheSessionBinding(t *testing.T) {
 	}
 	if len(host.writes) != 0 {
 		t.Fatalf("the resize key was written to the pane: %#v", host.writes)
+	}
+}
+
+// Measuring the pane lays out the footer, so only a key that scrolls the
+// pane, or one typed while it is scrolled back, asks for it.
+func TestKeyPressMeasuresThePaneOnlyToScrollIt(t *testing.T) {
+	pane := &Model{}
+	pane.ApplyPane(PaneUpdate{SessionID: "s1", History: 50}, "s1")
+	host := &fakeKeyHost{id: "s1", selected: true}
+	for _, key := range []tea.KeyMsg{{Type: tea.KeyRunes, Runes: []rune("a")}, {Type: tea.KeyEnter}, {Type: tea.KeyUp}, {Type: tea.KeyPgUp, Alt: true}} {
+		pane.KeyPress(host, key)
+	}
+	if host.measured != 0 {
+		t.Fatalf("keys forwarded to a live pane measured it %d times", host.measured)
+	}
+	pane.KeyPress(host, tea.KeyMsg{Type: tea.KeyPgUp})
+	if host.measured != 1 || !pane.ScrolledBack() {
+		t.Fatalf("page up measured the pane %d times and scrolled=%t; want once and scrolled", host.measured, pane.ScrolledBack())
+	}
+	pane.KeyPress(host, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("a")})
+	if host.measured != 2 || pane.ScrolledBack() {
+		t.Fatalf("a key typed while scrolled back measured the pane %d times and left scrolled=%t; want twice and live", host.measured, pane.ScrolledBack())
 	}
 }
