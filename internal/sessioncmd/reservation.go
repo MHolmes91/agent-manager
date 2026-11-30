@@ -3,6 +3,8 @@ package sessioncmd
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -53,6 +55,18 @@ func (r *runtime) reservationInfo(reservation store.Reservation, names map[strin
 	}
 }
 
+// AbsolutePattern resolves a relative lease pattern against dir, so one file
+// leased as dir/file.md and as /repo/dir/file.md is one lease. A rooted
+// pattern is kept as typed: a name such as /live/<host>/<service> must read
+// the same from every worktree, and Windows calls it relative.
+func AbsolutePattern(dir, pattern string) string {
+	pattern = strings.TrimSpace(pattern)
+	if pattern == "" || filepath.IsAbs(pattern) || os.IsPathSeparator(pattern[0]) {
+		return pattern
+	}
+	return filepath.Join(dir, pattern)
+}
+
 // Reserve declares that this session is working on a set of paths. The
 // lease is advisory and expires on its own, so an agent that dies never
 // holds the repo hostage. Overlapping leases are reported rather than
@@ -97,7 +111,7 @@ func (s *Sessions) Reserve(sessionID string, patterns []string, mode, note strin
 		reservations = append(reservations, store.Reservation{
 			ID:         uuid.NewString()[:8],
 			SessionID:  caller.ID,
-			Pattern:    pattern,
+			Pattern:    AbsolutePattern(caller.Cwd, pattern),
 			Mode:       mode,
 			Note:       strings.TrimSpace(note),
 			AcquiredAt: now,
@@ -158,6 +172,7 @@ func (s *Sessions) ReleaseFiles(sessionID string, patterns []string) (int, error
 	}
 	total := int64(0)
 	for _, pattern := range cleaned {
+		pattern = AbsolutePattern(caller.Cwd, pattern)
 		released, err := runtime.store.Release(caller.ID, pattern)
 		if err != nil {
 			return int(total), err

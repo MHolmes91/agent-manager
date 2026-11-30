@@ -1,11 +1,14 @@
 package sessioncmd
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/store"
+	"github.com/google/uuid"
 )
 
 func TestReservationsSurfaceOverlapWithoutBlockingIt(t *testing.T) {
@@ -141,5 +144,69 @@ func TestReleasingBlankPathsDoesNotDropEveryLease(t *testing.T) {
 	}
 	if len(listed) != 2 {
 		t.Fatalf("a blank path released real leases: %+v", listed)
+	}
+}
+
+func reserveConflicts(t *testing.T, h *sessionHarness, sessionID string, patterns ...string) []Reservation {
+	t.Helper()
+	result, err := h.sessions.Reserve(sessionID, patterns, "", "", 0)
+	if err != nil {
+		t.Fatalf("Reserve %v: %v", patterns, err)
+	}
+	return result.Conflicts
+}
+
+func TestARelativeAndAnAbsolutePathToOneFileConflict(t *testing.T) {
+	absolute := func(h *sessionHarness, rel string) string { return filepath.Join(h.caller.Cwd, rel) }
+	for _, order := range []string{"relative first", "absolute first"} {
+		t.Run(order, func(t *testing.T) {
+			h := newStoreSessionHarness(t)
+			rivalID := h.addSessionRow(t, "rival")
+			first, second := "dir/file.md", absolute(h, "dir/file.md")
+			if order == "absolute first" {
+				first, second = second, first
+			}
+			reserveConflicts(t, h, h.caller.ID, first)
+			if clash := reserveConflicts(t, h, rivalID, second); len(clash) != 1 || clash[0].Holder != "calling-agent" {
+				t.Fatalf("conflicts = %+v, want the caller's lease", clash)
+			}
+		})
+	}
+
+	h := newStoreSessionHarness(t)
+	rivalID := h.addSessionRow(t, "rival")
+	held, err := h.sessions.Reserve(h.caller.ID, []string{"dir/*.md"}, "", "", 0)
+	if err != nil {
+		t.Fatalf("Reserve glob: %v", err)
+	}
+	if got := held.Reserved[0].Pattern; got != absolute(h, "dir/*.md") {
+		t.Fatalf("stored pattern = %q, want it absolute with its wildcard", got)
+	}
+	if clash := reserveConflicts(t, h, rivalID, absolute(h, "dir/file.md")); len(clash) != 1 {
+		t.Fatalf("an absolute literal under a relative glob did not clash: %+v", clash)
+	}
+
+	reserveConflicts(t, h, h.caller.ID, absolute(h, "dir/other.md"))
+	released, err := h.sessions.ReleaseFiles(h.caller.ID, []string{"dir/other.md"})
+	if err != nil || released != 1 {
+		t.Fatalf("releasing by the relative form = %d, %v, want the absolute lease dropped", released, err)
+	}
+}
+
+// A lease name such as /live/<host>/<service> is not a file in any checkout,
+// so sessions in different directories must still meet on it, while one
+// relative path names a different file in each.
+func TestRootedNamesConflictAcrossDirectoriesAndRelativePathsDoNot(t *testing.T) {
+	h := newStoreSessionHarness(t)
+	elsewhere := uuid.NewString()[:8]
+	if err := h.store.CreateSession(store.Session{
+		ID: elsewhere, Name: "other-worktree", Tool: h.caller.Tool, Cwd: t.TempDir(), Status: status.Idle,
+	}); err != nil {
+		t.Fatalf("create session row: %v", err)
+	}
+	reserveConflicts(t, h, h.caller.ID, "/live/vps/hermes", "dir/file.md")
+	clash := reserveConflicts(t, h, elsewhere, "/live/vps/hermes", "dir/file.md")
+	if len(clash) != 1 || clash[0].Pattern != "/live/vps/hermes" {
+		t.Fatalf("conflicts = %+v, want the /live/ lease alone", clash)
 	}
 }
