@@ -100,6 +100,8 @@ type Watcher struct {
 	fast bool
 	// paced wakes a capture waiting out the old pace when fast flips.
 	paced chan struct{}
+	// keepsPrints stands in for the question put to the server, in tests.
+	keepsPrints func(context.Context, *tmux.Control) bool
 }
 
 // retryBackoff is how long a failed session sits before the watcher
@@ -316,23 +318,57 @@ func (w *Watcher) Query(command string) (string, bool) {
 // visible ones, in the exec capture's shape: over the serving control
 // client, or by a forked capture of the same rows when there is none.
 func (w *Watcher) History(id string, lines int) (string, bool) {
-	w.mu.Lock()
-	control := w.control
-	w.mu.Unlock()
-	if control != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), controlCallTimeout)
-		out, err := control.CapturePaneContext(ctx, tmux.PaneTarget(id), lines)
-		cancel()
-		if err == nil {
+	if !w.servingPrintsLeak() {
+		out, ok := w.Query(fmt.Sprintf(`capture-pane -p -e -t %s -S %d -E -`, tmux.PaneTarget(id), -lines))
+		if ok {
 			return MatchExecShape(out), true
 		}
 	}
-	// No control client: a forked capture of the same rows comes back in
-	// the exec shape already.
+	// No control client, or one whose server keeps what it prints: a
+	// forked capture of the same rows comes back in the exec shape already.
 	ctx, cancel := context.WithTimeout(context.Background(), controlCallTimeout)
 	defer cancel()
 	out, err := w.driver.CapturePaneHistoryContext(ctx, id, lines)
 	return out, err == nil
+}
+
+// printsLeak reports whether control's server keeps every capture printed
+// to a control client, where a forked client has to do the reading.
+func (w *Watcher) printsLeak(ctx context.Context, control *tmux.Control) bool {
+	if w.keepsPrints != nil {
+		return w.keepsPrints(ctx, control)
+	}
+	return control.PrintedCaptureLeaks(ctx)
+}
+
+// servingPrintsLeak is printsLeak for the client serving the watched
+// session, if there is one. The watch loop has asked by the time anything
+// scrolls, so this is a read of the answer.
+func (w *Watcher) servingPrintsLeak() bool {
+	w.mu.Lock()
+	control := w.control
+	w.mu.Unlock()
+	if control == nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), controlCallTimeout)
+	defer cancel()
+	return w.printsLeak(ctx, control)
+}
+
+// capturePane reads the screen of the pane control watches, in the exec
+// capture's shape. Over the control client that is a line on a pipe already
+// open; a forked client costs a process, and is used only where the server
+// would keep what the control client was sent.
+func (w *Watcher) capturePane(ctx context.Context, control *tmux.Control, id string) (string, error) {
+	if w.printsLeak(ctx, control) {
+		return w.driver.CapturePaneContext(ctx, id)
+	}
+	pane, err := control.CommandContext(ctx, "capture-pane -p -e -t "+tmux.PaneTarget(id))
+	if err != nil {
+		return "", err
+	}
+	return MatchExecShape(pane), nil
 }
 
 func (w *Watcher) Unwatch(id string) {
@@ -445,13 +481,13 @@ func (w *Watcher) watch(ctx context.Context, id string, stop <-chan struct{}, in
 	clipboardWrites := control.WatchClipboard(strings.TrimSpace(paneID))
 	capture := func() (string, bool) {
 		callCtx, cancelCall := context.WithTimeout(ctx, controlCallTimeout)
-		pane, err := control.CapturePaneContext(callCtx, target, 0)
+		pane, err := w.capturePane(callCtx, control, id)
 		cancelCall()
 		if err != nil {
 			w.report(stop, fmt.Errorf("preview client for %s: %w", id, err))
 			return "", false
 		}
-		msg := Frame{SessionID: id, Preview: MatchExecShape(pane)}
+		msg := Frame{SessionID: id, Preview: pane}
 		// The capture carries no cursor, and a terminal without a visible
 		// cursor gives no sense of where typing lands. Mouse ownership and
 		// history depth ride along so the wheel can route from cached state
