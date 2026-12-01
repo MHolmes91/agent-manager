@@ -53,15 +53,22 @@ func Choose(ctx context.Context, repoRoot, baseRef, headRef, last string) (Base,
 // runGit returns a non-zero git exit as exitCode with a nil err; err is set
 // only when git could not be run at all.
 func runGit(ctx context.Context, root string, args ...string) (stdout string, exitCode int, err error) {
+	stdout, _, exitCode, err = runGitStderr(ctx, root, args...)
+	return stdout, exitCode, err
+}
+
+// runGitStderr is runGit that also returns what git wrote to stderr.
+func runGitStderr(ctx context.Context, root string, args ...string) (stdout, stderr string, exitCode int, err error) {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", root}, args...)...)
-	var out bytes.Buffer
+	var out, errOut bytes.Buffer
 	cmd.Stdout = &out
+	cmd.Stderr = &errOut
 	if err := cmd.Run(); err != nil {
 		var ee *exec.ExitError
 		if errors.As(err, &ee) {
-			return out.String(), ee.ExitCode(), nil
+			return out.String(), errOut.String(), ee.ExitCode(), nil
 		}
-		return "", -1, err
+		return "", "", -1, err
 	}
-	return out.String(), 0, nil
+	return out.String(), errOut.String(), 0, nil
 }
