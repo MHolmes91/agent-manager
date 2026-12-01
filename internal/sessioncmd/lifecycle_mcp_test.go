@@ -166,3 +166,30 @@ func TestLifecycleRelaunchHonorsTheMCPSetting(t *testing.T) {
 		})
 	}
 }
+
+func TestLifecycleRestartKeepsALiveAgentWhenTheMCPSettingCannotBeRead(t *testing.T) {
+	h := newSessionHarness(t)
+	lifecycle, err := NewLifecycle(harnessRuntime(t, h))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pane := PaneSize{Width: 80, Height: 24}
+	sess := store.Session{ID: "live", Name: "live", Tool: "echoer", Cwd: t.TempDir(), Status: status.Starting}
+	if _, err := lifecycle.Launch(LaunchRequest{
+		Session: sess, Tool: lifecycle.runtime.Config.Tools["echoer"], BaseCommand: "sleep 30", Pane: pane, Reason: lifecyclehook.ReasonSpawn,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if running, err := AgentRunning(h.driver, sess.ID); err != nil || !running {
+		t.Fatalf("the agent was not running before the restart: %v, %v", running, err)
+	}
+	breakMCPSettingRead(t, h)
+	_, want := h.store.MCPDisabled()
+
+	if _, err := lifecycle.Restart(sess, pane); err == nil || !strings.Contains(err.Error(), want.Error()) {
+		t.Fatalf("Restart = %v, want the failed settings read %q", err, want)
+	}
+	if running, err := AgentRunning(h.driver, sess.ID); err != nil || !running {
+		t.Fatalf("a failed settings read stopped the live agent: running %v, %v", running, err)
+	}
+}

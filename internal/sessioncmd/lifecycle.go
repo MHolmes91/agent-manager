@@ -372,6 +372,9 @@ func (l *Lifecycle) revive(sess store.Session, pane PaneSize, reason string) (Re
 		return RelaunchResult{}, err
 	}
 	tool = tool.WithChoice(sess.Choice)
+	if tool, err = launch.WithMCPSetting(l.runtime.Store, sess.Tool, tool); err != nil {
+		return RelaunchResult{}, err
+	}
 	if err := SnapshotRelaunch(l.runtime.Store, sess, tool, sess.AgentSessionID); err != nil {
 		return RelaunchResult{}, err
 	}
@@ -398,12 +401,15 @@ func (l *Lifecycle) Restart(listed store.Session, pane PaneSize) (RelaunchResult
 	if _, err := resolveTerminalDirectory(sess.Cwd); err != nil {
 		return RelaunchResult{}, fmt.Errorf("working directory no longer exists: %s", sess.Cwd)
 	}
+	tool = tool.WithChoice(sess.Choice)
+	if tool, err = launch.WithMCPSetting(l.runtime.Store, sess.Tool, tool); err != nil {
+		return RelaunchResult{}, err
+	}
 	if l.runtime.Driver.Exists(sess.ID) {
 		if _, err := l.kill(sess, lifecyclehook.ReasonRestart); err != nil {
 			return RelaunchResult{}, err
 		}
 	}
-	tool = tool.WithChoice(sess.Choice)
 	baseCommand, agentSessionID := tool.Command, ""
 	if tool.SessionIDFlag != "" {
 		agentSessionID = uuid.NewString()
@@ -429,9 +435,6 @@ func (l *Lifecycle) launchExisting(sess store.Session, tool config.Tool, baseCom
 	launchedAt := time.Now()
 	profile, err := l.runtime.Store.LaunchEnv(sess.Environment)
 	if err != nil {
-		return RelaunchResult{}, err
-	}
-	if tool, err = launch.WithMCPSetting(l.runtime.Store, sess.Tool, tool); err != nil {
 		return RelaunchResult{}, err
 	}
 	command, env, warning, err := launch.Environment(l.runtime.Hooks, sess.Tool, tool, baseCommand, sess.ID, sess.Cwd, launchedAt, profile)
