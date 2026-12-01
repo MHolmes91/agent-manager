@@ -179,18 +179,20 @@ func (d *Driver) OpenControlContext(ctx context.Context, id string) (*Control, e
 		// identify messages with it, and exits. The open then waits, the gate
 		// still held, for the client's stdout to close, which is the server
 		// letting go of its end. A client still there after attachGrace is
-		// one tmux is not answering, and is killed as before.
+		// one tmux is not answering, and is killed as before, as is one that
+		// cannot be asked.
 		//
 		// Before tmux 3.6 that last write gives up when the socket is full, so
 		// an identify that does not fit the socket buffer (the client's
 		// environment is most of it) is no safer than it was.
-		askToLeave(cmd)
-		grace := time.NewTimer(attachGrace)
-		select {
-		case <-control.done:
-		case <-grace.C:
+		if askToLeave(cmd) {
+			grace := time.NewTimer(attachGrace)
+			select {
+			case <-control.done:
+			case <-grace.C:
+			}
+			grace.Stop()
 		}
-		grace.Stop()
 		control.abort(ctx.Err())
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), commandTimeout)
 		reapErr := control.waitReaped(cleanupCtx)

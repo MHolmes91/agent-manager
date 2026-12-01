@@ -36,10 +36,10 @@ func controlUnavailable() error {
 }
 
 // askToLeave sends a tmux client SIGTERM, on which a control client writes
-// out what it had begun to tell the server and exits. A client that has
-// already been waited for is not signaled.
-func askToLeave(cmd *exec.Cmd) {
-	_ = cmd.Process.Signal(syscall.SIGTERM)
+// out what it had begun to tell the server and exits. It reports whether
+// the client was asked: one that has already been waited for is not.
+func askToLeave(cmd *exec.Cmd) bool {
+	return cmd.Process.Signal(syscall.SIGTERM) == nil
 }
 
 // sessionMissingExit reports has-session's answer for a session that is
