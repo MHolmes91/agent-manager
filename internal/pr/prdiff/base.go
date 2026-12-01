@@ -1,0 +1,67 @@
+package prdiff
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os/exec"
+	"regexp"
+)
+
+// Base is the ref the review screen diffs against.
+type Base struct {
+	Ref         string // ref to pass to ReviewBase
+	Incremental bool   // Ref is the last reviewed commit
+	ForcePushed bool   // last was given but is not an ancestor of head, or is not a commit in the clone
+}
+
+var shaPattern = regexp.MustCompile(`^[0-9a-fA-F]{7,40}$`)
+
+// Choose picks the last reviewed commit as the base when it is still an
+// ancestor of headRef, and the full PR diff against baseRef otherwise.
+func Choose(ctx context.Context, repoRoot, baseRef, headRef, last string) (Base, error) {
+	if last == "" {
+		return Base{Ref: baseRef}, nil
+	}
+	if !shaPattern.MatchString(last) {
+		return Base{}, fmt.Errorf("invalid last reviewed commit %q", last)
+	}
+
+	_, code, err := runGit(ctx, repoRoot, "rev-parse", "--verify", "-q", last+"^{commit}")
+	if err != nil {
+		return Base{}, err
+	}
+	if code != 0 {
+		return Base{Ref: baseRef, ForcePushed: true}, nil
+	}
+
+	_, code, err = runGit(ctx, repoRoot, "merge-base", "--is-ancestor", last, headRef)
+	if err != nil {
+		return Base{}, err
+	}
+	switch code {
+	case 0:
+		return Base{Ref: last, Incremental: true}, nil
+	case 1:
+		return Base{Ref: baseRef, ForcePushed: true}, nil
+	default:
+		return Base{}, fmt.Errorf("git merge-base --is-ancestor exited %d", code)
+	}
+}
+
+// runGit returns a non-zero git exit as exitCode with a nil err; err is set
+// only when git could not be run at all.
+func runGit(ctx context.Context, root string, args ...string) (stdout string, exitCode int, err error) {
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", root}, args...)...)
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	if err := cmd.Run(); err != nil {
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			return out.String(), ee.ExitCode(), nil
+		}
+		return "", -1, err
+	}
+	return out.String(), 0, nil
+}
