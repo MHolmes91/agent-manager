@@ -44,11 +44,3 @@ func configureBoundedCommand(cmd *exec.Cmd) {
 		}
 	}
 }
-
-// askToLeave sends cmd's process SIGTERM, on which a tmux client finishes
-// what it had begun to tell the server and exits.
-func askToLeave(cmd *exec.Cmd) {
-	if cmd.Process != nil {
-		_ = syscall.Kill(cmd.Process.Pid, syscall.SIGTERM)
-	}
-}
