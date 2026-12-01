@@ -5,3 +5,5 @@ package tmux
 import "os/exec"
 
 func configureBoundedCommand(cmd *exec.Cmd) {}
+
+func askToLeave(*exec.Cmd) {}

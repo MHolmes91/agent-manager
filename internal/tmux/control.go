@@ -174,13 +174,15 @@ func (d *Driver) OpenControlContext(ctx context.Context, id string) (*Control, e
 		// A control client killed between its identify messages takes a tmux
 		// before 3.7 down with it, and every session on the server: the
 		// server stops a control client whose control state it has not made
-		// yet. So a canceled open lets the handshake finish first, still
-		// under the exclusive gate, and leaves once the client is greeted. A
-		// client that does not greet in attachGrace is one tmux is not
-		// answering, and is killed as before.
+		// yet. So a canceled open asks its client to leave. On SIGTERM a tmux
+		// client that has not attached yet sends what it has queued, the rest
+		// of its identify messages with it, and exits; one that has attached
+		// detaches. The gate stays held until it has gone. A client still
+		// there after attachGrace is one tmux is not answering, and is killed
+		// as before.
+		askToLeave(cmd)
 		grace := time.NewTimer(attachGrace)
 		select {
-		case <-control.ready:
 		case <-control.done:
 		case <-grace.C:
 		}
@@ -193,10 +195,10 @@ func (d *Driver) OpenControlContext(ctx context.Context, id string) (*Control, e
 	}
 }
 
-// attachGrace is how long a canceled open waits for its client to finish
-// attaching before it kills it: ten times what an attach takes on a slow
-// machine, and short enough that a watcher being closed is not held long by
-// a server that has hung.
+// attachGrace is how long a canceled open gives its client to leave when
+// asked, before it kills it: many times what a tmux client takes to start
+// and exit on a slow machine, and short enough that a watcher being closed
+// is not held long by a server that has hung.
 const attachGrace = 400 * time.Millisecond
 
 // newControl wires the protocol loop over raw pipes. Split from OpenControl
