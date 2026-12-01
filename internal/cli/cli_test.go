@@ -589,7 +589,7 @@ func TestCommandsAndHelpCoverEverySection(t *testing.T) {
 	registered := []string{
 		"sessions", "snapshot", "spawn", "send", "type", "read", "wait", "message-status", "kill", "delete", "revive", "archive", "move", "rename-session", "archive-self", "kill-self", "prompts", "env",
 		"groups", "create-group", "delete-group", "rename-group", "task", "reserve", "release-files", "reservations", "terminal",
-		"rename", "review-repo", "review-base", "review-mode", "review-comment", "issue", "feature", "settings", "hooks", "export", "import", "update",
+		"rename", "review-repo", "review-base", "review-mode", "review-comment", "pr", "issue", "feature", "settings", "hooks", "export", "import", "update",
 	}
 	for _, name := range registered {
 		if table[name] == nil {
