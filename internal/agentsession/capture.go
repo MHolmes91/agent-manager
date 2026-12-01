@@ -654,9 +654,6 @@ func opencodeListError(err error, stdout []byte) error {
 		output = []byte("[output omitted after input limit]")
 	}
 	redact := func(text string) string {
-		if len(text) > opencodeRedactionInputBytes {
-			return "[diagnostic omitted after input limit]"
-		}
 		text = ansi.Strip(text)
 		// Redact before unescaping so quotes inside a secret cannot end its value.
 		for {
