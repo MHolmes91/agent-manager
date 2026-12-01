@@ -5,10 +5,14 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // Refs names the local refs a fetched PR lives under.
 type Refs struct{ Head, Base string }
+
+// A fetch stuck on a dead connection must not hang the command.
+const fetchTimeout = 30 * time.Second
 
 var branchPattern = regexp.MustCompile(`^[A-Za-z0-9._/@-]+$`)
 
@@ -26,7 +30,11 @@ func Fetch(ctx context.Context, repoRoot string, number int, baseBranch string) 
 		Head: fmt.Sprintf("refs/am-pr/%d/head", number),
 		Base: fmt.Sprintf("refs/am-pr/%d/base", number),
 	}
-	_, stderr, code, err := runGitStderr(ctx, repoRoot, "fetch", "--no-tags", "origin",
+	ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
+	defer cancel()
+	// An empty refmap stops a configured remote.origin.fetch from also
+	// updating refs/remotes/origin/<base>.
+	_, stderr, code, err := runGitStderr(ctx, repoRoot, "fetch", "--no-tags", "--refmap=", "origin",
 		fmt.Sprintf("+refs/pull/%d/head:%s", number, refs.Head),
 		fmt.Sprintf("+refs/heads/%s:%s", baseBranch, refs.Base),
 	)

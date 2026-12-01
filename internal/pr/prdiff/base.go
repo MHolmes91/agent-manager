@@ -5,8 +5,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"regexp"
+	"strings"
+	"time"
 )
 
 // Base is the ref the review screen diffs against.
@@ -28,7 +31,7 @@ func Choose(ctx context.Context, repoRoot, baseRef, headRef, last string) (Base,
 		return Base{}, fmt.Errorf("invalid last reviewed commit %q", last)
 	}
 
-	_, code, err := runGit(ctx, repoRoot, "rev-parse", "--verify", "-q", last+"^{commit}")
+	full, code, err := runGit(ctx, repoRoot, "rev-parse", "--verify", "-q", last+"^{commit}")
 	if err != nil {
 		return Base{}, err
 	}
@@ -42,7 +45,7 @@ func Choose(ctx context.Context, repoRoot, baseRef, headRef, last string) (Base,
 	}
 	switch code {
 	case 0:
-		return Base{Ref: last, Incremental: true}, nil
+		return Base{Ref: strings.TrimSpace(full), Incremental: true}, nil
 	case 1:
 		return Base{Ref: baseRef, ForcePushed: true}, nil
 	default:
@@ -60,10 +63,15 @@ func runGit(ctx context.Context, root string, args ...string) (stdout string, ex
 // runGitStderr is runGit that also returns what git wrote to stderr.
 func runGitStderr(ctx context.Context, root string, args ...string) (stdout, stderr string, exitCode int, err error) {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", root}, args...)...)
+	cmd.Env = gitEnv()
+	cmd.WaitDelay = time.Second
 	var out, errOut bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &errOut
 	if err := cmd.Run(); err != nil {
+		if ctx.Err() != nil {
+			return "", "", -1, ctx.Err()
+		}
 		var ee *exec.ExitError
 		if errors.As(err, &ee) {
 			return out.String(), errOut.String(), ee.ExitCode(), nil
@@ -71,4 +79,9 @@ func runGitStderr(ctx context.Context, root string, args ...string) (stdout, std
 		return "", "", -1, err
 	}
 	return out.String(), errOut.String(), 0, nil
+}
+
+// Nothing can answer a credential or ssh prompt here, so git fails instead.
+func gitEnv() []string {
+	return append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "SSH_ASKPASS_REQUIRE=never")
 }

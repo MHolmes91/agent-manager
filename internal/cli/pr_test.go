@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -16,12 +17,12 @@ import (
 type recordingMailbox struct{ calls []string }
 
 func (m *recordingMailbox) ReviewRepo(sessionID, target string) (string, error) {
-	m.calls = append(m.calls, "repo "+sessionID)
+	m.calls = append(m.calls, "repo "+sessionID+" "+target)
 	return "", nil
 }
 
-func (m *recordingMailbox) ReviewBase(sessionID, _, ref string) (string, error) {
-	m.calls = append(m.calls, "base "+sessionID+" "+ref)
+func (m *recordingMailbox) ReviewBase(sessionID, cwd, ref string) (string, error) {
+	m.calls = append(m.calls, "base "+sessionID+" "+cwd+" "+ref)
 	return "", nil
 }
 
@@ -32,12 +33,15 @@ func (m *recordingMailbox) ReviewScope(sessionID, scope string) (string, error) 
 
 func TestPRDiffUsageErrors(t *testing.T) {
 	cases := map[string][]string{
-		"no operand":   {},
-		"zero":         {"0"},
-		"negative":     {"-1"},
-		"not a number": {"abc"},
-		"non-hex last": {"12", "--last", "xyz1234"},
-		"short last":   {"12", "--last", "abc12"},
+		"no operand":        {},
+		"zero":              {"0"},
+		"negative":          {"-1"},
+		"not a number":      {"abc"},
+		"non-hex last":      {"12", "--last", "xyz1234"},
+		"short last":        {"12", "--last", "abc12"},
+		"empty last":        {"12", "--last", ""},
+		"empty last=":       {"12", "--last="},
+		"last first, empty": {"--last", "", "12"},
 	}
 	for label, args := range cases {
 		err := runPRDiff(&bytes.Buffer{}, prdiff.Deps{}, args, "abcd1234", t.TempDir())
@@ -74,35 +78,78 @@ func TestPRDiffCallsReview(t *testing.T) {
 	}
 	last := commit("a")
 	head := commit("b")
+	top := prGit(t, root, "rev-parse", "--show-toplevel")
 
-	var gotNumber int
-	mailbox := &recordingMailbox{}
-	deps := prdiff.Deps{
-		Info: func(_ context.Context, _ string, number int) (prdiff.Info, error) {
-			gotNumber = number
-			return prdiff.Info{BaseBranch: "main", HeadSHA: head}, nil
-		},
-		Fetch: func(_ context.Context, repoRoot string, number int, _ string) (prdiff.Refs, error) {
-			refs := prdiff.Refs{Head: fmt.Sprintf("refs/am-pr/%d/head", number), Base: fmt.Sprintf("refs/am-pr/%d/base", number)}
-			prGit(t, repoRoot, "update-ref", refs.Head, head)
-			prGit(t, repoRoot, "update-ref", refs.Base, last)
-			return refs, nil
-		},
-		Mailbox: mailbox,
+	cases := map[string]struct {
+		args []string
+		base string
+	}{
+		"last after operand":  {[]string{"12", "--last", last[:7]}, last},
+		"last before operand": {[]string{"--last", last[:7], "12"}, last},
+		"last equals":         {[]string{"12", "--last=" + last[:7]}, last},
+		"full sha":            {[]string{"12", "--last", last}, last},
+		"no last":             {[]string{"12"}, "refs/am-pr/12/base"},
 	}
+	for label, c := range cases {
+		t.Run(label, func(t *testing.T) {
+			var gotNumber int
+			mailbox := &recordingMailbox{}
+			deps := prdiff.Deps{
+				Info: func(_ context.Context, _ string, number int) (prdiff.Info, error) {
+					gotNumber = number
+					return prdiff.Info{BaseBranch: "main", HeadSHA: head}, nil
+				},
+				Fetch: func(_ context.Context, repoRoot string, number int, _ string) (prdiff.Refs, error) {
+					refs := prdiff.Refs{Head: fmt.Sprintf("refs/am-pr/%d/head", number), Base: fmt.Sprintf("refs/am-pr/%d/base", number)}
+					prGit(t, repoRoot, "update-ref", refs.Head, head)
+					prGit(t, repoRoot, "update-ref", refs.Base, last)
+					return refs, nil
+				},
+				Mailbox: mailbox,
+			}
 
+			out := &bytes.Buffer{}
+			if err := runPRDiff(out, deps, c.args, "abcd1234", root); err != nil {
+				t.Fatalf("runPRDiff: %v", err)
+			}
+			if gotNumber != 12 {
+				t.Fatalf("number = %d, want 12", gotNumber)
+			}
+			want := "since your last review at " + last[:7]
+			if label == "no last" {
+				want = "showing the full PR diff"
+			}
+			if !strings.Contains(out.String(), want) {
+				t.Fatalf("output = %q, want %q", out.String(), want)
+			}
+			wantCalls := []string{
+				"repo abcd1234 " + top,
+				"base abcd1234 " + root + " " + c.base,
+				"scope abcd1234 branch",
+			}
+			if strings.Join(mailbox.calls, "|") != strings.Join(wantCalls, "|") {
+				t.Fatalf("mailbox calls = %q, want %q", mailbox.calls, wantCalls)
+			}
+		})
+	}
+}
+
+func TestPRDiffHelpPrintsUsage(t *testing.T) {
 	out := &bytes.Buffer{}
-	if err := runPRDiff(out, deps, []string{"12", "--last", last}, "abcd1234", root); err != nil {
-		t.Fatalf("runPRDiff: %v", err)
+	err := runPRDiff(out, prdiff.Deps{}, []string{"-h"}, "abcd1234", t.TempDir())
+	if !errors.Is(err, ErrUsageShown) {
+		t.Fatalf("err = %v, want ErrUsageShown", err)
 	}
-	if gotNumber != 12 {
-		t.Fatalf("number = %d, want 12", gotNumber)
+	if !strings.Contains(out.String(), "usage: agent-manager "+usagePRDiff) {
+		t.Fatalf("output = %q", out.String())
 	}
-	if want := "since your last review at " + last[:7]; !strings.Contains(out.String(), want) {
-		t.Fatalf("output = %q, want %q", out.String(), want)
-	}
-	if len(mailbox.calls) != 3 || mailbox.calls[2] != "scope abcd1234 branch" {
-		t.Fatalf("mailbox calls = %q", mailbox.calls)
+}
+
+func TestRegisteredPRVerbDispatches(t *testing.T) {
+	resolve := func() string { return "abcd1234" }
+	err := Commands("dev", sampleSpecs)["pr"]([]string{"diff", "-h"}, resolve, t.TempDir())
+	if !errors.Is(err, ErrUsageShown) {
+		t.Fatalf("pr diff -h: %v, want ErrUsageShown", err)
 	}
 }
 

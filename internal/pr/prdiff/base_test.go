@@ -2,11 +2,14 @@ package prdiff
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func gitIn(t *testing.T, root string, args ...string) string {
@@ -57,7 +60,7 @@ func TestChooseAncestorIsIncremental(t *testing.T) {
 	root, commit := newRepo(t)
 	a := commit("a")
 	commit("b")
-	got, err := Choose(context.Background(), root, "base", "HEAD", a)
+	got, err := Choose(context.Background(), root, "base", "HEAD", a[:7])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +73,7 @@ func TestChooseLastEqualsHeadIsIncremental(t *testing.T) {
 	root, commit := newRepo(t)
 	commit("a")
 	b := commit("b")
-	got, err := Choose(context.Background(), root, "base", "HEAD", b)
+	got, err := Choose(context.Background(), root, "base", "HEAD", b[:10])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,5 +119,26 @@ func TestChooseRejectsBadLast(t *testing.T) {
 		if got != (Base{}) {
 			t.Errorf("last %q: got %+v, want zero Base", last, got)
 		}
+	}
+}
+
+func TestGitEnvDisablesPrompts(t *testing.T) {
+	env := gitEnv()
+	for _, want := range []string{"GIT_TERMINAL_PROMPT=0", "SSH_ASKPASS_REQUIRE=never"} {
+		if !slices.Contains(env, want) {
+			t.Errorf("env lacks %s", want)
+		}
+	}
+}
+
+func TestRunGitStderrReturnsContextErrorWhenKilled(t *testing.T) {
+	root, commit := newRepo(t)
+	commit("a")
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+
+	_, _, _, err := runGitStderr(ctx, root, "-c", "alias.slow=!sleep 3", "slow")
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v, want context deadline exceeded", err)
 	}
 }

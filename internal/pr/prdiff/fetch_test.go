@@ -2,6 +2,7 @@ package prdiff
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -45,7 +46,10 @@ func commitFile(t *testing.T, root, msg string) string {
 
 func TestFetchWritesOnlyAmPrRefs(t *testing.T) {
 	f := newFetchFixture(t)
-	before := gitIn(t, f.clone, "for-each-ref", "refs/heads")
+	gitIn(t, f.work, "checkout", "-q", "main")
+	f.mainSHA = commitFile(t, f.work, "advanced")
+	gitIn(t, f.work, "push", "-q", "origin", "main")
+	before := gitIn(t, f.clone, "for-each-ref")
 
 	refs, err := Fetch(context.Background(), f.clone, 7, "main")
 	if err != nil {
@@ -60,15 +64,20 @@ func TestFetchWritesOnlyAmPrRefs(t *testing.T) {
 	if got := gitIn(t, f.clone, "rev-parse", refs.Base); got != f.mainSHA {
 		t.Fatalf("base = %s, want %s", got, f.mainSHA)
 	}
-	if after := gitIn(t, f.clone, "for-each-ref", "refs/heads"); after != before {
-		t.Fatalf("branches changed:\n%s\n--\n%s", before, after)
+	changed := map[string]bool{}
+	for _, line := range strings.Split(gitIn(t, f.clone, "for-each-ref"), "\n") {
+		changed[line] = true
 	}
-	for _, line := range strings.Split(gitIn(t, f.clone, "for-each-ref", "--format=%(refname)"), "\n") {
-		switch {
-		case strings.HasPrefix(line, "refs/am-pr/7/"), strings.HasPrefix(line, "refs/heads/"), strings.HasPrefix(line, "refs/remotes/"):
-		default:
-			t.Fatalf("unexpected ref %q", line)
+	for _, line := range strings.Split(before, "\n") {
+		delete(changed, line)
+	}
+	for line := range changed {
+		if !strings.HasSuffix(line, "\trefs/am-pr/7/head") && !strings.HasSuffix(line, "\trefs/am-pr/7/base") {
+			t.Errorf("unexpected ref change: %q", line)
 		}
+	}
+	if len(changed) != 2 {
+		t.Errorf("changed refs = %v, want only am-pr head and base", changed)
 	}
 }
 
@@ -95,20 +104,21 @@ func TestFetchRejectsBadInput(t *testing.T) {
 	cases := []struct {
 		number int
 		base   string
+		prefix string
 	}{
-		{0, "main"},
-		{-3, "main"},
-		{7, "-evil"},
-		{7, "a b"},
-		{7, ""},
+		{0, "main", "invalid PR number"},
+		{-3, "main", "invalid PR number"},
+		{7, "-evil", "invalid base branch"},
+		{7, "a b", "invalid base branch"},
+		{7, "", "invalid base branch"},
 	}
 	for _, c := range cases {
 		_, err := Fetch(context.Background(), f.clone, c.number, c.base)
 		if err == nil {
 			t.Fatalf("Fetch(%d, %q) succeeded", c.number, c.base)
 		}
-		if !strings.Contains(err.Error(), "invalid") {
-			t.Fatalf("Fetch(%d, %q) error = %v, want an input error", c.number, c.base, err)
+		if !strings.HasPrefix(err.Error(), c.prefix) {
+			t.Fatalf("Fetch(%d, %q) error = %v, want prefix %q", c.number, c.base, err, c.prefix)
 		}
 		if got := gitIn(t, f.clone, "for-each-ref", "refs/am-pr"); got != "" {
 			t.Fatalf("Fetch(%d, %q) wrote refs:\n%s", c.number, c.base, got)
@@ -124,5 +134,19 @@ func TestFetchMissingPullRef(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "99") || !strings.Contains(err.Error(), "refs/pull/99/head") {
 		t.Fatalf("error = %v, want the number and git's stderr", err)
+	}
+}
+
+func TestFetchCancelledContext(t *testing.T) {
+	f := newFetchFixture(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	_, err := Fetch(ctx, f.clone, 7, "main")
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context canceled", err)
+	}
+	if !strings.Contains(err.Error(), "7") {
+		t.Fatalf("err = %v, want the PR number", err)
 	}
 }

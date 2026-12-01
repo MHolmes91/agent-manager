@@ -45,6 +45,12 @@ func Review(ctx context.Context, d Deps, sessionID, cwd string, number int, last
 		return "", err
 	}
 
+	if fetched, err := revParse(ctx, root, refs.Head); err != nil {
+		return "", err
+	} else if !strings.EqualFold(fetched, info.HeadSHA) {
+		return "", fmt.Errorf("origin's pull/%d/head is %s but gh reports %s; re-run, or check that origin is the PR's repository", number, shortSHA(fetched), shortSHA(info.HeadSHA))
+	}
+
 	out, code, err = runGit(ctx, root, "rev-parse", "HEAD")
 	if err != nil {
 		return "", err
@@ -53,7 +59,7 @@ func Review(ctx context.Context, d Deps, sessionID, cwd string, number int, last
 		return "", fmt.Errorf("worktree is not at the head of PR %d; run `gh pr checkout %d` in %s first", number, number, root)
 	}
 
-	base, err := Choose(ctx, root, refs.Base, refs.Head, last)
+	base, err := Choose(ctx, root, refs.Base, "HEAD", last)
 	if err != nil {
 		return "", err
 	}
@@ -68,20 +74,34 @@ func Review(ctx context.Context, d Deps, sessionID, cwd string, number int, last
 		lines = append(lines, fmt.Sprintf("PR %d: showing the full PR diff", number))
 	}
 
-	for _, call := range []func() (string, error){
-		func() (string, error) { return d.Mailbox.ReviewRepo(sessionID, root) },
-		func() (string, error) { return d.Mailbox.ReviewBase(sessionID, cwd, base.Ref) },
-		func() (string, error) { return d.Mailbox.ReviewScope(sessionID, "branch") },
+	for _, step := range []struct {
+		name string
+		call func() (string, error)
+	}{
+		{"review-repo", func() (string, error) { return d.Mailbox.ReviewRepo(sessionID, root) }},
+		{"review-base", func() (string, error) { return d.Mailbox.ReviewBase(sessionID, cwd, base.Ref) }},
+		{"review-scope", func() (string, error) { return d.Mailbox.ReviewScope(sessionID, "branch") }},
 	} {
-		line, err := call()
+		line, err := step.call()
 		if err != nil {
-			return "", err
+			return "", fmt.Errorf("%s: %w", step.name, err)
 		}
 		if line = strings.TrimSpace(line); line != "" {
 			lines = append(lines, line)
 		}
 	}
 	return strings.Join(lines, "\n"), nil
+}
+
+func revParse(ctx context.Context, root, ref string) (string, error) {
+	out, code, err := runGit(ctx, root, "rev-parse", "--verify", "-q", ref+"^{commit}")
+	if err != nil {
+		return "", err
+	}
+	if code != 0 {
+		return "", fmt.Errorf("cannot resolve %s in %s", ref, root)
+	}
+	return strings.TrimSpace(out), nil
 }
 
 func shortSHA(s string) string {

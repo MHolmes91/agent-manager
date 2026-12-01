@@ -2,7 +2,9 @@ package prdiff
 
 import (
 	"context"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -75,6 +77,9 @@ func TestGHInfoMissingGH(t *testing.T) {
 	_, err := GHInfo(context.Background(), t.TempDir(), 12)
 	if err == nil {
 		t.Fatal("expected error")
+	}
+	if !errors.Is(err, exec.ErrNotFound) {
+		t.Errorf("error %v is not exec.ErrNotFound", err)
 	}
 	if !strings.Contains(err.Error(), "gh") {
 		t.Errorf("error %q lacks gh", err)

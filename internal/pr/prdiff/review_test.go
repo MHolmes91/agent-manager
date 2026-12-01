@@ -97,8 +97,14 @@ func TestReviewForcePushedMessage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := f.mb.calls[1], "base s1 "+root+" refs/am-pr/12/base"; got != want {
-		t.Fatalf("ReviewBase call = %q, want %q", got, want)
+	top := gitIn(t, root, "rev-parse", "--show-toplevel")
+	wantCalls := []string{
+		"repo s1 " + top,
+		"base s1 " + root + " refs/am-pr/12/base",
+		"scope s1 branch",
+	}
+	if strings.Join(f.mb.calls, "|") != strings.Join(wantCalls, "|") {
+		t.Fatalf("calls = %q, want %q", f.mb.calls, wantCalls)
 	}
 	if !strings.Contains(msg, "force-pushed since your last review: showing the full PR diff") {
 		t.Fatalf("message %q lacks force-push text", msg)
@@ -114,8 +120,17 @@ func TestReviewNoLastShowsFullDiff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := f.mb.calls[1], "base s1 "+root+" refs/am-pr/12/base"; got != want {
-		t.Fatalf("ReviewBase call = %q, want %q", got, want)
+	top := gitIn(t, root, "rev-parse", "--show-toplevel")
+	wantCalls := []string{
+		"repo s1 " + top,
+		"base s1 " + root + " refs/am-pr/12/base",
+		"scope s1 branch",
+	}
+	if strings.Join(f.mb.calls, "|") != strings.Join(wantCalls, "|") {
+		t.Fatalf("calls = %q, want %q", f.mb.calls, wantCalls)
+	}
+	if !strings.Contains(msg, "PR 12: showing the full PR diff") {
+		t.Fatalf("message %q lacks full-diff text", msg)
 	}
 	if strings.Contains(msg, "force-pushed") {
 		t.Fatalf("unexpected force-push text: %q", msg)
@@ -125,7 +140,14 @@ func TestReviewNoLastShowsFullDiff(t *testing.T) {
 func TestReviewHeadMismatchWritesNothing(t *testing.T) {
 	root, commit := newRepo(t)
 	commit("a")
-	f := newReviewFixture(t, strings.Repeat("a", 40))
+	b := commit("b")
+	gitIn(t, root, "reset", "-q", "--hard", "HEAD~1")
+	f := newReviewFixture(t, b)
+	f.deps.Fetch = func(_ context.Context, repoRoot string, _ int, _ string) (Refs, error) {
+		gitIn(t, repoRoot, "update-ref", "refs/am-pr/12/head", b)
+		gitIn(t, repoRoot, "update-ref", "refs/am-pr/12/base", b)
+		return Refs{Head: "refs/am-pr/12/head", Base: "refs/am-pr/12/base"}, nil
+	}
 
 	_, err := Review(context.Background(), f.deps, "s1", root, 12, "")
 	if err == nil || !strings.Contains(err.Error(), "gh pr checkout 12") {
@@ -133,6 +155,82 @@ func TestReviewHeadMismatchWritesNothing(t *testing.T) {
 	}
 	if len(f.mb.calls) != 0 {
 		t.Fatalf("mailbox calls = %q, want none", f.mb.calls)
+	}
+}
+
+func TestReviewFetchedHeadDiffersFromGH(t *testing.T) {
+	root, commit := newRepo(t)
+	a := commit("a")
+	head := commit("b")
+	f := newReviewFixture(t, head)
+	f.deps.Fetch = func(_ context.Context, repoRoot string, _ int, _ string) (Refs, error) {
+		gitIn(t, repoRoot, "update-ref", "refs/am-pr/12/head", a)
+		gitIn(t, repoRoot, "update-ref", "refs/am-pr/12/base", a)
+		return Refs{Head: "refs/am-pr/12/head", Base: "refs/am-pr/12/base"}, nil
+	}
+
+	_, err := Review(context.Background(), f.deps, "s1", root, 12, a)
+	if err == nil {
+		t.Fatal("want an error")
+	}
+	for _, s := range []string{"pull/12/head", a[:7], head[:7], "gh reports", "origin is the PR's repository"} {
+		if !strings.Contains(err.Error(), s) {
+			t.Errorf("err = %v, lacks %q", err, s)
+		}
+	}
+	if len(f.mb.calls) != 0 {
+		t.Fatalf("mailbox calls = %q, want none", f.mb.calls)
+	}
+}
+
+func TestReviewComparesHeadsIgnoringCase(t *testing.T) {
+	root, commit := newRepo(t)
+	last := commit("a")
+	head := commit("b")
+	f := newReviewFixture(t, strings.ToUpper(head))
+	f.deps.Fetch = func(_ context.Context, repoRoot string, _ int, _ string) (Refs, error) {
+		gitIn(t, repoRoot, "update-ref", "refs/am-pr/12/head", head)
+		gitIn(t, repoRoot, "update-ref", "refs/am-pr/12/base", last)
+		return Refs{Head: "refs/am-pr/12/head", Base: "refs/am-pr/12/base"}, nil
+	}
+
+	msg, err := Review(context.Background(), f.deps, "s1", root, 12, last)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(msg, "since your last review") || len(f.mb.calls) != 3 {
+		t.Fatalf("msg = %q, calls = %q", msg, f.mb.calls)
+	}
+}
+
+type failingMailbox struct {
+	recordingMailbox
+	failOn string
+}
+
+func (m *failingMailbox) ReviewBase(sessionID, cwd, ref string) (string, error) {
+	m.recordingMailbox.calls = append(m.recordingMailbox.calls, "base")
+	if m.failOn == "base" {
+		return "", errors.New("mailbox down")
+	}
+	return "", nil
+}
+
+func TestReviewWrapsMailboxErrorWithStep(t *testing.T) {
+	root, commit := newRepo(t)
+	head := commit("a")
+	f := newReviewFixture(t, head)
+	mb := &failingMailbox{failOn: "base"}
+	f.deps.Mailbox = mb
+
+	_, err := Review(context.Background(), f.deps, "s1", root, 12, "")
+	if err == nil || !strings.Contains(err.Error(), "review-base") || !strings.Contains(err.Error(), "mailbox down") {
+		t.Fatalf("err = %v, want review-base wrapping mailbox down", err)
+	}
+	top := gitIn(t, root, "rev-parse", "--show-toplevel")
+	want := []string{"repo s1 " + top, "base"}
+	if strings.Join(mb.calls, "|") != strings.Join(want, "|") {
+		t.Fatalf("calls = %q, want %q", mb.calls, want)
 	}
 }
 
@@ -161,10 +259,18 @@ func TestReviewRejectsEmptyInfo(t *testing.T) {
 			commit("a")
 			f := newReviewFixture(t, "")
 			f.deps.Info = func(context.Context, string, int) (Info, error) { return info, nil }
+			fetched := false
+			f.deps.Fetch = func(context.Context, string, int, string) (Refs, error) {
+				fetched = true
+				return Refs{}, nil
+			}
 
 			_, err := Review(context.Background(), f.deps, "s1", root, 12, "")
 			if err == nil || !strings.Contains(err.Error(), "gh pr view 12") {
 				t.Fatalf("err = %v, want mention of gh pr view 12", err)
+			}
+			if fetched {
+				t.Fatal("Fetch was called")
 			}
 			if len(f.mb.calls) != 0 {
 				t.Fatalf("mailbox calls = %q, want none", f.mb.calls)

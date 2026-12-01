@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"flag"
 	"io"
 	"os"
 	"regexp"
@@ -50,7 +51,9 @@ func runPRDiff(out io.Writer, deps prdiff.Deps, args []string, sessionID, cwd st
 	if err != nil || number < 1 {
 		return usageError(usagePRDiff)
 	}
-	if *last != "" && !lastSHAPattern.MatchString(*last) {
+	lastGiven := false
+	set.Visit(func(f *flag.Flag) { lastGiven = lastGiven || f.Name == "last" })
+	if lastGiven && !lastSHAPattern.MatchString(*last) {
 		return usageError(usagePRDiff)
 	}
 	message, err := prdiff.Review(context.Background(), deps, sessionID, cwd, number, *last)
