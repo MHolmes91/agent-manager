@@ -264,6 +264,7 @@ func (s *State) viewCLIPicker(ctx ViewContext) Frame {
 	st := ctx.Styles
 	var b strings.Builder
 	s.lines.Reset()
+	nameWidth := s.cliNameWidth()
 	for i, name := range s.CLINames {
 		marker := "  "
 		labelStyle := st.Value
@@ -276,7 +277,14 @@ func (s *State) viewCLIPicker(ctx ViewContext) Frame {
 			box = "[ ]"
 		}
 		b.WriteString(marker)
-		b.WriteString(labelStyle.Render(box + " " + name))
+		mcp := "mcp [x]"
+		switch {
+		case s.CLINoMCP[name]:
+			mcp = "mcp n/a"
+		case s.CLIMCPOff[name]:
+			mcp = "mcp [ ]"
+		}
+		b.WriteString(labelStyle.Render(box + " " + name + strings.Repeat(" ", nameWidth-len(name)) + "  " + mcp))
 		b.WriteByte('\n')
 		s.lines.Show(i, 1)
 	}
@@ -298,7 +306,7 @@ func (s *State) viewCLIPicker(ctx ViewContext) Frame {
 	b.WriteString(st.Subtle.Render("  * more will be supported soon!"))
 	s.lines.Skip(1)
 	s.lines.Show(len(s.CLINames), 1)
-	hint := [][2]string{{presentation.NavigationLabel(ctx.GlyphMode, "↑↓"), "move"}, {"space/↵", "toggle"}, {"esc", "back"}}
+	hint := [][2]string{{presentation.NavigationLabel(ctx.GlyphMode, "↑↓"), "move"}, {"space/↵", "toggle"}, {"m", "MCP tools"}, {"esc", "back"}}
 	if reqFocused {
 		hint = [][2]string{{presentation.NavigationLabel(ctx.GlyphMode, "↑↓"), "move"}, {"↵", "open request issue"}, {"esc", "back"}}
 	}

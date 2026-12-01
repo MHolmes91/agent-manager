@@ -20,6 +20,9 @@ type Setting struct {
 	True, False           string
 	TrueLabel, FalseLabel string
 	Proactive             bool
+	// WithPrefs marks a list key the dialog saves with the other
+	// preferences, because its picker steps it through Values.
+	WithPrefs bool
 }
 
 var onOff = []string{"on", "off"}
@@ -108,6 +111,7 @@ var table = []Setting{
 		Flag: func(s *State) *bool { return &s.NotifyFinished }, True: "on", False: "off"},
 	{Spec: Spec{Key: NotifyCommandSetting}},
 	{Spec: Spec{Key: EditorSetting, Row: "editor"}, Field: FieldEditor},
+	{Spec: Spec{Key: MCPDisabledSetting, List: true, Row: "CLIs"}, Field: FieldCLIs, WithPrefs: true},
 	{Spec: Spec{Key: HiddenToolsSetting, List: true, Row: "CLIs"}, Field: FieldCLIs},
 }
 
@@ -143,7 +147,7 @@ func paletteNames() []string {
 // saved reports a key the dialog writes with the other preferences: the
 // shell-only key and the hidden CLIs, which have their own save, are not.
 func (s Setting) saved() bool {
-	return s.Row != "" && !s.List
+	return s.Row != "" && (!s.List || s.WithPrefs)
 }
 
 // on reads a stored spelling as the flag's side. An unknown or empty

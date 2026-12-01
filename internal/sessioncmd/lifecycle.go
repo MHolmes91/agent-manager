@@ -242,6 +242,10 @@ func (l *Lifecycle) Launch(request LaunchRequest) (LaunchResult, error) {
 		discard()
 		return LaunchResult{}, err
 	}
+	if request.Tool, err = launch.WithMCPSetting(l.runtime.Store, sess.Tool, request.Tool); err != nil {
+		discard()
+		return LaunchResult{}, err
+	}
 	command, env, warning, err := launch.Environment(l.runtime.Hooks, sess.Tool, request.Tool, request.BaseCommand, sess.ID, sess.Cwd, time.Time{}, profile)
 	if err != nil {
 		discard()
@@ -425,6 +429,9 @@ func (l *Lifecycle) launchExisting(sess store.Session, tool config.Tool, baseCom
 	launchedAt := time.Now()
 	profile, err := l.runtime.Store.LaunchEnv(sess.Environment)
 	if err != nil {
+		return RelaunchResult{}, err
+	}
+	if tool, err = launch.WithMCPSetting(l.runtime.Store, sess.Tool, tool); err != nil {
 		return RelaunchResult{}, err
 	}
 	command, env, warning, err := launch.Environment(l.runtime.Hooks, sess.Tool, tool, baseCommand, sess.ID, sess.Cwd, launchedAt, profile)

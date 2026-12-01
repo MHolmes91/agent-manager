@@ -21,7 +21,7 @@ func Specs(tools []string) []Spec {
 	for i, setting := range table {
 		spec := setting.Spec
 		switch spec.Key {
-		case DefaultToolSetting, HiddenToolsSetting:
+		case DefaultToolSetting, HiddenToolsSetting, MCPDisabledSetting:
 			spec.Values = tools
 		default:
 			spec.Values = slices.Clone(spec.Values)

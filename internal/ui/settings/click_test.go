@@ -222,3 +222,24 @@ func TestKeyPickerFitsAShortTerminal(t *testing.T) {
 		}
 	}
 }
+
+// The MCP column sits right of the names: a click there toggles the CLI's
+// MCP tools, and a click on the name keeps toggling its visibility.
+func TestClickOnTheCLIPickerMCPColumnTogglesMCP(t *testing.T) {
+	ctx, view := testContext(), viewContext()
+	s := openState(ctx)
+	s.Field = FieldCLIs
+	press(&s, ctx, "enter")
+	_, line := paintedAt(t, &s, view, "codex")
+	lines := strings.Split(ansi.Strip(s.View(view).Body), "\n")
+	col := strings.Index(lines[line], "mcp")
+	if col < 0 {
+		t.Fatalf("the picker paints no mcp column:\n%s", strings.Join(lines, "\n"))
+	}
+	if s.Click(col, line, ctx); !s.CLIMCPOff["codex"] || s.CLIHidden["codex"] {
+		t.Fatalf("a click on the mcp column: off %v hidden %v, want codex off and still shown", s.MCPOffList(), s.CLIHidden)
+	}
+	if s.Click(col, line, ctx); s.CLIMCPOff["codex"] {
+		t.Fatalf("a second click should turn MCP back on, off %v", s.MCPOffList())
+	}
+}

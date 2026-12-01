@@ -46,6 +46,21 @@ const ProactiveCoordinationNote = `Other agent sessions may be running beside yo
 
 const OnRequestCoordinationNote = `Other agent sessions may be running beside you in Agent Manager. Work with them only when the user asks: on your own, do not list, message, spawn or wait on sessions, or claim tasks from the shared list. When the user does ask, run "agent-manager help" in your shell for the subcommands.`
 
+// WithMCPSetting returns tool as the MCP setting leaves it: a CLI turned off
+// in Settings registers nothing, so it launches without the agent-manager
+// tools and is pointed at the subcommands instead. The store is read per
+// launch, so a change in Settings reaches the next session without a restart.
+func WithMCPSetting(st *store.Store, toolName string, tool config.Tool) (config.Tool, error) {
+	off, err := st.MCPDisabled()
+	if err != nil {
+		return tool, err
+	}
+	if off[toolName] {
+		tool.MCP = mcpreg.StyleNone
+	}
+	return tool, nil
+}
+
 func coordinationNote(toolName string, tool config.Tool, proactive bool) string {
 	if mcpreg.Style(toolName, tool.MCP) != mcpreg.StyleNone {
 		return ""

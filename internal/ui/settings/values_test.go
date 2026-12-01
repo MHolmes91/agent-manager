@@ -1,6 +1,10 @@
 package settings
 
-import "testing"
+import (
+	"slices"
+	"strings"
+	"testing"
+)
 
 func TestRestoreUsesTheSameDefaultsAsOpening(t *testing.T) {
 	for name, values := range map[string]map[string]string{
@@ -24,5 +28,20 @@ func TestRestoreUsesTheSameDefaultsAsOpening(t *testing.T) {
 					want.LayoutSplit, want.EnterFocuses, want.ArrowStep, want.Notifications)
 			}
 		})
+	}
+}
+
+func TestMCPDisabledOpensRestoresAndKeepsOnlyKnownCLIs(t *testing.T) {
+	tools := Tools{Agents: []string{"claude", "codex"}, Known: map[string]bool{"claude": true, "codex": true}}
+	s := FromSnapshot(Snapshot{Values: map[string]string{MCPDisabledSetting: "codex,ghost"}, Tools: tools})
+	if got := strings.Join(s.MCPOffList(), ","); got != "codex" {
+		t.Fatalf("opened with MCP off for %q, want only the known codex", got)
+	}
+	s.Restore([]Readback{{Key: MCPDisabledSetting, Value: "claude"}}, "", nil, nil)
+	if got := strings.Join(s.MCPOffList(), ","); got != "claude" {
+		t.Fatalf("restored MCP off for %q, want claude", got)
+	}
+	if !slices.Contains(ReadbackKeys, MCPDisabledSetting) {
+		t.Fatalf("%s is never read back after a failed save", MCPDisabledSetting)
 	}
 }

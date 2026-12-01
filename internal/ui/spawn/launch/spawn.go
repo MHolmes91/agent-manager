@@ -127,6 +127,10 @@ func Run(services Services, request Request) (Result, error) {
 	}
 	result.Dir = dir
 	result.Worktree = request.Worktree
+	tool, err := launch.WithMCPSetting(services.Store, request.ToolName, tool)
+	if err != nil {
+		return result, err
+	}
 	plan := launch.Plan{}
 	if request.Kind == Shell {
 		plan.Command = tool.Command

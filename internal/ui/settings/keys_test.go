@@ -233,3 +233,41 @@ func TestArrowStepRowStepsThroughAttach(t *testing.T) {
 		t.Fatalf("a save writes %v, want arrow_step_keys attach", s.ChangedValues())
 	}
 }
+
+// m turns the agent-manager MCP tools off for the CLI under the cursor; the
+// choice rides the preferences save, and a CLI with no MCP client has none
+// to turn off.
+func TestCLIPickerTurnsMCPOffPerCLI(t *testing.T) {
+	ctx := testContext()
+	ctx.Tools.NoMCP = map[string]bool{"codex": true}
+	s := openState(ctx)
+	s.Field = FieldCLIs
+	press(&s, ctx, "enter")
+	if len(s.MCPOffList()) != 0 {
+		t.Fatalf("a fresh dialog has MCP off for %v", s.MCPOffList())
+	}
+	if result := press(&s, ctx, "m"); result.Notice.Text != "" || !s.Dirty || strings.Join(s.MCPOffList(), ",") != "claude" {
+		t.Fatalf("m on claude = %+v, off %v, dirty %v", result.Notice, s.MCPOffList(), s.Dirty)
+	}
+	press(&s, ctx, "down")
+	if result := press(&s, ctx, "m"); result.Notice.Text != "codex has no agent-manager MCP tools to turn off" || s.CLIMCPOff["codex"] {
+		t.Fatalf("m on a CLI with no MCP client = %+v, off %v", result.Notice, s.MCPOffList())
+	}
+	var hints []string
+	for _, hint := range s.View(viewContext()).Hints {
+		hints = append(hints, hint[0])
+	}
+	if !slices.Contains(hints, "m") {
+		t.Fatalf("the picker's footer names %v, want m among them", hints)
+	}
+	press(&s, ctx, "esc")
+	var saved *Value
+	for _, value := range s.ChangedValues() {
+		if value.Key == MCPDisabledSetting {
+			saved = &value
+		}
+	}
+	if saved == nil || saved.Value != "claude" {
+		t.Fatalf("the save carries %+v for %s, want claude", saved, MCPDisabledSetting)
+	}
+}

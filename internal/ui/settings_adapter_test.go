@@ -15,6 +15,7 @@ import (
 	"github.com/YoanWai/agent-manager/internal/config"
 	"github.com/YoanWai/agent-manager/internal/keybind"
 	"github.com/YoanWai/agent-manager/internal/launch"
+	"github.com/YoanWai/agent-manager/internal/mcpreg"
 	"github.com/YoanWai/agent-manager/internal/store"
 	uieffects "github.com/YoanWai/agent-manager/internal/ui/effects"
 	uirelease "github.com/YoanWai/agent-manager/internal/ui/notices/release"
@@ -3063,5 +3064,22 @@ func TestReopenedKeyPickerKeepsPendingSave(t *testing.T) {
 	m.drainEffects(t)
 	if got := storedSessionKeys(t, m).Binding(keybind.Detach).Label(); got != "f9" {
 		t.Fatalf("reopening and closing the picker reverted the accepted binding to %q", got)
+	}
+}
+
+func TestSettingsToolsNameTheCLIsThatRegisterNoMCPTools(t *testing.T) {
+	cfg, err := config.Default()
+	if err != nil {
+		t.Fatalf("Default: %v", err)
+	}
+	tools := settingsTools(cfg)
+	for _, name := range tools.Agents {
+		want := mcpreg.Style(name, cfg.Tools[name].MCP) == mcpreg.StyleNone
+		if tools.NoMCP[name] != want {
+			t.Errorf("%s: NoMCP = %v, want %v", name, tools.NoMCP[name], want)
+		}
+	}
+	if tools.NoMCP["claude"] || !tools.NoMCP["pi"] {
+		t.Errorf("claude registers the MCP tools and pi has no client, got NoMCP = %v", tools.NoMCP)
 	}
 }

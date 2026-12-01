@@ -144,3 +144,23 @@ func TestSetSettingIfChangedTellsOneOfManyWriters(t *testing.T) {
 		t.Fatalf("%d writers were told the value was new, want 1", told)
 	}
 }
+
+func TestMCPDisabledRoundTripsAsASortedList(t *testing.T) {
+	st := newTestStore(t)
+	if off, err := st.MCPDisabled(); err != nil || len(off) != 0 {
+		t.Fatalf("unset mcp_disabled = %v, %v; want none", off, err)
+	}
+	if err := st.SetMCPDisabled(map[string]bool{"grok": true, "claude": true, "pi": false}); err != nil {
+		t.Fatalf("SetMCPDisabled: %v", err)
+	}
+	if raw, err := st.Setting(MCPDisabledSetting); err != nil || raw != "claude,grok" {
+		t.Fatalf("stored mcp_disabled = %q, %v; want claude,grok", raw, err)
+	}
+	if err := st.SetSetting(MCPDisabledSetting, "claude, codex ,"); err != nil {
+		t.Fatalf("SetSetting: %v", err)
+	}
+	off, err := st.MCPDisabled()
+	if err != nil || len(off) != 2 || !off["claude"] || !off["codex"] {
+		t.Fatalf("MCPDisabled = %v, %v; want claude and codex", off, err)
+	}
+}

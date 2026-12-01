@@ -128,6 +128,18 @@ func (s *State) HiddenList() []string {
 	return names
 }
 
+// MCPOffList is the CLIs with their MCP tools turned off, in persist order.
+func (s *State) MCPOffList() []string {
+	names := make([]string, 0, len(s.CLIMCPOff))
+	for name, off := range s.CLIMCPOff {
+		if off {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	return names
+}
+
 // Values copies the dialog's chosen preferences into the ordered write
 // list the effect worker persists.
 func (s *State) Values() []Value {
@@ -148,6 +160,8 @@ func (s *State) Values() []Value {
 			values = append(values, Value{Key: ArrowStepSetting, Value: s.ArrowStep})
 		case EditorSetting:
 			values = append(values, Value{Key: EditorSetting, Value: s.Editor.Line()})
+		case MCPDisabledSetting:
+			values = append(values, Value{Key: MCPDisabledSetting, Value: strings.Join(s.MCPOffList(), ",")})
 		default:
 			values = append(values, Value{Key: setting.Key, Value: setting.spelling(*setting.Flag(s)), Proactive: setting.Proactive})
 		}
@@ -195,6 +209,8 @@ func (s *State) Restore(restored []Readback, hiddenRaw string, hiddenErr error, 
 			s.ArrowStep = ArrowStep(value.Value)
 		case EditorSetting:
 			s.Editor = NewEditorRow(value.Value, editors)
+		case MCPDisabledSetting:
+			s.CLIMCPOff = ParseHidden(value.Value)
 		default:
 			if setting := byKey(value.Key); setting != nil && setting.Flag != nil {
 				*setting.Flag(s) = setting.on(value.Value)

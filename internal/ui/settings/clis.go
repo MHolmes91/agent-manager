@@ -9,6 +9,7 @@ func (s *State) openCLIPicker(ctx Context) {
 	}
 	s.CLIPicker = true
 	s.CLINames = ctx.Tools.Agents
+	s.CLINoMCP = ctx.Tools.NoMCP
 	s.CLIHidden = hidden
 	s.CLICursor = 0
 }
@@ -27,6 +28,10 @@ func (s *State) cliPickerKey(msg tea.KeyMsg, ctx Context) Result {
 	case " ", "space":
 		if s.CLICursor < len(s.CLINames) {
 			return Result{Notice: s.toggleCLIHidden(s.CLINames[s.CLICursor])}
+		}
+	case "m":
+		if s.CLICursor < len(s.CLINames) {
+			return Result{Notice: s.toggleCLIMCP(ctx, s.CLINames[s.CLICursor])}
 		}
 	case "enter":
 		if s.CLICursor >= len(s.CLINames) {
@@ -56,6 +61,24 @@ func (s *State) ShowTools(tools Tools, preferred string) {
 	s.ToolIndex = ToolIndex(s.ToolNames, preferred)
 }
 
+// toggleCLIMCP flips whether a CLI launches with the agent-manager MCP tools.
+// A CLI that registers none has nothing to turn off.
+func (s *State) toggleCLIMCP(ctx Context, name string) Notice {
+	if ctx.Tools.NoMCP[name] {
+		return errorNotice(name + " has no agent-manager MCP tools to turn off")
+	}
+	if s.CLIMCPOff == nil {
+		s.CLIMCPOff = map[string]bool{}
+	}
+	if s.CLIMCPOff[name] {
+		delete(s.CLIMCPOff, name)
+	} else {
+		s.CLIMCPOff[name] = true
+	}
+	s.Dirty = true
+	return clearNotice()
+}
+
 // toggleCLIHidden flips visibility for one tool. At least one CLI must stay
 // enabled so new sessions still have something to launch.
 func (s *State) toggleCLIHidden(name string) Notice {
@@ -79,4 +102,20 @@ func (s *State) toggleCLIHidden(name string) Notice {
 	s.CLIHidden[name] = true
 	s.Dirty = true
 	return clearNotice()
+}
+
+// cliNameWidth is the widest CLI name, which the picker pads every name to
+// so the mcp column lines up.
+func (s *State) cliNameWidth() int {
+	width := 0
+	for _, name := range s.CLINames {
+		width = max(width, len(name))
+	}
+	return width
+}
+
+// cliMCPColumn is the first column of the mcp text: the cursor marker, the
+// checkbox and its space, the padded name, and the gap before it.
+func (s *State) cliMCPColumn() int {
+	return 2 + len("[x] ") + s.cliNameWidth() + 2
 }

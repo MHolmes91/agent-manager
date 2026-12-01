@@ -963,3 +963,22 @@ func pollUntilQueued(t *testing.T, m *harness, sessionID string, want int) {
 		time.Sleep(20 * time.Millisecond)
 	}
 }
+
+// A CLI turned off in Settings registered nothing at launch, so a message
+// to it names the shell command whatever the tool's startup style says.
+func TestThePollerReadsTheMCPSettingWhenItDelivers(t *testing.T) {
+	p, _ := newTestPollerWithSession(t)
+	p.mcpStyles = map[string]string{"claude": "claude", "codex": "codex"}
+	if got := p.mcpStyle("claude"); got != "claude" {
+		t.Fatalf("claude with the setting unset resolved %q, want claude", got)
+	}
+	if err := p.store.SetMCPDisabled(map[string]bool{"claude": true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := p.mcpStyle("claude"); got != mcpreg.StyleNone {
+		t.Fatalf("claude turned off resolved %q, want %q", got, mcpreg.StyleNone)
+	}
+	if got := p.mcpStyle("codex"); got != "codex" {
+		t.Fatalf("codex resolved %q while only claude is off, want codex", got)
+	}
+}

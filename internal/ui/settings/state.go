@@ -51,6 +51,10 @@ const (
 	// HiddenToolsSetting lists CLI tools omitted from new-session pickers
 	// (comma-separated names). Empty means every configured tool is shown.
 	HiddenToolsSetting = "hidden_tools"
+	// MCPDisabledSetting lists the CLIs launched without the agent-manager
+	// MCP tools (comma-separated names). Empty registers them for every CLI
+	// that takes them.
+	MCPDisabledSetting = "mcp_disabled"
 	// EditorSetting is the row store.Editor reads; the settings lane writes
 	// it with the other preferences.
 	EditorSetting = "editor"
@@ -120,9 +124,13 @@ type State struct {
 	// to it.
 	ManualTheme string
 	// CLIPicker is the sub-panel for which CLIs appear when creating sessions.
-	CLIPicker  bool
-	CLINames   []string
-	CLIHidden  map[string]bool
+	CLIPicker bool
+	CLINames  []string
+	CLIHidden map[string]bool
+	// CLIMCPOff is the CLIs whose agent-manager MCP tools the picker turned
+	// off, kept beside CLIHidden because the picker steps both.
+	CLIMCPOff  map[string]bool
+	CLINoMCP   map[string]bool
 	CLICursor  int
 	KeyPicker  bool
 	Tables     []keybind.Table
@@ -153,6 +161,9 @@ type State struct {
 type Tools struct {
 	Agents []string
 	Known  map[string]bool
+	// NoMCP is the CLIs that register no agent-manager MCP tools to begin
+	// with, so the picker has nothing to turn off for them.
+	NoMCP map[string]bool
 }
 
 // Enabled is Agents without the hidden ones.
@@ -214,6 +225,7 @@ func FromSnapshot(s Snapshot) State {
 		ThemeIndex:  uitheme.Index(s.Theme),
 		ManualTheme: uitheme.Palettes[uitheme.Index(value(ThemeSetting))].Name,
 		CLIHidden:   hidden,
+		CLIMCPOff:   s.Tools.KnownHidden(ParseHidden(value(MCPDisabledSetting))),
 		Editor:      NewEditorRow(value(EditorSetting), s.Editors),
 	}
 	for _, setting := range table {

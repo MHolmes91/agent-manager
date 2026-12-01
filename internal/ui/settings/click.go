@@ -16,7 +16,7 @@ func (s *State) Click(col, line int, ctx Context) Result {
 	case s.Prompts.open:
 		return s.clickPrompts(line)
 	case s.CLIPicker:
-		return s.clickCLI(line, ctx)
+		return s.clickCLI(col, line, ctx)
 	case s.KeyPicker:
 		return s.clickKey(line)
 	}
@@ -97,14 +97,17 @@ func (s *State) clickPrompts(line int) Result {
 	return Result{}
 }
 
-// clickCLI is a press on the CLI picker: a checkbox toggles at once, and
-// the request line opens its form.
-func (s *State) clickCLI(line int, ctx Context) Result {
+// clickCLI is a press on the CLI picker: a checkbox toggles at once, the
+// mcp column toggles its CLI's MCP tools, and the request line opens its form.
+func (s *State) clickCLI(col, line int, ctx Context) Result {
 	row, ok := s.lines.At(line)
 	if !ok {
 		return Result{}
 	}
 	s.CLICursor = row
+	if row < len(s.CLINames) && col >= s.cliMCPColumn() {
+		return s.cliPickerKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}}, ctx)
+	}
 	return s.cliPickerKey(enterKey, ctx)
 }
 

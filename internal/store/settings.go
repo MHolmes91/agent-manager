@@ -78,6 +78,10 @@ func (s *Store) SetProactiveCoordination(proactive bool) error {
 const (
 	DefaultToolSetting = "default_tool"
 	HiddenToolsSetting = "hidden_tools"
+	// MCPDisabledSetting lists the CLIs launched without the agent-manager
+	// MCP tools (comma-separated names). Empty registers them for every CLI
+	// that takes them.
+	MCPDisabledSetting = "mcp_disabled"
 )
 
 // DefaultTool is the CLI picked in Settings for new sessions, empty when none was.
@@ -91,28 +95,47 @@ func (s *Store) SetDefaultTool(name string) error {
 
 // HiddenTools is the set of CLIs turned off for new sessions in Settings.
 func (s *Store) HiddenTools() (map[string]bool, error) {
-	raw, err := s.Setting(HiddenToolsSetting)
-	if err != nil {
-		return nil, err
-	}
-	hidden := make(map[string]bool)
-	for _, part := range strings.Split(raw, ",") {
-		if name := strings.TrimSpace(part); name != "" {
-			hidden[name] = true
-		}
-	}
-	return hidden, nil
+	return s.nameSet(HiddenToolsSetting)
 }
 
 func (s *Store) SetHiddenTools(hidden map[string]bool) error {
-	names := make([]string, 0, len(hidden))
-	for name, on := range hidden {
+	return s.SetSetting(HiddenToolsSetting, joinNameSet(hidden))
+}
+
+// MCPDisabled is the set of CLIs launched without the agent-manager MCP
+// tools. Its reader sits beside HiddenTools because a launch and the poller
+// both ask it per session, never from a copy taken at startup.
+func (s *Store) MCPDisabled() (map[string]bool, error) {
+	return s.nameSet(MCPDisabledSetting)
+}
+
+func (s *Store) SetMCPDisabled(off map[string]bool) error {
+	return s.SetSetting(MCPDisabledSetting, joinNameSet(off))
+}
+
+func (s *Store) nameSet(key string) (map[string]bool, error) {
+	raw, err := s.Setting(key)
+	if err != nil {
+		return nil, err
+	}
+	names := make(map[string]bool)
+	for _, part := range strings.Split(raw, ",") {
+		if name := strings.TrimSpace(part); name != "" {
+			names[name] = true
+		}
+	}
+	return names, nil
+}
+
+func joinNameSet(set map[string]bool) string {
+	names := make([]string, 0, len(set))
+	for name, on := range set {
 		if on {
 			names = append(names, name)
 		}
 	}
 	slices.Sort(names)
-	return s.SetSetting(HiddenToolsSetting, strings.Join(names, ","))
+	return strings.Join(names, ",")
 }
 
 func (s *Store) SetSetting(key, value string) error {

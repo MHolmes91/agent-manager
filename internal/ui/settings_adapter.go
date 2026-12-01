@@ -3,6 +3,7 @@ package ui
 import (
 	"github.com/YoanWai/agent-manager/internal/config"
 	"github.com/YoanWai/agent-manager/internal/keybind"
+	"github.com/YoanWai/agent-manager/internal/mcpreg"
 	"github.com/YoanWai/agent-manager/internal/sessioncmd"
 	"github.com/YoanWai/agent-manager/internal/store"
 	"github.com/YoanWai/agent-manager/internal/systheme"
@@ -527,6 +528,20 @@ type columnClicker interface {
 
 var _ columnClicker = (*uisettings.Surface)(nil)
 
+// settingsTools is the dialog's CLI set with the ones that register no
+// agent-manager MCP tools marked, which persist cannot do: it may not depend
+// on the registration code.
+func settingsTools(cfg config.Config) uisettings.Tools {
+	tools := uipersist.Tools(cfg)
+	tools.NoMCP = make(map[string]bool)
+	for name, tool := range cfg.Tools {
+		if mcpreg.Style(name, tool.MCP) == mcpreg.StyleNone {
+			tools.NoMCP[name] = true
+		}
+	}
+	return tools
+}
+
 // settingsHost is the root as the Settings card reads it: the live key
 // tables, the cached store values and the update state a key reads.
 type settingsHost struct{ m *Model }
@@ -534,7 +549,7 @@ type settingsHost struct{ m *Model }
 func (h settingsHost) Context() uisettings.Context {
 	session, list := h.m.settingsKeyTables()
 	return uisettings.Context{
-		Tools:       uipersist.Tools(h.m.services.cfg),
+		Tools:       settingsTools(h.m.services.cfg),
 		Hidden:      h.m.settings.Cache.Hidden(),
 		DefaultTool: h.m.settings.Cache.Value(uisettings.DefaultToolSetting),
 		Session:     session,

@@ -135,6 +135,9 @@ func (s *Sessions) Create(sessionID string, opts CreateSessionOptions) (Session,
 	if worktreeGit != nil {
 		worktree = &WorktreeRequest{Base: base, Fetch: fetchSetting != "off"}
 	}
+	if chosen, err = launch.WithMCPSetting(runtime.store, toolName, chosen); err != nil {
+		return Session{}, err
+	}
 	plan := launch.Assemble(toolName, chosen, prompt, autoNamed, proactive)
 	if resume != "" {
 		plan = launch.AssembleResume(toolName, chosen, prompt, resume, autoNamed, proactive)
