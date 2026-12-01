@@ -43,9 +43,8 @@ func (c *LayoutCache) Measure(refs [][]Section, width, room int, glyph presentat
 	return c.measured
 }
 
-// ListHeight keeps the selected row's actual height separate from the maximum
-// budget measured across all reference tiers. Transient footers need that
-// height without painting the list legend again on each animation frame.
+// ListHeight includes the padding reserved for taller reference tiers.
+// Transient footers reuse it without repainting the list on each frame.
 func (c *LayoutCache) ListHeight(f Footer) int {
 	if c.listValid && c.listWidth == f.Width && c.listGlyph == f.Mode && c.listMeasurement == f.Measurement && reflect.DeepEqual(c.list, f.List) {
 		return c.listRows

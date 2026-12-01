@@ -2,7 +2,6 @@ package frame
 
 import (
 	"fmt"
-	"strings"
 	"testing"
 
 	"github.com/YoanWai/agent-manager/internal/ui/presentation"
@@ -39,14 +38,28 @@ func TestLayoutCacheListHeightUsesActualSelectedTiers(t *testing.T) {
 	}
 }
 
-func TestLayoutCacheListHeightDoesNotUseReferenceBudget(t *testing.T) {
+func TestLayoutCacheListHeightReservesTallestReference(t *testing.T) {
 	var cache LayoutCache
-	f := Footer{Mode: presentation.GlyphModeAdvanced, Width: 200, Measurement: Measurement{Mode: Titled, Rows: MaxRows}, List: []Section{{Title: "One", Pairs: [][2]string{{"x", "go"}}}, {Title: "Two", Pairs: [][2]string{{"q", "quit"}}}}}
-	if got := cache.ListHeight(f); got != 2 {
-		t.Fatalf("actual list height=%d want2, reference budget=%d", got, f.Measurement.Rows)
+	list := []Section{
+		{Title: "Session", Pairs: [][2]string{{"r", "rename"}}},
+		{Title: "View", Pairs: [][2]string{{"q", "quit"}}},
 	}
-	f.List[0].Pairs = append(f.List[0].Pairs, [2]string{"r", strings.Repeat("long ", 60)})
-	if got, want := cache.ListHeight(f), lipgloss.Height(f.ListLegend().Text); got != want || got != 3 {
-		t.Fatalf("changed tier height=%d want%d", got, want)
+	taller := append([]Section{{Title: "Messages", Pairs: [][2]string{{"M", "read"}}}}, list...)
+	f := Footer{Mode: presentation.GlyphModeAdvanced, Width: 200, List: list}
+	for _, tc := range []struct {
+		refs [][]Section
+		want int
+	}{
+		{[][]Section{list}, 2},
+		{[][]Section{list, taller}, 3},
+		{[][]Section{list}, 2},
+	} {
+		f.Measurement = cache.Measure(tc.refs, f.Width, MaxRows, f.Mode)
+		if got := lipgloss.Height(f.ListLegend().Text); got != tc.want {
+			t.Fatalf("painted height with %d references = %d, want %d", len(tc.refs), got, tc.want)
+		}
+		if got := cache.ListHeight(f); got != tc.want {
+			t.Fatalf("cached height with %d references = %d, want %d", len(tc.refs), got, tc.want)
+		}
 	}
 }
