@@ -190,6 +190,86 @@ func TestSavedOpencodeSessionList(t *testing.T) {
 	}
 }
 
+func TestSavedKiroSessionList(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in executable is a POSIX script")
+	}
+	cwd := resolvePath(t.TempDir())
+	list := func(dir string) string {
+		return `[{"cwd":` + jsonString(dir) + `,"sessions":[{"sessionId":"sess_saved","updatedAt":"2026-11-06T15:41:55.078Z"}],"complete":true}]`
+	}
+	for _, tc := range []struct {
+		name, stdout, stderr string
+		exit                 int
+		wantSaved            bool
+		wantError            []string
+		omit                 []string
+	}{
+		{
+			name: "missing proxy", exit: 2,
+			stderr:    "missing proxy environment\n  HTTPS_PROXY is required\n",
+			wantError: []string{"kiro-cli chat --list-sessions", "exit status 2", "missing proxy environment HTTPS_PROXY is required"},
+		},
+		{
+			name: "redacted stderr", exit: 2,
+			stderr:    "missing proxy token=token-secret password: password-secret https://user:pass@host/",
+			wantError: []string{"exit status 2", "missing proxy", "[REDACTED]"},
+			omit:      []string{"token-secret", "password-secret", "user:pass"},
+		},
+		{
+			name: "stderr tail", exit: 2,
+			stderr:    "START-OF-OUTPUT" + strings.Repeat("noise ", 200) + "END-OF-OUTPUT\n",
+			wantError: []string{"exit status 2", "END-OF-OUTPUT"}, omit: []string{"START-OF-OUTPUT"},
+		},
+		{
+			name: "stdout fallback", exit: 2, stdout: "missing proxy on stdout",
+			wantError: []string{"exit status 2", "missing proxy on stdout"},
+		},
+		{
+			name:      "invalid JSON",
+			stdout:    "START-OF-OUTPUT" + strings.Repeat("noise ", 200) + "token=json-secret END-OF-OUTPUT",
+			wantError: []string{"kiro-cli chat --list-sessions: printed no session list", "END-OF-OUTPUT", "[REDACTED]"},
+			omit:      []string{"START-OF-OUTPUT", "json-secret"},
+		},
+		{name: "saved with stderr warning", stderr: "warning from wrapper", stdout: list(cwd), wantSaved: true},
+		{name: "missing id", stdout: strings.ReplaceAll(list(cwd), "sess_saved", "sess_other")},
+		{name: "other directory", stdout: list(t.TempDir())},
+		{name: "empty list", stdout: `[]`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bin := t.TempDir()
+			quote := func(value string) string { return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'" }
+			script := fmt.Sprintf("#!/bin/sh\n[ \"$*\" = 'chat --list-sessions -f json' ] || exit 99\nprintf '%%s\\n' %s\nprintf '%%s\\n' %s >&2\nexit %d\n", quote(tc.stdout), quote(tc.stderr), tc.exit)
+			if err := os.WriteFile(filepath.Join(bin, "kiro-cli"), []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			saved, err := Saved("kiro", "kiro", "sess_saved", Launch{Cwd: cwd, Env: Env{"PATH": bin}})
+			if len(tc.wantError) == 0 {
+				if saved != tc.wantSaved || err != nil {
+					t.Fatalf("Saved = %v, %v, want %v, nil", saved, err, tc.wantSaved)
+				}
+				return
+			}
+			if saved || err == nil {
+				t.Fatalf("Saved = %v, %v, want false and an error", saved, err)
+			}
+			if !strings.HasPrefix(err.Error(), "cannot read the conversations kiro saved:") {
+				t.Errorf("error lost its prefix: %v", err)
+			}
+			for _, want := range tc.wantError {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q does not contain %q", err, want)
+				}
+			}
+			for _, secret := range tc.omit {
+				if strings.Contains(err.Error(), secret) {
+					t.Errorf("error contains %q", secret)
+				}
+			}
+		})
+	}
+}
+
 func TestSavedOtherStoreKeepsGenericError(t *testing.T) {
 	_, err := Saved("codex", "codex", "ses_saved", Launch{Cwd: t.TempDir(), Env: Env{"CODEX_HOME": t.TempDir()}})
 	if err == nil || err.Error() != "cannot read the conversations codex saved" {
