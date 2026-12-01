@@ -138,6 +138,10 @@ func controlUnavailable() error {
 	return fmt.Errorf("%w: its client panics on wide pane lines", ErrControlUnavailable)
 }
 
+// askToLeave reports that the client was not asked: a process here takes
+// no signal short of a kill, so a canceled open kills its client at once.
+func askToLeave(*exec.Cmd) bool { return false }
+
 // sessionMissingExit reports has-session's answer for a session that is
 // gone. psmux runs a server per session, so it finds none to ask and exits
 // 1 without saying why.

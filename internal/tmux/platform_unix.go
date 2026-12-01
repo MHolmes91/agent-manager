@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/YoanWai/agent-manager/internal/keybind"
 )
@@ -32,6 +33,13 @@ const firstWindow = "^"
 // controlUnavailable reports why control mode cannot be used; tmux's can.
 func controlUnavailable() error {
 	return nil
+}
+
+// askToLeave sends a tmux client SIGTERM, on which a control client writes
+// out what it had begun to tell the server and exits. It reports whether
+// the client was asked: one that has already been waited for is not.
+func askToLeave(cmd *exec.Cmd) bool {
+	return cmd.Process.Signal(syscall.SIGTERM) == nil
 }
 
 // sessionMissingExit reports has-session's answer for a session that is
