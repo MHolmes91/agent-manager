@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"golang.org/x/sync/semaphore"
@@ -185,7 +184,7 @@ func (d *Driver) OpenControlContext(ctx context.Context, id string) (*Control, e
 		// Before tmux 3.6 that last write gives up when the socket is full, so
 		// an identify that does not fit the socket buffer (the client's
 		// environment is most of it) is no safer than it was.
-		_ = cmd.Process.Signal(syscall.SIGTERM)
+		askToLeave(cmd)
 		grace := time.NewTimer(attachGrace)
 		select {
 		case <-control.done:

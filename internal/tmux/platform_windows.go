@@ -138,6 +138,10 @@ func controlUnavailable() error {
 	return fmt.Errorf("%w: its client panics on wide pane lines", ErrControlUnavailable)
 }
 
+// askToLeave does nothing: control mode is unavailable here, so no open
+// reaches it.
+func askToLeave(*exec.Cmd) {}
+
 // sessionMissingExit reports has-session's answer for a session that is
 // gone. psmux runs a server per session, so it finds none to ask and exits
 // 1 without saying why.
