@@ -768,3 +768,21 @@ func TestWithMCPSettingTurnsOffEveryToolThatRegisters(t *testing.T) {
 		t.Fatalf("only %d tools register MCP tools; the loop is not covering the shipped set", registering)
 	}
 }
+
+func TestWithMCPSettingReturnsAFailedReadAndLeavesTheToolAlone(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "state.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	tool := config.Tool{Command: "cat", PromptFlag: "-p", MCP: "claude"}
+	got, err := WithMCPSetting(st, "claude", tool)
+	if err == nil {
+		t.Fatal("a read on a closed store succeeded")
+	}
+	if got.MCP != tool.MCP || got.Command != tool.Command || got.PromptFlag != tool.PromptFlag {
+		t.Fatalf("a failed read changed the tool: got %+v, want %+v", got, tool)
+	}
+}

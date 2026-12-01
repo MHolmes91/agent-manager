@@ -982,3 +982,16 @@ func TestThePollerReadsTheMCPSettingWhenItDelivers(t *testing.T) {
 		t.Fatalf("codex resolved %q while only claude is off, want codex", got)
 	}
 }
+
+// A failed read keeps the startup style, because dropping a delivery over it
+// would lose the message.
+func TestThePollerKeepsTheStartupStyleWhenTheSettingCannotBeRead(t *testing.T) {
+	p, _ := newTestPollerWithSession(t)
+	p.mcpStyles = map[string]string{"claude": "claude"}
+	if err := p.store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got := p.mcpStyle("claude"); got != "claude" {
+		t.Fatalf("claude with an unreadable setting resolved %q, want its startup style claude", got)
+	}
+}
