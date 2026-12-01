@@ -75,7 +75,11 @@ func TestLifecycleLaunchDiscardsItsWorktreeWhenTheMCPSettingCannotBeRead(t *test
 	if _, statErr := os.Stat(worktree); !os.IsNotExist(statErr) {
 		t.Fatalf("the rollback worktree %s survived a failed launch: %v", worktree, statErr)
 	}
-	if out, _ := exec.Command("git", "-C", repo, "branch", "--list", "am/rolled-back").Output(); strings.TrimSpace(string(out)) != "" {
+	out, err := exec.Command("git", "-C", repo, "branch", "--list", "am/rolled-back").CombinedOutput()
+	if err != nil {
+		t.Fatalf("git branch --list: %v: %s", err, out)
+	}
+	if strings.TrimSpace(string(out)) != "" {
 		t.Fatalf("the rollback branch survived a failed launch: %q", out)
 	}
 	if h.driver.Exists(sess.ID) {
@@ -83,5 +87,82 @@ func TestLifecycleLaunchDiscardsItsWorktreeWhenTheMCPSettingCannotBeRead(t *test
 	}
 	if _, err := h.store.Get(sess.ID); err == nil {
 		t.Fatal("a row was stored for a launch that failed")
+	}
+}
+
+// registeringLifecycle gives echoer the claude registration style, which
+// writes a config file under the hooks directory when the tool launches with
+// the agent-manager MCP tools. That file is the observable of a registration.
+func registeringLifecycle(t *testing.T, h *sessionHarness) (*Lifecycle, string) {
+	t.Helper()
+	lifecycle, err := NewLifecycle(harnessRuntime(t, h))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool := lifecycle.runtime.Config.Tools["echoer"]
+	tool.MCP = "claude"
+	lifecycle.runtime.Config.Tools["echoer"] = tool
+	return lifecycle, filepath.Join(lifecycle.runtime.Hooks.Dir(), "mcp-claude.json")
+}
+
+func TestLifecycleRelaunchHonorsTheMCPSetting(t *testing.T) {
+	pane := PaneSize{Width: 80, Height: 24}
+	relaunches := map[string]func(*Lifecycle, store.Session) error{
+		"revive":  func(l *Lifecycle, s store.Session) error { _, err := l.Revive(s, pane); return err },
+		"restart": func(l *Lifecycle, s store.Session) error { _, err := l.Restart(s, pane); return err },
+	}
+	dead := func(t *testing.T, h *sessionHarness) store.Session {
+		t.Helper()
+		sess := store.Session{ID: "again", Name: "again", Tool: "echoer", Cwd: t.TempDir(), Status: status.Dead, AgentSessionID: "old-conv"}
+		if err := h.store.CreateSession(sess); err != nil {
+			t.Fatal(err)
+		}
+		return sess
+	}
+	for name, relaunch := range relaunches {
+		t.Run(name+" registers a CLI left on", func(t *testing.T) {
+			h := newSessionHarness(t)
+			lifecycle, registration := registeringLifecycle(t, h)
+			sess := dead(t, h)
+			if err := relaunch(lifecycle, sess); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(registration); err != nil {
+				t.Fatalf("a CLI left on wrote no registration: %v", err)
+			}
+		})
+		t.Run(name+" registers nothing for a CLI turned off", func(t *testing.T) {
+			h := newSessionHarness(t)
+			lifecycle, registration := registeringLifecycle(t, h)
+			sess := dead(t, h)
+			if err := h.store.SetMCPDisabled(map[string]bool{"echoer": true}); err != nil {
+				t.Fatal(err)
+			}
+			if err := relaunch(lifecycle, sess); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(registration); !os.IsNotExist(err) {
+				t.Fatalf("a CLI turned off wrote a registration: %v", err)
+			}
+			if !h.driver.Exists(sess.ID) {
+				t.Fatal("a CLI turned off was not relaunched")
+			}
+		})
+		t.Run(name+" returns a failed read before launching", func(t *testing.T) {
+			h := newSessionHarness(t)
+			lifecycle, registration := registeringLifecycle(t, h)
+			sess := dead(t, h)
+			breakMCPSettingRead(t, h)
+			_, want := h.store.MCPDisabled()
+			if err := relaunch(lifecycle, sess); err == nil || !strings.Contains(err.Error(), want.Error()) {
+				t.Fatalf("relaunch = %v, want the failed settings read %q", err, want)
+			}
+			if _, err := os.Stat(registration); !os.IsNotExist(err) {
+				t.Fatalf("a failed read still wrote a registration: %v", err)
+			}
+			if h.driver.Exists(sess.ID) {
+				t.Fatal("a pane was launched after the failed read")
+			}
+		})
 	}
 }
