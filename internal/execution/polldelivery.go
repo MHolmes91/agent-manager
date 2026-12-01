@@ -177,6 +177,10 @@ func (p *Runner) maybeDeliverInbox(sess store.Session, pane, derived string, age
 	if err != nil || typing {
 		return false, err
 	}
+	style, err := p.mcpStyle(sess.Tool)
+	if err != nil {
+		return false, err
+	}
 	claimed, err := p.store.ClaimMessage(msg.ID, time.Now())
 	if err != nil || !claimed {
 		return false, err
@@ -187,7 +191,7 @@ func (p *Runner) maybeDeliverInbox(sess store.Session, pane, derived string, age
 	// recipient would read it twice once someone presses Enter there.
 	ctx, cancel := context.WithTimeout(context.Background(), automaticDeliveryTimeout)
 	defer cancel()
-	envelope := inboxEnvelope(msg, p.mcpStyle(sess.Tool), p.senderIsShell(msg.SenderID))
+	envelope := inboxEnvelope(msg, style, p.senderIsShell(msg.SenderID))
 	if _, err := p.tmux.SubmitTextContext(ctx, sess.ID, envelope, p.composerDrafted(sess)); err != nil {
 		return false, errors.Join(
 			fmt.Errorf("dropped a message to %s from %s: %w", sess.Name, msg.SenderName, err),
@@ -334,13 +338,17 @@ func (p *Runner) senderIsShell(senderID string) bool {
 }
 
 // mcpStyle is the front a tool's sessions hold now: its startup style,
-// unless Settings turned the tool off since. A failed read keeps the startup
-// style, since dropping a delivery over it would lose the message.
-func (p *Runner) mcpStyle(tool string) string {
-	if off, err := p.store.MCPDisabled(); err == nil && off[tool] {
-		return mcpreg.StyleNone
+// unless Settings turned the tool off since. A failed read is returned before
+// the message is claimed, so it stays queued and the next poll retries it.
+func (p *Runner) mcpStyle(tool string) (string, error) {
+	off, err := p.store.MCPDisabled()
+	if err != nil {
+		return "", err
 	}
-	return p.mcpStyles[tool]
+	if off[tool] {
+		return mcpreg.StyleNone, nil
+	}
+	return p.mcpStyles[tool], nil
 }
 
 // replyInstruction spells the answer in the words of the front the
