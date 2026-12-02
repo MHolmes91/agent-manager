@@ -122,8 +122,8 @@ func TestChooseRejectsBadLast(t *testing.T) {
 	}
 }
 
-func TestGitEnvDisablesPrompts(t *testing.T) {
-	env := gitEnv()
+func TestGitCommandDisablesPrompts(t *testing.T) {
+	env := gitCommand(context.Background(), t.TempDir(), "status").Env
 	for _, want := range []string{"GIT_TERMINAL_PROMPT=0", "SSH_ASKPASS_REQUIRE=never"} {
 		if !slices.Contains(env, want) {
 			t.Errorf("env lacks %s", want)

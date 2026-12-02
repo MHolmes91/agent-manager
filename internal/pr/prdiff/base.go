@@ -62,9 +62,7 @@ func runGit(ctx context.Context, root string, args ...string) (stdout string, ex
 
 // runGitStderr is runGit that also returns what git wrote to stderr.
 func runGitStderr(ctx context.Context, root string, args ...string) (stdout, stderr string, exitCode int, err error) {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", root}, args...)...)
-	cmd.Env = gitEnv()
-	cmd.WaitDelay = time.Second
+	cmd := gitCommand(ctx, root, args...)
 	var out, errOut bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &errOut
@@ -81,7 +79,12 @@ func runGitStderr(ctx context.Context, root string, args ...string) (stdout, std
 	return out.String(), errOut.String(), 0, nil
 }
 
-// Nothing can answer a credential or ssh prompt here, so git fails instead.
-func gitEnv() []string {
-	return append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "SSH_ASKPASS_REQUIRE=never")
+// gitCommand turns git's prompts off, since nothing can answer a
+// credential or ssh prompt here, so git fails instead.
+func gitCommand(ctx context.Context, root string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", root}, args...)...)
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "SSH_ASKPASS_REQUIRE=never")
+	cmd.WaitDelay = time.Second
+	detachTerminal(cmd)
+	return cmd
 }
