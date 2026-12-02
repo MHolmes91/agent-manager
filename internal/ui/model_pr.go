@@ -61,6 +61,10 @@ type prState struct {
 	// lateError is a tracked action's error that answered while the view
 	// was off; the next visit says it.
 	lateError string
+	// refKey names the keys and layout refs was built for, so the footer
+	// reference is built again only when a binding or the table changes.
+	refKey string
+	refs   [][]legendSection
 }
 
 type prFetchMsg struct {
@@ -132,7 +136,8 @@ func (m *Model) prLeave() {
 // prKey sits before the real rail: it enters the view, and inside it takes
 // every key, so none reaches a rail action on the hidden selection. Every
 // key clears the status line, as in prr, but one that does nothing puts it
-// back.
+// back. The keys it runs are prKeySpecs', the table the footer and the ?
+// help read.
 func (m *Model) prKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 	name := keybind.Normalize(msg.String())
 	action, _ := m.services.listKeys.ActionFor(name)
@@ -146,50 +151,18 @@ func (m *Model) prKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 	l := m.workspace.pr.list
 	prev := l.Transient()
 	l.SetStatus("")
-	switch {
-	case name == "esc" || action == keybind.PRView:
-		m.prLeave()
-	case action == keybind.Help:
-		m.openHelp()
-	case action == keybind.Settings:
-		return m.openSettings(), true
-	case action == keybind.Messages:
-		m.openNotices("")
-	case action == keybind.Quit:
-		_, cmd := m.requestQuit()
-		return cmd, true
-	case action == keybind.Resize:
-		_, cmd := m.enterResizeMode()
-		return cmd, true
-	case action == keybind.Up:
-		l.Key("up")
-	case action == keybind.Down:
-		l.Key("down")
-	case action == keybind.Open || action == keybind.Attach:
-		if l.Key("enter").Intent == list.Open {
-			return m.prOpen(), true
-		}
-	case action == keybind.Review:
-		if l.Key("ctrl+r").Intent == list.Review {
-			return m.prReviewCmd(), true
-		}
-	default:
-		switch l.Key(name).Intent {
-		case list.Refresh:
-			return m.prRefresh(), true
-		case list.Open:
-			return m.prOpen(), true
-		case list.Review:
-			return m.prReviewCmd(), true
-		case list.Redraw:
-		default:
-			// A first g waits for the second and is not ignored.
-			if name != "g" {
-				l.SetStatus(prev)
-			}
-		}
+	spec, ok := prSpecFor(prSpecs(), name, action)
+	if !ok || spec.Run == nil || (spec.Write && m.workspace.pr.cfg.ReadOnly) {
+		l.SetStatus(prev)
+		return nil, true
 	}
-	return nil, true
+	s := m.prRowState()
+	s.Key, s.Action = name, action
+	cmd, did := spec.Run(m, s)
+	if !did {
+		l.SetStatus(prev)
+	}
+	return cmd, true
 }
 
 func (m *Model) prConfigCmd(reload bool) tea.Cmd {

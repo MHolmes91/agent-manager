@@ -1,0 +1,499 @@
+package ui
+
+import (
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/keybind"
+	"github.com/YoanWai/agent-manager/internal/pr/classify"
+	"github.com/YoanWai/agent-manager/internal/pr/link"
+	"github.com/YoanWai/agent-manager/internal/pr/list"
+	"github.com/YoanWai/agent-manager/internal/pr/refresh"
+	"github.com/YoanWai/agent-manager/internal/status"
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
+)
+
+// prHintCase is one state of the PR view. The parity matrix is the product
+// of prHintAxes: a task that adds a key adds the axis or value that shows
+// it, and every test here walks it.
+type prHintCase struct {
+	view       list.View
+	session    string
+	draft      bool
+	closed     bool
+	readOnly   bool
+	conceal    bool
+	showHidden bool
+	handled    bool
+	pending    bool
+	empty      bool
+}
+
+type prHintValue struct {
+	name string
+	set  func(*prHintCase)
+}
+
+var prHintAxes = []struct {
+	name   string
+	values []prHintValue
+}{
+	{"view", []prHintValue{{"others", nil}, {"own", func(c *prHintCase) { c.view = list.Own }}}},
+	{"session", []prHintValue{
+		{"none", nil},
+		{"working", func(c *prHintCase) { c.session = status.Working }},
+		{"waiting", func(c *prHintCase) { c.session = status.Waiting }},
+		{"idle", func(c *prHintCase) { c.session = status.Idle }},
+		{"dead", func(c *prHintCase) { c.session = status.Dead }},
+	}},
+	{"draft", []prHintValue{{"ready", nil}, {"draft", func(c *prHintCase) { c.draft = true }}}},
+	{"state", []prHintValue{{"open", nil}, {"closed", func(c *prHintCase) { c.closed = true }}}},
+	{"read_only", []prHintValue{{"writes", nil}, {"read_only", func(c *prHintCase) { c.readOnly = true }}}},
+	{"hidden", []prHintValue{
+		{"nothing", nil},
+		{"concealed", func(c *prHintCase) { c.conceal = true }},
+		{"shown", func(c *prHintCase) { c.conceal, c.showHidden = true, true }},
+		{"handled", func(c *prHintCase) { c.handled, c.showHidden = true, true }},
+	}},
+	{"messages", []prHintValue{{"quiet", nil}, {"pending", func(c *prHintCase) { c.pending = true }}}},
+	{"rows", []prHintValue{{"rows", nil}, {"empty", func(c *prHintCase) { c.empty = true }}}},
+}
+
+type prNamedCase struct {
+	name string
+	c    prHintCase
+}
+
+// prHintMatrix is every combination of the axes, with an empty view kept
+// once per view, read_only and messages value, since it has no row.
+func prHintMatrix() []prNamedCase {
+	out := []prNamedCase{{}}
+	for _, axis := range prHintAxes {
+		var next []prNamedCase
+		for _, nc := range out {
+			for _, v := range axis.values {
+				c := nc.c
+				if v.set != nil {
+					v.set(&c)
+				}
+				next = append(next, prNamedCase{name: strings.TrimPrefix(nc.name+"/"+v.name, "/"), c: c})
+			}
+		}
+		out = next
+	}
+	seen := map[prHintCase]bool{}
+	var kept []prNamedCase
+	for _, nc := range out {
+		if nc.c.empty {
+			nc.c = prHintCase{view: nc.c.view, readOnly: nc.c.readOnly, pending: nc.c.pending, empty: true}
+		}
+		if !seen[nc.c] {
+			seen[nc.c] = true
+			kept = append(kept, nc)
+		}
+	}
+	return kept
+}
+
+// prHintModel is the PR view in state c, its selected row #301.
+func prHintModel(t *testing.T, c prHintCase) *Model {
+	t.Helper()
+	m := shotModel()
+	m.selectSessionRow(t, "notes")
+	m.handleKey(prToggleKey(m))
+	if !m.prActive() {
+		t.Fatal("the PR toggle key did not enter the PR view")
+	}
+	m.workspace.pr.cfg.ReadOnly = c.readOnly
+	m.release.FeedPending = c.pending
+	selected := prTestPR(301, "The selected PR")
+	selected.HeadOID, selected.IsDraft, selected.State = prTestSHA, c.draft, "OPEN"
+	if c.closed {
+		selected.State = "CLOSED"
+	}
+	state := classify.AwaitingHuman
+	if c.view == list.Own {
+		state = classify.Approved
+	}
+	if c.handled {
+		state = classify.Handled
+	}
+	items := []classify.Item{{PR: selected, State: state}, {PR: prTestPR(302, "Another PR"), State: classify.NewDirect}}
+	if c.conceal {
+		items = append(items, classify.Item{PR: prTestPR(303, "A concealed PR"), State: classify.WaitingOnAuthor})
+	}
+	if c.empty {
+		items = nil
+	}
+	var res refresh.Result
+	if c.view == list.Own {
+		res.Own = items
+	} else {
+		res.Others = items
+	}
+	gen := m.workspace.pr.gen
+	m.handleMsg(prFetchMsg{gen: gen, res: res})
+	if c.session != "" {
+		m.workspace.sessions[prSessionIndex(t, m, prLinkedID)].Status = c.session
+		m.handleMsg(prHeadsMsg{gen: gen, heads: []link.Head{{SessionID: prLinkedID, Repo: "acme/web", SHA: prTestSHA}}})
+	}
+	l := m.workspace.pr.list
+	if c.view == list.Own {
+		l.Key("2")
+	}
+	if c.showHidden {
+		l.Key("h")
+	}
+	for i := 0; i < l.Visible(); i++ {
+		if item, _, ok := l.Selected(); !ok || item.PR.Number == 301 {
+			break
+		}
+		l.Key("j")
+	}
+	if item, _, ok := l.Selected(); !c.empty && (!ok || item.PR.Number != 301) {
+		t.Fatalf("test setup: #301 is not selected in %+v", c)
+	}
+	l.SetStatus("")
+	return m
+}
+
+// prSeen is everything a key in the PR view can visibly change.
+type prSeen struct {
+	on, quitting, resize bool
+	surfaces             int
+	err                  string
+	view                 list.View
+	selected             int
+	shown                bool
+	status               string
+	rail                 realRail
+}
+
+func prObserve(m *Model) prSeen {
+	seen := prSeen{on: m.workspace.pr.on, quitting: m.effects.Quitting, resize: m.layout.split.ResizeMode,
+		surfaces: len(m.surfaces), err: m.errBar.text, rail: realRailOf(m)}
+	if l := m.workspace.pr.list; l != nil {
+		seen.view, seen.shown, seen.status = l.View(), l.ShowHidden(), l.Status()
+		if item, _, ok := l.Selected(); ok {
+			seen.selected = item.PR.Number
+		}
+	}
+	return seen
+}
+
+// prKeyNamed is the message Bubble Tea sends for a key the table names.
+func prKeyNamed(t *testing.T, name string) tea.KeyMsg {
+	t.Helper()
+	for _, msg := range prSweepKeys() {
+		if !msg.Alt && !msg.Paste && keybind.Normalize(msg.String()) == name {
+			return msg
+		}
+	}
+	t.Fatalf("no key message is named %q", name)
+	return tea.KeyMsg{}
+}
+
+// prPressFor is the key a hint names: the first bound key of its action,
+// else its first literal.
+func prPressFor(t *testing.T, m *Model, spec prKeySpec) tea.KeyMsg {
+	t.Helper()
+	name := spec.Key
+	switch {
+	case len(spec.Actions) > 0:
+		keys := m.services.listKeys.Binding(spec.Actions[0]).Keys()
+		if len(keys) == 0 {
+			t.Fatalf("%s has no bound key", spec.Actions[0])
+		}
+		name = keys[0].Tea()
+	case len(spec.Also) > 0:
+		name = spec.Also[0]
+	}
+	return prKeyNamed(t, name)
+}
+
+func prFooterSpecs(m *Model, specs []prKeySpec, s prRowState) []prKeySpec {
+	var out []prKeySpec
+	for _, spec := range specs {
+		if !spec.HelpOnly && spec.works(s) && m.prFooterKey(spec) != "" && spec.label(s) != "" {
+			out = append(out, spec)
+		}
+	}
+	return out
+}
+
+func prTierPairs(tiers []legendSection) [][2]string {
+	var pairs [][2]string
+	for _, tier := range tiers {
+		pairs = append(append(pairs, tier.Alerts...), tier.Pairs...)
+	}
+	return pairs
+}
+
+func TestPRKeyHintParity(t *testing.T) {
+	sweep := prSweepKeys()
+	for _, nc := range prHintMatrix() {
+		m := prHintModel(t, nc.c)
+		state := m.prRowState()
+		specs := prSpecs()
+		shown := prFooterSpecs(m, specs, state)
+		painted := prTierPairs(m.prTiers())
+		if len(painted) != len(shown) {
+			t.Errorf("%s: the footer paints %v, the table shows %d keys", nc.name, painted, len(shown))
+		}
+		for _, pair := range painted {
+			spec, ok := prSpecOfPair(m, specs, state, pair)
+			if !ok || spec.Run == nil {
+				t.Errorf("%s: the footer hints %q, which no key with an action has", nc.name, pair)
+			}
+		}
+		for _, spec := range shown {
+			fresh := prHintModel(t, nc.c)
+			before := prObserve(fresh)
+			_, cmd := fresh.handleKey(prPressFor(t, fresh, spec))
+			if cmd == nil && reflect.DeepEqual(prObserve(fresh), before) {
+				t.Errorf("%s: the hint %s %q did nothing when pressed", nc.name, spec.Key, spec.label(state))
+			}
+		}
+		help := ansi.Strip(strings.Join(m.prHelpLines(200), "\n"))
+		for _, msg := range sweep {
+			saved := *m.workspace.pr.list
+			before := prObserve(m)
+			_, cmd := m.handleKey(msg)
+			if cmd == nil && reflect.DeepEqual(prObserve(m), before) {
+				*m.workspace.pr.list = saved
+				continue
+			}
+			name := keybind.Normalize(msg.String())
+			action, _ := m.services.listKeys.ActionFor(name)
+			spec, ok := prSpecFor(specs, name, action)
+			switch {
+			case name == "ctrl+c":
+			case !ok || spec.Run == nil:
+				t.Errorf("%s: %q (alt %t) does something but no key of the table runs it", nc.name, name, msg.Alt)
+			case !slices.ContainsFunc(shown, func(s prKeySpec) bool { return s.Key == spec.Key }) && !strings.Contains(help, m.prHelpKey(spec)):
+				t.Errorf("%s: %q works but is in neither the footer nor the help", nc.name, name)
+			}
+			m = prHintModel(t, nc.c)
+		}
+	}
+}
+
+// prSpecOfPair is the table entry a painted pair names.
+func prSpecOfPair(m *Model, specs []prKeySpec, s prRowState, pair [2]string) (prKeySpec, bool) {
+	for _, spec := range specs {
+		if m.prFooterKey(spec) == pair[0] && spec.label(s) == pair[1] {
+			return spec, true
+		}
+	}
+	return prKeySpec{}, false
+}
+
+// prAllLanded is the table as it reads once every task has given each key
+// its action, so the footer rules are tested before the actions land.
+func prAllLanded(specs []prKeySpec) []prKeySpec {
+	out := slices.Clone(specs)
+	for i := range out {
+		if out[i].Run == nil {
+			out[i].Run = func(*Model, prRowState) (tea.Cmd, bool) { return nil, true }
+		}
+	}
+	return out
+}
+
+func prFooterString(tier legendSection) string {
+	var parts []string
+	for _, pair := range append(slices.Clone(tier.Alerts), tier.Pairs...) {
+		parts = append(parts, pair[0]+" "+pair[1])
+	}
+	return strings.Join(parts, "  ")
+}
+
+func TestFooterRowKeysFollowPrrRules(t *testing.T) {
+	m := prModel(t)
+	landed := prAllLanded(prKeySpecs())
+	row := func(mod func(*prRowState)) prRowState {
+		s := prRowState{Row: true, Open: true}
+		mod(&s)
+		return s
+	}
+	for _, tc := range []struct {
+		name   string
+		specs  []prKeySpec
+		state  prRowState
+		footer string
+	}{
+		{"no row", landed, prRowState{}, ""},
+		{"others, no session", landed, row(func(*prRowState) {}),
+			"space start  o open  l link  a approve  C request changes  m merge  x close  c checks  d handled  H hide"},
+		{"others, working session, draft", landed, row(func(s *prRowState) {
+			s.Session, s.HasSession, s.Draft = list.SessionWorking, true, true
+		}), "↵ focus  space send  ctrl+r review  o open  l link  u unlink  a approve  C request changes  x close  c checks  d handled  H hide"},
+		{"mine, dead session, re-runnable, handled, hidden", landed, row(func(s *prRowState) {
+			s.View, s.Session, s.HasSession, s.Rerunnable, s.Handled, s.Hidden = list.Own, list.SessionDead, true, true, true, true
+		}), "↵ focus  space revive+send  ctrl+r review  o open  l link  u unlink  R re-request  m merge  f Re-run CI  x close  c checks  d unhandle  H unhide"},
+		{"mine, draft, closed", landed, row(func(s *prRowState) { s.View, s.Draft, s.Open = list.Own, true, false }),
+			"space start  o open  l link  c checks  d handled  H hide"},
+		{"others, read_only", landed, row(func(s *prRowState) { s.ReadOnly = true }),
+			"space start  o open  l link  c checks  d handled  H hide"},
+		{"archived session", landed, row(func(s *prRowState) { s.Session, s.HasSession = list.SessionArchived, true }),
+			"↵ focus  space restore+revive+send  ctrl+r review  o open  l link  u unlink  a approve  C request changes  m merge  x close  c checks  d handled  H hide"},
+		{"today, no session", prKeySpecs(), row(func(*prRowState) {}), ""},
+		{"today, idle session", prKeySpecs(), row(func(s *prRowState) { s.Session, s.HasSession = list.SessionIdle, true }),
+			"↵ focus  ctrl+r review"},
+	} {
+		if got := prFooterString(m.prTiersFor(tc.specs, tc.state)[0]); got != tc.footer {
+			t.Errorf("%s:\n got %q\nwant %q", tc.name, got, tc.footer)
+		}
+	}
+	for _, tc := range []struct {
+		name   string
+		state  prRowState
+		footer string
+	}{
+		{"one row", prRowState{Rows: 1}, "esc/P back  r refresh  tab view  / search  ? help  s settings  q quit  ctrl+] resize"},
+		{"concealed", prRowState{Rows: 2, Concealed: 3, Query: "x"},
+			"esc/P back  r refresh  tab view  / search  n/N next/prev  h show hidden (3)  ↑/k ↓/j navigate  ? help  s settings  q quit  ctrl+] resize"},
+		{"shown, pending, full", prRowState{Rows: 2, ShowHidden: true, Messages: "new", Unread: true, FullLayout: true},
+			"M new  esc/P back  r refresh  tab view  / search  h hide hidden  ↑/k ↓/j navigate  ? help  s settings  q quit"},
+		{"read messages", prRowState{Messages: messagesReadLabel},
+			"M messages  esc/P back  r refresh  tab view  / search  ? help  s settings  q quit  ctrl+] resize"},
+	} {
+		if got := prFooterString(m.prTiersFor(landed, tc.state)[1]); got != tc.footer {
+			t.Errorf("%s:\n got %q\nwant %q", tc.name, got, tc.footer)
+		}
+	}
+	if got := prFooterString(m.prTiersFor(prKeySpecs(), prRowState{Rows: 2, Concealed: 1})[1]); got !=
+		"esc/P back  r refresh  tab view  h show hidden (1)  ↑/k ↓/j navigate  ? help  s settings  q quit  ctrl+] resize" {
+		t.Errorf("today's screen keys: %q", got)
+	}
+}
+
+func TestWriteKeysAbsentUnderReadOnly(t *testing.T) {
+	ran := 0
+	landed := prAllLanded(prKeySpecs())
+	for i := range landed {
+		if landed[i].Write {
+			landed[i].Run = func(*Model, prRowState) (tea.Cmd, bool) { ran++; return nil, true }
+		}
+	}
+	saved := prSpecs
+	prSpecs = func() []prKeySpec { return landed }
+	t.Cleanup(func() { prSpecs = saved })
+	for _, view := range []list.View{list.Others, list.Own} {
+		m := prHintModel(t, prHintCase{view: view, readOnly: true, session: status.Idle})
+		footer := ansi.Strip(m.footer().Text)
+		for _, spec := range landed {
+			if !spec.Write {
+				continue
+			}
+			if strings.Contains(footer, spec.Key+" "+spec.Label) {
+				t.Errorf("view %d: read_only footer hints %s %s:\n%s", view, spec.Key, spec.Label, footer)
+			}
+			before := prObserve(m)
+			if _, cmd := m.handleKey(prPressFor(t, m, spec)); cmd != nil || ran != 0 || !reflect.DeepEqual(prObserve(m), before) {
+				t.Errorf("view %d: %s under read_only ran %d, cmd %t", view, spec.Key, ran, cmd != nil)
+			}
+		}
+		m.workspace.pr.cfg.ReadOnly = false
+		if footer := ansi.Strip(m.footer().Text); !strings.Contains(footer, "merge") {
+			t.Errorf("view %d: with writes on the landed footer names no merge:\n%s", view, footer)
+		}
+	}
+}
+
+// The states share one model, so the footer's measurement is cached per
+// width the way a running manager caches it while the cursor moves.
+func TestFooterHeightIsConstantAcrossAllStatesAndWidths(t *testing.T) {
+	matrix := prHintMatrix()
+	for _, table := range []struct {
+		name  string
+		specs func() []prKeySpec
+	}{{"today", prKeySpecs}, {"landed", func() []prKeySpec { return prAllLanded(prKeySpecs()) }}} {
+		saved := prSpecs
+		prSpecs = table.specs
+		fixtures := make([]*Model, len(matrix))
+		for i, nc := range matrix {
+			fixtures[i] = prHintModel(t, nc.c)
+		}
+		probe := prHintModel(t, prHintCase{})
+		for _, full := range []bool{false, true} {
+			for _, width := range []int{80, 100, 120, 160} {
+				probe.layout.width, probe.prefs.fullLayout = width, full
+				height := -1
+				for i, f := range fixtures {
+					key, refs := probe.workspace.pr.refKey, probe.workspace.pr.refs
+					probe.workspace.pr, probe.workspace.sessions, probe.release.FeedPending = f.workspace.pr, f.workspace.sessions, f.release.FeedPending
+					probe.workspace.pr.refKey, probe.workspace.pr.refs = key, refs
+					got := lipgloss.Height(probe.footer().Text)
+					if height < 0 {
+						height = got
+					}
+					if got != height {
+						t.Errorf("%s, width %d, full %t, %s: footer %d rows, the others %d", table.name, width, full, matrix[i].name, got, height)
+					}
+				}
+			}
+		}
+		prSpecs = saved
+	}
+}
+
+func TestHintsAreSanitisedAndWidthSafe(t *testing.T) {
+	hostile := "evil\x1b]52;c;aGk=\x07label\x1b[2J\r\u202e"
+	landed := prAllLanded(prKeySpecs())
+	landed = append(landed, prKeySpec{Key: "z\x1b[31m", Label: hostile, Row: true, Help: hostile, Show: func(prRowState) bool { return true },
+		Run: func(*Model, prRowState) (tea.Cmd, bool) { return nil, true }})
+	saved := prSpecs
+	prSpecs = func() []prKeySpec { return landed }
+	t.Cleanup(func() { prSpecs = saved })
+	for _, width := range []int{30, 50, 80, 120, 160} {
+		m := prHintModel(t, prHintCase{session: status.Working, conceal: true})
+		m.layout.width = width
+		footer := m.footer().Text
+		m.openPRHelp()
+		frame := preparedView(m)
+		for _, text := range []string{footer, frame} {
+			for _, bad := range []string{"\x1b]52", "\x1b[2J", "\x07", "\r", "\u202e", "\x1b[31m"} {
+				if strings.Contains(text, bad) {
+					t.Errorf("width %d: a hint carries %q", width, bad)
+				}
+			}
+		}
+		for _, line := range append(strings.Split(footer, "\n"), strings.Split(frame, "\n")...) {
+			if w := ansi.StringWidth(line); w > width {
+				t.Errorf("width %d: a line is %d wide: %q", width, w, ansi.Strip(line))
+			}
+		}
+		for _, line := range m.prHelpLines(40) {
+			if w := ansi.StringWidth(line); w > 40 {
+				t.Errorf("a help line is %d wide at 40: %q", w, ansi.Strip(line))
+			}
+		}
+	}
+}
+
+func TestPRKeySpecsAreWellFormed(t *testing.T) {
+	seen := map[string]bool{}
+	for _, spec := range prKeySpecs() {
+		if seen[spec.Key] || spec.Show == nil || spec.Help == "" || spec.Label == "" {
+			t.Errorf("%q: duplicate %t, show %t, help %q, label %q", spec.Key, seen[spec.Key], spec.Show != nil, spec.Help, spec.Label)
+		}
+		seen[spec.Key] = true
+	}
+	m := prModel(t)
+	for _, tier := range m.prTiers() {
+		if w := ansi.StringWidth(tier.Title); w > 9 {
+			t.Errorf("tier title %q is %d wide, past the title column", tier.Title, w)
+		}
+	}
+	refs := m.legendReference()
+	for _, ref := range m.prLegendRefs() {
+		if !slices.ContainsFunc(refs, func(r []legendSection) bool { return reflect.DeepEqual(r, ref) }) {
+			t.Fatalf("the footer reference leaves out %+v", ref)
+		}
+	}
+}

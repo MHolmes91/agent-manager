@@ -241,8 +241,8 @@ func TestPRViewHelpSettingsMessagesQuitStillWork(t *testing.T) {
 	m := prModel(t)
 	m.services.cfg = config.Config{Tools: map[string]config.Tool{"claude": {Command: "cat"}}}
 	m.handleKey(runeKey("?"))
-	if !m.helpOpen() {
-		t.Fatal("? opened no key map")
+	if _, ok := surfaceOf[*prHelpSurface](m); !ok {
+		t.Fatal("? opened no PR key map")
 	}
 	m.Pop()
 	m.handleKey(runeKey("M"))

@@ -113,6 +113,28 @@ func TestPRViewSwallowsEveryUnmappedKey(t *testing.T) {
 	}
 }
 
+// A key joins prDesignedKeys only once its task gives it an action in the
+// table: until then the sweep holds it to doing nothing at all.
+func TestPRDesignedKeysHaveLandedActions(t *testing.T) {
+	m := prModel(t)
+	for name := range prDesignedKeys {
+		if name == "ctrl+c" {
+			continue
+		}
+		action, _ := m.services.listKeys.ActionFor(name)
+		if spec, ok := prSpecFor(prSpecs(), name, action); !ok || spec.Run == nil {
+			t.Errorf("%q is a designed key but no landed key of the table runs it", name)
+		}
+	}
+	for _, spec := range prSpecs() {
+		for _, name := range append(slices.Clone(spec.Also), spec.Key) {
+			if spec.Run == nil && prDesignedKeys[name] {
+				t.Errorf("%q is a designed key before its task landed", name)
+			}
+		}
+	}
+}
+
 func TestPRRightOpensLikeEnter(t *testing.T) {
 	m := prLinkedModel(t)
 	_, cmd := m.handleKey(tea.KeyMsg{Type: tea.KeyRight})

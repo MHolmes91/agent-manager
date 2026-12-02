@@ -8,7 +8,6 @@ import (
 	"github.com/YoanWai/agent-manager/internal/keybind"
 	"github.com/YoanWai/agent-manager/internal/pr/classify"
 	"github.com/YoanWai/agent-manager/internal/pr/list"
-	uinotices "github.com/YoanWai/agent-manager/internal/ui/notices"
 	uirail "github.com/YoanWai/agent-manager/internal/ui/rail"
 	uitheme "github.com/YoanWai/agent-manager/internal/ui/theme"
 	"github.com/charmbracelet/lipgloss"
@@ -33,66 +32,13 @@ func (m *Model) prRailFrame(width, height int) uirail.Frame {
 	return uirail.Frame{Lines: lines, Width: width}
 }
 
-func (m *Model) prTiers() []legendSection {
-	var alerts [][2]string
-	var read [2]string
-	switch glyph, label := m.messagesAlert(); {
-	case glyph == "":
-	case label == messagesReadLabel:
-		read = [2]string{glyph, label}
-	default:
-		alerts = [][2]string{{glyph, label}}
-	}
-	return m.prTiersWith(alerts, read)
-}
-
-func (m *Model) prTiersWith(alerts [][2]string, read [2]string) []legendSection {
-	view := [][2]string{
-		read, {m.prBackKey(), "back"}, {"tab", "views"},
-		{strings.TrimSpace(m.listGlyph(keybind.Up) + " " + m.listGlyph(keybind.Down)), "navigate"},
-		{m.listGlyph(keybind.Help), "keys"}, {m.listGlyph(keybind.Settings), "settings"}, {m.listGlyph(keybind.Quit), "quit"},
-	}
-	actions := []bool{true, true, true, false, true, true, true}
-	if !m.prefs.fullLayout {
-		view = append(view, [2]string{m.listGlyph(keybind.Resize), "resize"})
-		actions = append(actions, true)
-	}
-	return []legendSection{
-		prTier(legendSection{Title: "PR"}, [][2]string{
-			{m.listGlyph(keybind.Open), "open"}, {m.listGlyph(keybind.Review), "review"}, {"r", "refresh"}, {"h", "quiet"},
-		}, []bool{true, true, true, true}),
-		prTier(legendSection{Title: "View", Quiet: true, Alerts: alerts}, view, actions),
-	}
-}
-
-// prTier drops the pairs whose action has no key, as the rail's tiers do.
-func prTier(s legendSection, pairs [][2]string, actions []bool) legendSection {
-	for i, pair := range pairs {
-		if pair[0] != "" {
-			s.Pairs = append(s.Pairs, pair)
-			s.ActionPairs = append(s.ActionPairs, actions[i])
-		}
-	}
-	return s
-}
+func (m *Model) prTiers() []legendSection { return m.prTiersFor(prSpecs(), m.prRowState()) }
 
 func (m *Model) prBackKey() string {
 	if glyph := m.listGlyph(keybind.PRView); glyph != "" {
 		return "esc/" + glyph
 	}
 	return "esc"
-}
-
-// prLegendRefs joins the footer's height reference, so toggling the view
-// never changes the footer's rows and with them every session's pane.
-func (m *Model) prLegendRefs() [][]legendSection {
-	refs := [][]legendSection{m.prTiersWith(nil, [2]string{})}
-	if glyph := m.listGlyph(keybind.Messages); glyph != "" {
-		refs = append(refs,
-			m.prTiersWith([][2]string{{glyph, uinotices.FeedPendingText}}, [2]string{}),
-			m.prTiersWith(nil, [2]string{glyph, messagesReadLabel}))
-	}
-	return refs
 }
 
 // prViewToggle names the toggle beside navigate, where a narrow footer

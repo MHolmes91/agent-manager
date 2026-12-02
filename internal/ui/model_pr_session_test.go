@@ -471,12 +471,12 @@ func TestPRReviewResultUnderACardDoesNotCloseIt(t *testing.T) {
 	_, cmd := m.handleKey(tea.KeyMsg{Type: tea.KeyCtrlR})
 	msg := prMsgOf[prDiffMsg](t, cmd)
 	m.handleKey(runeKey("?"))
-	if !m.helpOpen() {
+	if _, ok := surfaceOf[*prHelpSurface](m); !ok {
 		t.Fatal("test setup: ? opened no key map")
 	}
 	m.handleMsg(msg)
-	if !m.helpOpen() || m.base != baseList || m.review.Active() {
-		t.Fatalf("a review under a card: help %t, base %v, review %t", m.helpOpen(), m.base, m.review.Active())
+	if _, ok := surfaceOf[*prHelpSurface](m); !ok || m.base != baseList || m.review.Active() {
+		t.Fatalf("a review under a card: help %t, base %v, review %t", ok, m.base, m.review.Active())
 	}
 	if !strings.Contains(m.errBar.text, "PR 101") || !m.errBar.warned() {
 		t.Fatalf("notice %q (warned %t)", m.errBar.text, m.errBar.warned())

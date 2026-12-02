@@ -122,8 +122,8 @@ func TestPRViewFooterHeightMatchesNormalMode(t *testing.T) {
 						t.Fatalf("width %d: the footer's height reference leaves out the PR tiers %+v", width, tiers)
 					}
 				}
-				if !slices.ContainsFunc(refs, func(ref []legendSection) bool { return reflect.DeepEqual(ref, m.prTiers()) }) {
-					t.Fatalf("width %d, pending %t: the painted PR tiers are not a reference", width, pending)
+				if !slices.ContainsFunc(m.prLegendRefs(), func(ref []legendSection) bool { return prTiersWithin(m.prTiers(), ref) }) {
+					t.Fatalf("width %d, pending %t: no reference holds the painted PR tiers %+v", width, pending, m.prTiers())
 				}
 			}
 		}
@@ -137,11 +137,14 @@ func TestPRViewFooterPairsAreClickable(t *testing.T) {
 	if !m.prActive() {
 		t.Fatal("clicking the PRs pair did not enter the PR view")
 	}
-	m.workspace.pr.list.SetData(prTestData())
-	m = clickLabel(t, m, "quiet")
-	if got := m.workspace.pr.list.Status(); got != "nothing hidden" {
-		t.Fatalf("clicking quiet: status %q, want nothing hidden", got)
+	data := prTestData()
+	data.Others[2].State = classify.Handled
+	m.workspace.pr.list.SetData(data)
+	m = clickLabel(t, m, "show hidden (1)")
+	if !m.workspace.pr.list.ShowHidden() {
+		t.Fatal("clicking show hidden did not show the handled row")
 	}
+	m.workspace.pr.list.SetStatus("nothing hidden")
 	m = clickLabel(t, m, "refresh")
 	if got := m.workspace.pr.list.Status(); got == "nothing hidden" || len(m.surfaces) != 0 || !m.prActive() {
 		t.Fatalf("clicking refresh did not reach the list: status %q, surfaces %d", got, len(m.surfaces))
@@ -220,10 +223,10 @@ func TestPRDetailPaneWrapsToThePaneWidth(t *testing.T) {
 func TestPRViewFooterOpenPairFocusesTheLinkedSession(t *testing.T) {
 	m := prLinkedModel(t)
 	// The probe is left queued: shotModel has no store for it to read.
-	x, y := paintedCell(t, m, "open")
+	x, y := paintedCell(t, m, "focus")
 	m = leftClick(m, x, y)
 	if id, ok := prProbeFor(m); m.workspace.pr.on || !ok || id != prLinkedID || railSelectedSession(m).ID != prLinkedID {
-		t.Fatalf("clicking open: PR view %t, selected %q", m.workspace.pr.on, railSelectedSession(m).ID)
+		t.Fatalf("clicking focus: PR view %t, selected %q", m.workspace.pr.on, railSelectedSession(m).ID)
 	}
 }
 
@@ -247,4 +250,32 @@ func TestPRViewDetailPaintsTheListStatus(t *testing.T) {
 	if frame := ansi.Strip(preparedView(m)); !strings.Contains(frame, "queued #2 of acme/web") {
 		t.Fatalf("the merge queue status is not painted:\n%s", frame)
 	}
+}
+
+// prTiersWithin is whether every painted pair is in the reference tier,
+// in order, at a label no wider: such a tier never wraps to more rows.
+func prTiersWithin(painted, ref []legendSection) bool {
+	if len(painted) != len(ref) {
+		return false
+	}
+	for i, tier := range painted {
+		pairs, at := ref[i].Pairs, 0
+		for _, pair := range tier.Pairs {
+			for at < len(pairs) && (pairs[at][0] != pair[0] || ansi.StringWidth(pairs[at][1]) < ansi.StringWidth(pair[1])) {
+				at++
+			}
+			if at == len(pairs) {
+				return false
+			}
+			at++
+		}
+		for _, alert := range tier.Alerts {
+			if !slices.ContainsFunc(ref[i].Alerts, func(a [2]string) bool {
+				return a[0] == alert[0] && ansi.StringWidth(a[1]) >= ansi.StringWidth(alert[1])
+			}) {
+				return false
+			}
+		}
+	}
+	return true
 }

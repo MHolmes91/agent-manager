@@ -175,6 +175,19 @@ func concealed(r row) bool {
 
 func (l *List) ShowHidden() bool { return l.showHidden }
 
+func (l *List) View() View { return l.view }
+
+// ConcealedCount is the rows of v that only h shows.
+func (l *List) ConcealedCount(v View) int { return l.concealedCount(v) }
+
+// Visible is the rows the current view displays.
+func (l *List) Visible() int { return len(l.visible(l.view)) }
+
+func (l *List) SelectedHidden() bool {
+	r, ok := l.selectedRow()
+	return ok && r.hidden
+}
+
 func (l *List) concealedCount(v View) int {
 	n := 0
 	for _, r := range l.rows[v] {

@@ -609,3 +609,33 @@ func TestSetDataDropsAHiddenMarkWhenTheDataSaysSo(t *testing.T) {
 		t.Error("an unhidden row stayed concealed")
 	}
 }
+
+func TestViewConcealedCountVisibleAndSelectedHidden(t *testing.T) {
+	d := concealedFixture()
+	d.Own = append(d.Own, handledRow())
+	d.Hidden = map[string]bool{RowKey(d.Others[0].PR): true}
+	l := newList(d, Options{})
+	if l.View() != Others || l.ConcealedCount(Others) != 3 || l.ConcealedCount(Own) != 1 {
+		t.Fatalf("view %v, concealed others %d own %d, want others, 3, 1", l.View(), l.ConcealedCount(Others), l.ConcealedCount(Own))
+	}
+	if l.Visible() != 5 || l.SelectedHidden() {
+		t.Fatalf("visible %d, selected hidden %t, want 5 and false", l.Visible(), l.SelectedHidden())
+	}
+	press(l, "h")
+	if l.Visible() != 8 {
+		t.Fatalf("visible %d with h on, want 8", l.Visible())
+	}
+	for i := 0; i < l.Visible() && !l.SelectedHidden(); i++ {
+		press(l, "j")
+	}
+	if item, _, _ := l.Selected(); !l.SelectedHidden() || RowKey(item.PR) != RowKey(d.Others[0].PR) {
+		t.Fatalf("no row reads as hidden with h on, selected %s", RowKey(item.PR))
+	}
+	press(l, "tab")
+	if l.View() != Own || l.ConcealedCount(Own) != 1 {
+		t.Fatalf("after tab: view %v, concealed %d", l.View(), l.ConcealedCount(Own))
+	}
+	if empty := newList(Data{}, Options{}); empty.Visible() != 0 || empty.SelectedHidden() {
+		t.Fatal("an empty list reads rows")
+	}
+}
