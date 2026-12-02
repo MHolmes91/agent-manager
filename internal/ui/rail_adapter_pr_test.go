@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/YoanWai/agent-manager/internal/pr/classify"
+	"github.com/YoanWai/agent-manager/internal/pr/domain"
+	"github.com/YoanWai/agent-manager/internal/pr/link"
 	"github.com/YoanWai/agent-manager/internal/pr/list"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
@@ -155,6 +157,12 @@ func TestPRViewDetailPaintsGitHubTextInert(t *testing.T) {
 	hostile := prTestPR(101, "evil\x1b]52;c;aGk=\x07title\x1b[2J\rtail\u202e")
 	hostile.URL = "https://github.com/acme/web/pull/101\x1b]8;;https://bad\x07\r"
 	hostile.Author.Login = "some\x1b[31mone\u009b\r"
+	hostile.HeadOID = "ab\x1b]52;c;aGk=\x07cdef0123456789"
+	hostile.ChecksState = "FAIL\x1b[2JURE"
+	hostile.ReviewDecision = "CHANGES\u202e_REQUESTED"
+	hostile.Requests = []domain.Request{{User: "rev\x1b]8;;https://bad\x07iewer"}, {TeamOrg: "acme", TeamSlug: "plat\rform"}}
+	m.handleMsg(prHeadsMsg{gen: m.workspace.pr.gen, heads: []link.Head{{SessionID: prLinkedID, Repo: "acme/web", SHA: hostile.HeadOID}}})
+	m.workspace.sessions[prSessionIndex(t, m, prLinkedID)].Name = "sess\x1b]52;c;aGk=\x07ion\u009b"
 	m.workspace.pr.list.SetData(list.Data{Others: []classify.Item{{PR: hostile, State: classify.AwaitingHuman}}})
 	frame := preparedView(m)
 	for _, bad := range []string{"\x1b]52", "\x1b[2J", "\x1b]8;;https://bad", "\x07", "\r", "\u202e", "\u009b", "\x1b[31mone"} {
@@ -163,9 +171,58 @@ func TestPRViewDetailPaintsGitHubTextInert(t *testing.T) {
 		}
 	}
 	plain := ansi.Strip(frame)
-	for _, want := range []string{"eviltitle tail", "https://github.com/acme/web/pull/101", "by someone"} {
+	for _, want := range []string{"eviltitle tail", "https://github.com/acme/web/pull/101", "by someone",
+		"abcdef0", "failure", "changes requested", "reviewer, plat form", "session (working)"} {
 		if !strings.Contains(plain, want) {
 			t.Errorf("the detail lost %q:\n%s", want, plain)
 		}
+	}
+}
+
+func TestPRDetailPaneNamesTheLinkedSession(t *testing.T) {
+	m := prLinkedModel(t)
+	m.prefs.fullLayout = false
+	frame := ansi.Strip(preparedView(m))
+	for _, want := range []string{"head", "0123456", "session", prLinkedID + " (working)"} {
+		if !strings.Contains(frame, want) {
+			t.Errorf("the detail painted no %q:\n%s", want, frame)
+		}
+	}
+	if strings.Contains(frame, "01234567") {
+		t.Error("the head SHA is longer than 7 characters")
+	}
+	m.handleMsg(prHeadsMsg{gen: m.workspace.pr.gen})
+	if frame := ansi.Strip(preparedView(m)); strings.Contains(frame, prLinkedID+" (working)") || !strings.Contains(frame, "none checked out") {
+		t.Fatalf("an unlinked PR still names a session:\n%s", frame)
+	}
+}
+
+func TestPRDetailPaneWrapsToThePaneWidth(t *testing.T) {
+	m := prModel(t)
+	long := prTestPR(101, strings.Repeat("wrapping title words ", 12)+"END")
+	long.Requests = []domain.Request{{User: "alice"}, {User: "bob"}, {TeamSlug: "a-very-long-team-slug"}}
+	m.workspace.pr.list.SetData(list.Data{Others: []classify.Item{{PR: long, State: classify.AwaitingHuman}}})
+	width := m.layout.width - m.dividerX() - 1
+	lines, _ := m.prContentLines(width, 40)
+	var text []string
+	for _, line := range lines {
+		plain := ansi.Strip(line.Text)
+		if ansi.StringWidth(plain) > width {
+			t.Errorf("line %q is wider than %d", plain, width)
+		}
+		text = append(text, plain)
+	}
+	if joined := strings.Join(text, "\n"); !strings.Contains(joined, "END") || strings.Contains(joined, "…") {
+		t.Fatalf("the title was cut instead of wrapped:\n%s", joined)
+	}
+}
+
+func TestPRViewFooterOpenPairFocusesTheLinkedSession(t *testing.T) {
+	m := prLinkedModel(t)
+	// The probe is left queued: shotModel has no store for it to read.
+	x, y := paintedCell(t, m, "open")
+	m = leftClick(m, x, y)
+	if id, ok := prProbeFor(m); m.workspace.pr.on || !ok || id != prLinkedID || railSelectedSession(m).ID != prLinkedID {
+		t.Fatalf("clicking open: PR view %t, selected %q", m.workspace.pr.on, railSelectedSession(m).ID)
 	}
 }

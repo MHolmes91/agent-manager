@@ -1,10 +1,12 @@
 package ui
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 
 	"github.com/YoanWai/agent-manager/internal/keybind"
+	"github.com/YoanWai/agent-manager/internal/pr/classify"
 	"github.com/YoanWai/agent-manager/internal/pr/list"
 	uinotices "github.com/YoanWai/agent-manager/internal/ui/notices"
 	uirail "github.com/YoanWai/agent-manager/internal/ui/rail"
@@ -112,20 +114,76 @@ func (m *Model) prContentLines(width, height int) ([]contentLine, bool) {
 	}
 	gutter := strings.Repeat(" ", contentGutter)
 	inner := max(width-2*contentGutter, 0)
-	item, _, ok := m.workspace.pr.list.Selected()
-	texts := []string{uitheme.MutedStyle().Render("Select a pull request to inspect it.")}
-	if ok {
-		pr := item.PR
-		texts = []string{
-			lipgloss.NewStyle().Foreground(uitheme.ColorBright()).Bold(true).Render(list.OneLine(pr.Title)),
-			uitheme.SubtleStyle().Render(list.OneLine(pr.URL)),
-			uitheme.MutedStyle().Render("by ") + uitheme.ValueStyle().Render(list.OneLine(pr.Author.Login)),
-			uitheme.LabelStyle().Render(list.StateName(item.State)),
-		}
+	texts := prWrap("", "Select a pull request to inspect it.", uitheme.MutedStyle(), inner)
+	if item, _, ok := m.workspace.pr.list.Selected(); ok {
+		texts = m.prDetail(item, inner)
 	}
 	lines := make([]contentLine, 0, min(len(texts), max(height, 0)))
 	for _, text := range texts[:min(len(texts), max(height, 0))] {
 		lines = append(lines, contentLine{Text: gutter + ansi.Truncate(text, inner, "…")})
 	}
 	return lines, true
+}
+
+const prLabelWidth = 11
+
+func (m *Model) prDetail(item classify.Item, inner int) []string {
+	pr := item.PR
+	value := uitheme.ValueStyle()
+	var out []string
+	add := func(label, text string, style lipgloss.Style) {
+		out = append(out, prWrap(label, text, style, inner)...)
+	}
+	field := func(label, text string) {
+		if text != "" {
+			add(fmt.Sprintf("%-*s", prLabelWidth, label), text, value)
+		}
+	}
+	add("", list.OneLine(pr.Title), lipgloss.NewStyle().Foreground(uitheme.ColorBright()).Bold(true))
+	add("", list.OneLine(pr.URL), uitheme.SubtleStyle())
+	add("by ", list.OneLine(pr.Author.Login), value)
+	add("", list.StateName(item.State), uitheme.LabelStyle())
+	out = append(out, "")
+	field("head", ansi.Truncate(list.OneLine(pr.HeadOID), 7, ""))
+	field("checks", prWord(pr.ChecksState))
+	field("review", prWord(pr.ReviewDecision))
+	var requests []string
+	for _, r := range pr.Requests {
+		name := r.User
+		if name == "" {
+			name = r.TeamSlug
+		}
+		if name = list.OneLine(name); name != "" {
+			requests = append(requests, name)
+		}
+	}
+	field("requested", strings.Join(requests, ", "))
+	label := fmt.Sprintf("%-*s", prLabelWidth, "session")
+	if sess, ok := m.prSessionFor(pr); ok {
+		add(label, list.OneLine(sess.Name)+" ("+list.OneLine(sess.Status)+")", value)
+	} else {
+		add(label, "none checked out", uitheme.MutedStyle())
+	}
+	return out
+}
+
+func prWord(s string) string { return strings.ToLower(strings.ReplaceAll(list.OneLine(s), "_", " ")) }
+
+// prWrap wraps the plain text before styling it, so every line opens its own
+// style instead of inheriting one that a line above it left open.
+func prWrap(label, text string, style lipgloss.Style, inner int) []string {
+	indent := ansi.StringWidth(label)
+	pieces := strings.Split(ansi.Wrap(text, max(inner-indent, 1), ""), "\n")
+	out := make([]string, len(pieces))
+	for i, piece := range pieces {
+		prefix := label
+		if i > 0 {
+			prefix = strings.Repeat(" ", indent)
+		}
+		if prefix != "" {
+			prefix = uitheme.MutedStyle().Render(prefix)
+		}
+		out[i] = prefix + style.Render(piece)
+	}
+	return out
 }

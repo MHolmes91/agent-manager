@@ -239,7 +239,7 @@ func TestPRViewSwallowsEveryUnmappedKey(t *testing.T) {
 	}
 }
 
-func TestPRViewOpenReviewAndRefreshAreInert(t *testing.T) {
+func TestPRViewOpenReviewAndRefreshWithoutASessionStartNothing(t *testing.T) {
 	for _, msg := range []tea.KeyMsg{key("enter"), {Type: tea.KeyRight}, runeKey("A"), runeKey("r"), {Type: tea.KeyCtrlR}} {
 		m := prModel(t)
 		before := realRailOf(m)
@@ -863,7 +863,7 @@ func TestPRConfigEditRebuildsThePoller(t *testing.T) {
 
 func TestRoutePRMsgHandlesOnlyThePRMessages(t *testing.T) {
 	m := prModel(t)
-	for _, msg := range []tea.Msg{prFetchMsg{}, prTickMsg{}, prConfigMsg{}} {
+	for _, msg := range []tea.Msg{prFetchMsg{}, prTickMsg{}, prConfigMsg{}, prHeadsMsg{}, prDiffMsg{}} {
 		if _, _, ok := m.routePRMsg(msg); !ok {
 			t.Errorf("%T not handled", msg)
 		}

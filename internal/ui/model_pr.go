@@ -12,6 +12,7 @@ import (
 	"github.com/YoanWai/agent-manager/internal/pr/classify"
 	"github.com/YoanWai/agent-manager/internal/pr/exec"
 	"github.com/YoanWai/agent-manager/internal/pr/github"
+	"github.com/YoanWai/agent-manager/internal/pr/link"
 	"github.com/YoanWai/agent-manager/internal/pr/list"
 	"github.com/YoanWai/agent-manager/internal/pr/prconfig"
 	"github.com/YoanWai/agent-manager/internal/pr/refresh"
@@ -40,6 +41,13 @@ type prState struct {
 	// others and own are the last good rows, re-sent under an error banner
 	// because SetData replaces the rows with whatever it is given.
 	others, own []classify.Item
+	banner      list.Banner
+	// heads are the checkouts of the last scan, matched against every
+	// fetch so a link survives until the next scan answers.
+	heads []link.Head
+	// reviewing is the generation whose diff review is still running, so a
+	// second press does not race the first to the review screen.
+	reviewing uint64
 }
 
 type prFetchMsg struct {
@@ -89,7 +97,7 @@ func (m *Model) prEnter() tea.Cmd {
 	m.workspace.pr.savedFrame = m.layout.displayedRail
 	m.mouse.pressed = clickTarget{}
 	m.takeForeground()
-	return m.prConfigCmd()
+	return tea.Batch(m.prConfigCmd(), m.prHeadsCmd())
 }
 
 func (m *Model) prLeave() {
@@ -135,9 +143,13 @@ func (m *Model) prKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 	case action == keybind.Down:
 		l.Key("down")
 	case action == keybind.Open || action == keybind.Attach:
-		l.Key("enter")
+		if l.Key("enter").Intent == list.Open {
+			return m.prOpen(), true
+		}
 	case action == keybind.Review:
-		l.Key("ctrl+r")
+		if l.Key("ctrl+r").Intent == list.Review {
+			return m.prReviewCmd(), true
+		}
 	default:
 		if l.Key(name).Intent == list.Refresh {
 			return m.prRefreshCmd(), true
@@ -193,10 +205,15 @@ func (m *Model) routePRMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		}
 		return m, m.prConfigLoaded(msg), true
 	case prFetchMsg:
-		if msg.gen == pr.gen && pr.on {
-			m.prFetched(msg)
+		if msg.gen != pr.gen || !pr.on {
+			return m, nil, true
 		}
+		return m, m.prFetched(msg), true
+	case prHeadsMsg:
+		m.prHeadsArrived(msg)
 		return m, nil, true
+	case prDiffMsg:
+		return m, m.prDiffArrived(msg), true
 	case prTickMsg:
 		if msg.gen != pr.gen || !pr.on || pr.poller == nil {
 			return m, nil, true
@@ -211,8 +228,8 @@ func (m *Model) prConfigLoaded(msg prConfigMsg) tea.Cmd {
 	if msg.err != nil {
 		pr.poller, pr.cfg, pr.cfgFailed = nil, prconfig.Config{}, true
 		pr.others, pr.own = nil, nil
-		pr.list.SetOptions(m.prOptions())
-		pr.list.SetData(list.Data{Banner: list.Banner{Err: prConfigBanner(msg.err)}})
+		pr.banner = list.Banner{Err: prConfigBanner(msg.err)}
+		m.prSetData()
 		return nil
 	}
 	pr.cfgFailed = false
@@ -236,17 +253,18 @@ func prFirstLine(s string) string {
 	return strings.TrimSpace(line)
 }
 
-func (m *Model) prFetched(msg prFetchMsg) {
+// prFetched scans the heads again after every fetch, since a session can
+// check a PR out between two polls whether or not the read succeeded.
+func (m *Model) prFetched(msg prFetchMsg) tea.Cmd {
 	pr := &m.workspace.pr
-	data := list.Data{Others: pr.others, Own: pr.own}
 	if msg.err != nil {
-		data.Banner = list.Banner{Err: prFirstLine(msg.err.Error()), Stale: len(pr.others)+len(pr.own) > 0}
+		pr.banner = list.Banner{Err: prFirstLine(msg.err.Error()), Stale: len(pr.others)+len(pr.own) > 0}
 	} else {
 		pr.others, pr.own = msg.res.Others, msg.res.Own
-		data = list.Data{Others: pr.others, Own: pr.own, Banner: list.Banner{Warnings: msg.res.Warnings}}
+		pr.banner = list.Banner{Warnings: msg.res.Warnings}
 	}
-	pr.list.SetOptions(m.prOptions())
-	pr.list.SetData(data)
+	m.prSetData()
+	return m.prHeadsCmd()
 }
 
 // prMouse leaves the divider to the code that drags it and takes every
