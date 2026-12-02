@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -25,7 +26,8 @@ var dirTimeout = 5 * time.Second
 
 // Heads reads the live HEAD and origin of each directory. A directory that is
 // not a repo, has no usable origin or times out is left out. Results keep the
-// order of dirs.
+// order of dirs. Callers must check ctx.Err() afterwards: a cancelled call
+// returns a partial list.
 //
 // The branch name is not used: a branch recorded at session creation goes
 // stale after `gh pr checkout`, while the commit does not.
@@ -51,6 +53,11 @@ func Heads(ctx context.Context, dirs []Dir) []Head {
 }
 
 func head(ctx context.Context, d Dir) *Head {
+	// git -C "" and a relative path resolve against our own cwd, which would
+	// credit that checkout to this session.
+	if !filepath.IsAbs(d.Dir) {
+		return nil
+	}
 	ctx, cancel := context.WithTimeout(ctx, dirTimeout)
 	defer cancel()
 

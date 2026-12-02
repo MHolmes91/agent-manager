@@ -167,3 +167,23 @@ func TestMatchEmptyHeadOIDNeverMatches(t *testing.T) {
 		t.Fatalf("Match = %q, want none", id)
 	}
 }
+
+func TestHeadsSkipsEmptyAndRelativeDir(t *testing.T) {
+	cwdRepo, _ := newRepo(t, "https://github.com/acme/ambient")
+	if err := os.MkdirAll(filepath.Join(cwdRepo, "sub", "dir"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	good, sha := newRepo(t, "https://github.com/acme/widgets")
+	t.Chdir(cwdRepo)
+
+	got := Heads(t.Context(), []Dir{
+		{SessionID: "empty", Dir: ""},
+		{SessionID: "dot", Dir: "."},
+		{SessionID: "rel", Dir: "sub/dir"},
+		{SessionID: "good", Dir: good},
+	})
+	want := Head{SessionID: "good", Repo: "acme/widgets", SHA: sha}
+	if len(got) != 1 || got[0] != want {
+		t.Fatalf("Heads = %+v, want only %+v", got, want)
+	}
+}
