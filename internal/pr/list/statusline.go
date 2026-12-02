@@ -108,3 +108,6 @@ func wrapWords(s string, first, width int) []string {
 	}
 	return lines
 }
+
+// Transient is the status a key or the root set, without the selected row's own fallback.
+func (l *List) Transient() string { return l.status }

@@ -199,6 +199,19 @@ func TestSetStatusMakesTextInert(t *testing.T) {
 	}
 }
 
+func TestTransientIsTheStatusWithoutTheRowFallback(t *testing.T) {
+	d := concealedFixture()
+	l := newList(d, Options{})
+	press(l, "h", "G")
+	if l.Status() == "" || l.Transient() != "" {
+		t.Fatalf("with only a row status: Status %q, Transient %q; want the row's text and \"\"", l.Status(), l.Transient())
+	}
+	l.SetStatus("merged\nnow")
+	if got := l.Transient(); got != "merged now" {
+		t.Fatalf("Transient %q, want the sanitised status", got)
+	}
+}
+
 func TestKeyClearsTheTransientStatus(t *testing.T) {
 	l := newList(fixture(), Options{})
 	l.SetStatus("merged")

@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"context"
 	"errors"
 	"io/fs"
 	"reflect"
@@ -48,20 +47,32 @@ type prState struct {
 	// reviewing is the generation whose diff review is still running, so a
 	// second press does not race the first to the review screen.
 	reviewing uint64
+
+	// inflight counts the work in flight that shows the clock, and reading
+	// every poller read in flight, quiet or not, so r can tell one runs.
+	inflight, reading int
+	clockGen          uint64
+	clockFrame        int
+	trackSeq          uint64
+	// lateError is a tracked action's error that answered while the view
+	// was off; the next visit says it.
+	lateError string
 }
 
 type prFetchMsg struct {
-	gen uint64
-	res refresh.Result
-	err error
+	gen         uint64
+	res         refresh.Result
+	err         error
+	clock, user bool
 }
 
 type prTickMsg struct{ gen uint64 }
 
 type prConfigMsg struct {
-	gen uint64
-	cfg prconfig.Config
-	err error
+	gen    uint64
+	cfg    prconfig.Config
+	err    error
+	reload bool
 }
 
 const prFetchTimeout = 2 * time.Minute
@@ -70,8 +81,9 @@ var (
 	prNow        = time.Now
 	prConfigPath = prconfig.DefaultPath
 	prTick       = tea.Tick
+	prNewRunner  = func() exec.Runner { return exec.OS{} }
 	prNewPoller  = func(cfg prconfig.Config) *refresh.Poller {
-		run := exec.OS{}
+		run := prNewRunner()
 		return refresh.NewPoller(github.NewReader(run), run, cfg)
 	}
 )
@@ -95,15 +107,18 @@ func (m *Model) prEnter() tea.Cmd {
 	m.workspace.pr.gen++
 	m.workspace.pr.ticking = false
 	m.workspace.pr.savedFrame = m.layout.displayedRail
+	m.prStatusReset()
+	m.prSayLateError()
 	m.mouse.pressed = clickTarget{}
 	m.takeForeground()
-	return tea.Batch(m.prConfigCmd(), m.prHeadsCmd())
+	return tea.Batch(m.prConfigCmd(false), m.prHeadsCmd())
 }
 
 func (m *Model) prLeave() {
 	m.workspace.pr.on = false
 	m.workspace.pr.gen++
 	m.workspace.pr.ticking = false
+	m.prStatusReset()
 	m.layout.displayedRail = m.workspace.pr.savedFrame
 	m.workspace.pr.savedFrame = uirail.Frame{}
 	m.mouse.pressed = clickTarget{}
@@ -111,7 +126,9 @@ func (m *Model) prLeave() {
 }
 
 // prKey sits before the real rail: it enters the view, and inside it takes
-// every key, so none reaches a rail action on the hidden selection.
+// every key, so none reaches a rail action on the hidden selection. Every
+// key clears the status line, as in prr, but one that does nothing puts it
+// back.
 func (m *Model) prKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 	name := keybind.Normalize(msg.String())
 	action, _ := m.services.listKeys.ActionFor(name)
@@ -123,6 +140,8 @@ func (m *Model) prKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 	}
 	m.takeForeground()
 	l := m.workspace.pr.list
+	prev := l.Transient()
+	l.SetStatus("")
 	switch {
 	case name == "esc" || action == keybind.PRView:
 		m.prLeave()
@@ -153,46 +172,27 @@ func (m *Model) prKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 	default:
 		switch l.Key(name).Intent {
 		case list.Refresh:
-			return m.prRefreshCmd(), true
+			return m.prRefresh(), true
 		case list.Open:
 			return m.prOpen(), true
 		case list.Review:
 			return m.prReviewCmd(), true
+		case list.Redraw:
+		default:
+			// A first g waits for the second and is not ignored.
+			if name != "g" {
+				l.SetStatus(prev)
+			}
 		}
 	}
 	return nil, true
 }
 
-func (m *Model) prConfigCmd() tea.Cmd {
+func (m *Model) prConfigCmd(reload bool) tea.Cmd {
 	gen, path := m.workspace.pr.gen, prConfigPath
 	return func() tea.Msg {
 		cfg, err := prconfig.Load(path())
-		return prConfigMsg{gen: gen, cfg: cfg, err: err}
-	}
-}
-
-// prRefreshCmd forces a full read, or loads the config again when the last
-// load failed and there is no poller to read with. The new load takes a new
-// generation so an answer still in flight cannot start a second tick chain.
-func (m *Model) prRefreshCmd() tea.Cmd {
-	if m.workspace.pr.poller == nil && m.workspace.pr.cfgFailed {
-		m.workspace.pr.gen++
-		m.workspace.pr.ticking = false
-		return m.prConfigCmd()
-	}
-	return m.prFetchCmd(true)
-}
-
-func (m *Model) prFetchCmd(full bool) tea.Cmd {
-	p, gen, now := m.workspace.pr.poller, m.workspace.pr.gen, prNow()
-	if p == nil {
-		return nil
-	}
-	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), prFetchTimeout)
-		defer cancel()
-		res, err := p.Refresh(ctx, now, full)
-		return prFetchMsg{gen: gen, res: res, err: err}
+		return prConfigMsg{gen: gen, cfg: cfg, err: err, reload: reload}
 	}
 }
 
@@ -205,10 +205,20 @@ func (m *Model) routePRMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 	pr := &m.workspace.pr
 	switch msg := msg.(type) {
 	case prConfigMsg:
-		if msg.gen != pr.gen || !pr.on || pr.ticking {
+		switch {
+		case msg.gen != pr.gen || !pr.on:
+			return m, nil, true
+		case msg.reload:
+			return m, m.prConfigReloaded(msg), true
+		case pr.ticking:
 			return m, nil, true
 		}
 		return m, m.prConfigLoaded(msg), true
+	case prClockMsg:
+		return m, m.prClockTicked(msg), true
+	case prTrackedMsg:
+		m.prTracked(msg)
+		return m, nil, true
 	case prFetchMsg:
 		if msg.gen != pr.gen || !pr.on {
 			return m, nil, true
@@ -220,7 +230,13 @@ func (m *Model) routePRMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 	case prDiffMsg:
 		return m, m.prDiffArrived(msg), true
 	case prTickMsg:
-		if msg.gen != pr.gen || !pr.on || pr.poller == nil {
+		if msg.gen != pr.gen || !pr.on {
+			return m, nil, true
+		}
+		// A reload that failed dropped the poller: the chain ends here, so
+		// the next good config starts one.
+		if pr.poller == nil {
+			pr.ticking = false
 			return m, nil, true
 		}
 		// A session focused over the view hides it: the chain stays armed,
@@ -228,27 +244,34 @@ func (m *Model) routePRMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		if !m.prActive() {
 			return m, m.prTickCmd(), true
 		}
-		return m, tea.Batch(m.prFetchCmd(false), m.prTickCmd()), true
+		return m, tea.Batch(m.prFetchCmd(false, prClock), m.prTickCmd()), true
 	}
 	return nil, nil, false
 }
 
 func (m *Model) prConfigLoaded(msg prConfigMsg) tea.Cmd {
+	if !m.prApplyConfig(msg) {
+		return nil
+	}
+	m.workspace.pr.ticking = true
+	return tea.Batch(m.prFetchCmd(false, prClock), m.prTickCmd())
+}
+
+func (m *Model) prApplyConfig(msg prConfigMsg) bool {
 	pr := &m.workspace.pr
 	if msg.err != nil {
 		pr.poller, pr.cfg, pr.cfgFailed = nil, prconfig.Config{}, true
 		pr.others, pr.own = nil, nil
 		pr.banner = list.Banner{Err: prConfigBanner(msg.err)}
 		m.prSetData()
-		return nil
+		return false
 	}
 	pr.cfgFailed = false
 	if pr.poller == nil || !reflect.DeepEqual(pr.cfg, msg.cfg) {
 		pr.poller, pr.cfg = prNewPoller(msg.cfg), msg.cfg
 	}
 	pr.list.SetOptions(m.prOptions())
-	pr.ticking = true
-	return tea.Batch(m.prFetchCmd(false), m.prTickCmd())
+	return true
 }
 
 func prConfigBanner(err error) string {
@@ -267,6 +290,7 @@ func prFirstLine(s string) string {
 // check a PR out between two polls whether or not the read succeeded.
 func (m *Model) prFetched(msg prFetchMsg) tea.Cmd {
 	pr := &m.workspace.pr
+	m.prReadAnswered(msg)
 	if msg.err != nil {
 		pr.banner = list.Banner{Err: prFirstLine(msg.err.Error()), Stale: len(pr.others)+len(pr.own) > 0}
 	} else {

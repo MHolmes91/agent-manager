@@ -411,16 +411,18 @@ func prWriteConfig(t *testing.T, body string) string {
 
 const prTestConfig = "login = \"me-login\"\n[repos.\"acme/web\"]\npath = \"/tmp/acme-web\"\n"
 
-// prWire points the PR view at a config file and a poller over rd and run.
+// prWire points the PR view at a config file and a poller over rd and run;
+// the poll tick and the clock tick answer at once.
 func prWire(t *testing.T, path string, rd github.Reader, run exec.Runner) {
 	t.Helper()
-	oldPath, oldNew, oldTick := prConfigPath, prNewPoller, prTick
-	prTick = func(_ time.Duration, fn func(time.Time) tea.Msg) tea.Cmd {
+	oldPath, oldNew, oldTick, oldClock := prConfigPath, prNewPoller, prTick, prClockTick
+	now := func(_ time.Duration, fn func(time.Time) tea.Msg) tea.Cmd {
 		return func() tea.Msg { return fn(time.Time{}) }
 	}
+	prTick, prClockTick = now, now
 	prConfigPath = func() string { return path }
 	prNewPoller = func(cfg prconfig.Config) *refresh.Poller { return refresh.NewPoller(rd, run, cfg) }
-	t.Cleanup(func() { prConfigPath, prNewPoller, prTick = oldPath, oldNew, oldTick })
+	t.Cleanup(func() { prConfigPath, prNewPoller, prTick, prClockTick = oldPath, oldNew, oldTick, oldClock })
 }
 
 // prMsgOf runs cmd and every command a batch holds, and returns the first
@@ -729,18 +731,16 @@ func TestPRDoubleRefreshOnAFailedConfigStartsOneChain(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, first := m.handleKey(runeKey("r"))
-	_, second := m.handleKey(runeKey("r"))
-	var ticks int
-	for _, cmd := range []tea.Cmd{first, second} {
-		_, next := m.handleMsg(prMsgOf[prConfigMsg](t, cmd))
-		ticks += prTicks(prRunAll(next))
+	if _, second := m.handleKey(runeKey("r")); second != nil {
+		t.Fatal("a second r while the first retry runs started more work")
 	}
-	if ticks != 1 {
+	_, next := m.handleMsg(prMsgOf[prConfigMsg](t, first))
+	if ticks := prTicks(prRunAll(next)); ticks != 1 {
 		t.Fatalf("%d tick chains are live, want 1", ticks)
 	}
 }
 
-func TestPRConfigRetryDropsTheAnswerOfTheRetryBefore(t *testing.T) {
+func TestPRConfigRetryOfAnEarlierVisitIsDropped(t *testing.T) {
 	m := prLive(t, &prStubReader{res: prStubResult()}, &exec.Fake{}, "")
 	if !m.workspace.pr.cfgFailed {
 		t.Fatal("test setup: the config did not fail")
@@ -753,16 +753,17 @@ func TestPRConfigRetryDropsTheAnswerOfTheRetryBefore(t *testing.T) {
 	write(prTestConfig)
 	_, a := m.handleKey(runeKey("r"))
 	first := prMsgOf[prConfigMsg](t, a)
+	m.handleKey(key("esc"))
 	write(prTestConfig + "[repos.\"acme/api\"]\npath = \"/tmp/acme-api\"\n")
-	_, b := m.handleKey(runeKey("r"))
+	_, b := m.handleKey(prToggleKey(m))
 	second := prMsgOf[prConfigMsg](t, b)
 	m.handleMsg(first)
 	if m.workspace.pr.poller != nil {
-		t.Fatal("the answer of the first retry was applied after a second retry")
+		t.Fatal("the answer of a retry from the last visit was applied")
 	}
 	m.handleMsg(second)
 	if m.workspace.pr.poller == nil || len(m.workspace.pr.cfg.Repos) != 2 {
-		t.Fatalf("the second retry's config was not applied: %+v", m.workspace.pr.cfg.Repos)
+		t.Fatalf("this visit's config was not applied: %+v", m.workspace.pr.cfg.Repos)
 	}
 }
 
@@ -834,6 +835,7 @@ func TestPRRefreshKeyForcesAFullRead(t *testing.T) {
 	if cmd == nil {
 		t.Fatal("r returned no command")
 	}
+	_, cmd = m.handleMsg(prMsgOf[prConfigMsg](t, cmd))
 	m.handleMsg(prMsgOf[prFetchMsg](t, cmd))
 	if f, u := rd.counts(); f != 2 || u != 1 {
 		t.Fatalf("after r: %d fetches, %d updates, want 2 and 1", f, u)
@@ -879,7 +881,7 @@ func TestPRConfigEditRebuildsThePoller(t *testing.T) {
 
 func TestRoutePRMsgHandlesOnlyThePRMessages(t *testing.T) {
 	m := prModel(t)
-	for _, msg := range []tea.Msg{prFetchMsg{}, prTickMsg{}, prConfigMsg{}, prHeadsMsg{}, prDiffMsg{}} {
+	for _, msg := range []tea.Msg{prFetchMsg{}, prTickMsg{}, prConfigMsg{}, prHeadsMsg{}, prDiffMsg{}, prClockMsg{}, prTrackedMsg{}} {
 		if _, _, ok := m.routePRMsg(msg); !ok {
 			t.Errorf("%T not handled", msg)
 		}
