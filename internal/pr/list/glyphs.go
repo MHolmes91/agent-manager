@@ -1,0 +1,168 @@
+package list
+
+import (
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/YoanWai/agent-manager/internal/pr/classify"
+	"github.com/YoanWai/agent-manager/internal/pr/domain"
+)
+
+// SessionState is the state of the session linked to a PR; the zero value means none.
+type SessionState int
+
+const (
+	SessionNone SessionState = iota
+	SessionLive
+	SessionWorking
+	SessionWaiting
+	SessionIdle
+	SessionDead
+	SessionArchived
+)
+
+type badgeKind int
+
+const (
+	badgeBot badgeKind = iota
+	badgeDraft
+	badgeApproved
+	badgeChanges
+	badgeCommented
+	badgeChecksOK
+	badgeChecksBad
+	badgeChecksRun
+	badgeQueue
+)
+
+type glyph struct{ emoji, ascii string }
+
+func (g glyph) pick(emoji bool) string {
+	if emoji {
+		return g.emoji
+	}
+	return g.ascii
+}
+
+var stateGlyphs = map[classify.State]glyph{
+	classify.AwaitingHuman:    {"⏱️", "[W]"},
+	classify.AwaitingBot:      {"⏱️🤖", "[Wb]"},
+	classify.AwaitingApproved: {"⏱️✅", "[Wa]"},
+	classify.Started:          {"🚧", "[S]"},
+	classify.NewDirect:        {"❗", "[!]"},
+	classify.NewTeam:          {"✨", "[*]"},
+	classify.NewSeen:          {"👀", "[s]"},
+	classify.NotRequested:     {"🌐", "[n]"},
+	classify.ReplyHuman:       {"💬", "[r]"},
+	classify.ReplyBot:         {"💬🤖", "[rb]"},
+	classify.ApprovedInline:   {"✅💬", "[Ai]"},
+	classify.Approved:         {"✅", "[A]"},
+	classify.Replied:          {"🔁", "[ok]"},
+	classify.Quiet:            {"🔇", "[-]"},
+	classify.WaitingOnAuthor:  {"⏳", "[au]"},
+	classify.Handled:          {"🏁", "[d]"},
+}
+
+var stateNames = map[classify.State]string{
+	classify.AwaitingHuman:    "AWAITING (human)",
+	classify.AwaitingBot:      "AWAITING (bot)",
+	classify.AwaitingApproved: "AWAITING (approved)",
+	classify.Started:          "STARTED",
+	classify.NewDirect:        "NEW (direct)",
+	classify.NewTeam:          "NEW (team or no requests)",
+	classify.NewSeen:          "NEW (seen)",
+	classify.NotRequested:     "NOT REQUESTED",
+	classify.ReplyHuman:       "REPLY (human)",
+	classify.ReplyBot:         "REPLY (bot)",
+	classify.ApprovedInline:   "APPROVED WITH INLINE COMMENTS",
+	classify.Approved:         "APPROVED",
+	classify.Replied:          "REPLIED",
+	classify.Quiet:            "QUIET",
+	classify.WaitingOnAuthor:  "WAITING ON AUTHOR",
+	classify.Handled:          "HANDLED",
+}
+
+var sessionGlyphs = map[SessionState]glyph{
+	SessionLive:     {"🔧", "w"},
+	SessionWorking:  {"🔧", "w"},
+	SessionWaiting:  {"✋", "h"},
+	SessionIdle:     {"💤", "z"},
+	SessionDead:     {"🪦", "x"},
+	SessionArchived: {"📁", "a"},
+	SessionNone:     {"➕", "[+]"},
+}
+
+var badgeGlyphs = map[badgeKind]glyph{
+	badgeBot:       {"🤖", "B"},
+	badgeDraft:     {"📝", "D"},
+	badgeApproved:  {"✅", "A"},
+	badgeChanges:   {"❌", "X"},
+	badgeCommented: {"💭", "C"},
+	badgeChecksOK:  {"🟢", "+"},
+	badgeChecksBad: {"🔴", "F"},
+	badgeChecksRun: {"🟡", "~"},
+	badgeQueue:     {"📦", "Q"},
+}
+
+func Icon(state classify.State, emoji bool) string { return stateGlyphs[state].pick(emoji) }
+
+func SessionIcon(s SessionState, emoji bool) string { return sessionGlyphs[s].pick(emoji) }
+
+func badge(b badgeKind, emoji bool) string { return badgeGlyphs[b].pick(emoji) }
+
+func stateColumnWidth(emoji bool) int {
+	w := 0
+	for _, g := range stateGlyphs {
+		w = max(w, ansi.StringWidth(g.pick(emoji)))
+	}
+	return w
+}
+
+// checkBadges is a row's badges after its session glyph.
+func checkBadges(it classify.Item, emoji bool) string {
+	var out string
+	add := func(b badgeKind) { out += badge(b, emoji) }
+	if it.BotAuthored {
+		add(badgeBot)
+	}
+	if it.PR.IsDraft {
+		add(badgeDraft)
+	}
+	switch it.MyReview {
+	case "APPROVED":
+		add(badgeApproved)
+	case "CHANGES_REQUESTED":
+		add(badgeChanges)
+	case "COMMENTED":
+		add(badgeCommented)
+	}
+	if p := it.PR; p.InMergeQueue {
+		// The merge group runs its own checks, so the head's rollup is stale here.
+		add(badgeQueue)
+		switch domain.QueueCI(p) {
+		case "success":
+			add(badgeChecksOK)
+		case "pending":
+			add(badgeChecksRun)
+		default:
+			add(badgeChecksBad)
+		}
+		return out
+	}
+	switch p := it.PR; p.ChecksState {
+	case "SUCCESS":
+		if p.ChecksWaiting() {
+			add(badgeChecksRun)
+		} else {
+			add(badgeChecksOK)
+		}
+	case "FAILURE", "ERROR":
+		add(badgeChecksBad)
+	case "PENDING", "EXPECTED":
+		add(badgeChecksRun)
+	}
+	return out
+}
+
+func rowBadges(r row, emoji bool) string {
+	return SessionIcon(r.session, emoji) + checkBadges(r.item, emoji)
+}
