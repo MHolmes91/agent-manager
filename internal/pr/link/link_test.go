@@ -187,3 +187,30 @@ func TestHeadsSkipsEmptyAndRelativeDir(t *testing.T) {
 		t.Fatalf("Heads = %+v, want only %+v", got, want)
 	}
 }
+
+func TestParseRepo(t *testing.T) {
+	for _, tc := range []struct {
+		remote, want string
+		ok           bool
+	}{
+		{"git@github.com:acme/web.git", "acme/web", true},
+		{"ssh://git@github.com/acme/web.git", "acme/web", true},
+		{"ssh://git@github.com:22/acme/web.git", "acme/web", true},
+		{"https://github.com/acme/web", "acme/web", true},
+		{"https://github.com/acme/web.git/", "acme/web", true},
+		{"https://user:token@github.com/acme/web", "acme/web", true},
+		{"file:///srv/acme/web.git", "", false},
+		{"/srv/git/web.git", "", false},
+		{`C:\repos\web`, "", false},
+		{"https://github.com/acme/web/extra", "", false},
+		{"", "", false},
+	} {
+		got, ok := parseRepo(tc.remote)
+		if got != tc.want || ok != tc.ok {
+			t.Errorf("parseRepo(%q) = %q, %t; want %q, %t", tc.remote, got, ok, tc.want, tc.ok)
+		}
+		if strings.Contains(got, "token") || strings.Contains(got, "user") {
+			t.Errorf("parseRepo(%q) = %q carries the credentials", tc.remote, got)
+		}
+	}
+}

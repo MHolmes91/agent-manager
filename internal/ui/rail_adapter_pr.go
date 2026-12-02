@@ -28,7 +28,7 @@ func (m *Model) prRailFrame(width, height int) uirail.Frame {
 		if tone == "" {
 			tone = uitheme.PanelHex()
 		}
-		lines[i] = uirail.Line{Text: uitheme.Paint(row.Text, width, tone), Tone: tone, Rule: row.Rule}
+		lines[i] = uirail.Line{Text: uitheme.Paint(row.Text, width, tone), Tone: tone}
 	}
 	return uirail.Frame{Lines: lines, Width: width}
 }

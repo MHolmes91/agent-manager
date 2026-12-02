@@ -3,7 +3,6 @@ package refresh
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -132,7 +131,7 @@ func (p *Poller) refresh(ctx context.Context, now time.Time, full bool) (Result,
 	for i, o := range outs {
 		if o.err != nil {
 			failed++
-			err := fmt.Errorf("%s: %w", p.cfg.Repos[i].Name, o.err)
+			err := &reasonError{prefix: p.cfg.Repos[i].Name, err: o.err}
 			if firstErr == nil {
 				firstErr = err
 			}
@@ -167,7 +166,7 @@ func (p *Poller) resolveLogin(ctx context.Context) (string, error) {
 	defer cancel()
 	out, err := p.run.Run(lctx, "gh", "api", "user", "--jq", ".login")
 	if err != nil {
-		return "", fmt.Errorf("look up the GitHub login: %w", err)
+		return "", &reasonError{prefix: "look up the GitHub login", err: err}
 	}
 	login = strings.TrimSpace(string(out))
 	if login == "" {
@@ -177,4 +176,36 @@ func (p *Poller) resolveLogin(ctx context.Context) (string, error) {
 	p.login = login
 	p.mu.Unlock()
 	return login, nil
+}
+
+// reasonError says why gh failed by its sentinel or its own last line of
+// stderr, never by the command line, whose GraphQL query would fill the
+// banner and push the reason out of it.
+type reasonError struct {
+	prefix string
+	err    error
+}
+
+func (e *reasonError) Error() string { return e.prefix + ": " + reason(e.err) }
+
+func (e *reasonError) Unwrap() error { return e.err }
+
+func reason(err error) string {
+	for _, sentinel := range []error{github.ErrNotInstalled, github.ErrNotAuthenticated, github.ErrRateLimited, github.ErrOffline} {
+		if errors.Is(err, sentinel) {
+			return sentinel.Error()
+		}
+	}
+	var ee *exec.Error
+	if !errors.As(err, &ee) {
+		return err.Error()
+	}
+	lines := strings.Split(strings.TrimSpace(ee.Stderr), "\n")
+	if last := strings.TrimSpace(lines[len(lines)-1]); last != "" {
+		return last
+	}
+	if ee.Name == "" {
+		return ee.Err.Error()
+	}
+	return ee.Name + ": " + ee.Err.Error()
 }

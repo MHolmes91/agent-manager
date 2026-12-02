@@ -7,7 +7,7 @@ import "github.com/charmbracelet/lipgloss"
 type Palette struct {
 	Selected                                   string
 	Bright, Text, Dim, Subtle, Accent, Accent2 string
-	Working, Waiting, Finished, Errored, Idle  string
+	Working, Waiting, Errored, Idle            string
 }
 
 const marker = "▌"

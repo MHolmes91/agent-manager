@@ -11,7 +11,9 @@ import (
 	"github.com/YoanWai/agent-manager/internal/pr/domain"
 	"github.com/YoanWai/agent-manager/internal/pr/exec"
 	"github.com/YoanWai/agent-manager/internal/pr/github"
+	"github.com/YoanWai/agent-manager/internal/pr/list"
 	"github.com/YoanWai/agent-manager/internal/pr/prconfig"
+	"github.com/charmbracelet/x/ansi"
 )
 
 type fakeReader struct {
@@ -167,6 +169,68 @@ func TestRefreshAllFailReturnsError(t *testing.T) {
 	_, err := p.Refresh(context.Background(), t0, false)
 	if !errors.Is(err, github.ErrNotAuthenticated) {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// ghFailure fails the way gh does for an error mapError does not know: the
+// argv carries the whole multi-line query and only stderr says why.
+func ghFailure(stderr string) *exec.Fake {
+	return &exec.Fake{Handler: func(name string, args []string) ([]byte, error) {
+		return nil, &exec.Error{Name: name, Args: args, Stderr: stderr, Err: errors.New("exit status 1")}
+	}}
+}
+
+func TestRefreshErrorsNameGHsReasonNotItsQuery(t *testing.T) {
+	const reason = "GraphQL: Could not resolve to a Repository with the name 'acme/x'. (repository)"
+	p := NewPoller(github.NewReader(ghFailure("\n"+reason+"\n\n")), &exec.Fake{}, config("acme/x"))
+	_, err := p.Refresh(context.Background(), t0, true)
+	if err == nil {
+		t.Fatal("no error")
+	}
+	if got := err.Error(); got != "acme/x: "+reason {
+		t.Fatalf("err = %q, want the repo and gh's reason", got)
+	}
+
+	rd := newReader()
+	rd.errs["acme/b"] = &exec.Error{Name: "gh", Args: []string{"api", "graphql", "-f", "query=query($q: String!) {\n  search\n}"}, Stderr: reason, Err: errors.New("exit status 1")}
+	res, err := NewPoller(rd, &exec.Fake{}, config("acme/a", "acme/b")).Refresh(context.Background(), t0, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Warnings) != 1 || res.Warnings[0] != "acme/b: "+reason {
+		t.Fatalf("warnings = %q, want the repo and gh's reason", res.Warnings)
+	}
+}
+
+func TestRefreshErrorsKeepTheSentinel(t *testing.T) {
+	p := NewPoller(github.NewReader(ghFailure("To get started with GitHub CLI, please run:  gh auth login")), &exec.Fake{}, config("acme/x"))
+	_, err := p.Refresh(context.Background(), t0, true)
+	if !errors.Is(err, github.ErrNotAuthenticated) || err.Error() != "acme/x: "+github.ErrNotAuthenticated.Error() {
+		t.Fatalf("err = %q, want the repo and the sentinel", err)
+	}
+}
+
+func TestRefreshErrorReasonStaysInertInTheBanner(t *testing.T) {
+	hostile := "GraphQL: no access \x1b]8;;https://evil.example\x07here\x1b]8;;\x07 \x1b[2J\u202eevil"
+	rd := newReader()
+	rd.errs["acme/b"] = &exec.Error{Name: "gh", Args: []string{"api", "graphql"}, Stderr: hostile, Err: errors.New("exit status 1")}
+	res, err := NewPoller(rd, &exec.Fake{}, config("acme/a", "acme/b")).Refresh(context.Background(), t0, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := list.New(list.Options{}, list.Palette{})
+	l.SetData(list.Data{Banner: list.Banner{Warnings: res.Warnings}})
+	var raw strings.Builder
+	for _, line := range l.Lines(200, 10) {
+		raw.WriteString(line.Text + "\n")
+	}
+	for _, bad := range []string{"\x1b]", "\x07", "\x1b[2J", "\u202e"} {
+		if strings.Contains(raw.String(), bad) {
+			t.Fatalf("the banner passes %q through:\n%q", bad, raw.String())
+		}
+	}
+	if !strings.Contains(ansi.Strip(raw.String()), "warning: acme/b: GraphQL: no access here evil") {
+		t.Fatalf("the banner lost gh's reason:\n%s", ansi.Strip(raw.String()))
 	}
 }
 

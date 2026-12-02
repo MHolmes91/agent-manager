@@ -239,10 +239,10 @@ func TestStateIconDroppedBelow40(t *testing.T) {
 			l := newList(d, Options{Emoji: emoji})
 			lines := frame(l, w, 20)
 			text := lines[2]
-			if got := strings.Contains(text[1:], Icon(classify.AwaitingHuman, emoji)); got != want {
+			if got := strings.Contains(text[1:], icon(classify.AwaitingHuman, emoji)); got != want {
 				t.Errorf("emoji %v width %d: icon in row = %v, want %v: %q", emoji, w, !want, want, text)
 			}
-			if !strings.HasPrefix(lines[1], Icon(classify.AwaitingHuman, emoji)+" AWAITING") {
+			if !strings.HasPrefix(lines[1], icon(classify.AwaitingHuman, emoji)+" AWAITING") {
 				t.Errorf("emoji %v width %d: the header lost its icon: %q", emoji, w, lines[1])
 			}
 		}

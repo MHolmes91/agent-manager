@@ -3,6 +3,7 @@
 package list
 
 import (
+	"slices"
 	"strconv"
 	"time"
 
@@ -53,10 +54,7 @@ type Action struct {
 	Key    string
 }
 
-type Line struct {
-	Text, Tone string
-	Rule       bool
-}
+type Line struct{ Text, Tone string }
 
 const nothingHidden = "nothing hidden"
 
@@ -120,6 +118,7 @@ func (l *List) SetData(d Data) {
 	}
 	l.rows = [2][]row{build(others), build(d.Own)}
 	l.banner = d.Banner
+	l.banner.Warnings = slices.Clone(d.Banner.Warnings)
 	seen := map[string]bool{}
 	for _, rs := range l.rows {
 		for _, r := range rs {

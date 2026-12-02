@@ -311,6 +311,6 @@ func (m *Model) prPalette() list.Palette {
 	return list.Palette{
 		Selected: t.Surface,
 		Bright:   t.Bright, Text: t.Text, Dim: t.Dim, Subtle: t.Subtle, Accent: t.Accent, Accent2: t.Accent2,
-		Working: t.Working, Waiting: t.Waiting, Finished: t.Finished, Errored: t.Errored, Idle: t.Idle,
+		Working: t.Working, Waiting: t.Waiting, Errored: t.Errored, Idle: t.Idle,
 	}
 }

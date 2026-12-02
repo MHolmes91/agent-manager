@@ -198,3 +198,21 @@ func TestWheelMovesCursor(t *testing.T) {
 		t.Errorf("wheel on an empty list: %+v", got)
 	}
 }
+
+func TestClickOnTheTabLineBeforeAnyFrameIsInert(t *testing.T) {
+	for name, paint := range map[string]func(*List){
+		"no Lines call": func(*List) {},
+		"empty frame":   func(l *List) { l.Lines(0, 0) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := newList(fixture(), Options{})
+			paint(l)
+			if got := l.Click(0, 0, clock); got != (Action{}) {
+				t.Fatalf("Click(0, 0) = %+v, want None", got)
+			}
+			if l.view != Others {
+				t.Fatalf("view = %v, want Others", l.view)
+			}
+		})
+	}
+}

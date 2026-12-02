@@ -17,7 +17,7 @@ const (
 )
 
 func headerText(st classify.State, n int, emoji bool) string {
-	return fmt.Sprintf("%s %s (%d)", Icon(st, emoji), StateName(st), n)
+	return fmt.Sprintf("%s %s (%d)", icon(st, emoji), StateName(st), n)
 }
 
 type bodyLine struct {
@@ -165,7 +165,7 @@ func (l *List) rowLine(r row, c columns, width int, selected bool) string {
 	var b strings.Builder
 	b.WriteString(mark)
 	if c.icon > 0 {
-		b.WriteString(paint(name, fit(Icon(r.item.State, l.opts.Emoji), c.icon)+" "))
+		b.WriteString(paint(name, fit(icon(r.item.State, l.opts.Emoji), c.icon)+" "))
 	}
 	label := "#" + strconv.Itoa(pr.Number)
 	if c.repo >= 0 {
@@ -184,7 +184,7 @@ func (l *List) rowLine(r row, c columns, width int, selected bool) string {
 		rest = append(rest, paint(meta, fit(OneLine(pr.Author.Login), c.author)))
 	}
 	if c.badges > 0 {
-		rest = append(rest, paint(l.sty.session(r.session), SessionIcon(r.session, l.opts.Emoji))+
+		rest = append(rest, paint(l.sty.session(r.session), sessionIcon(r.session, l.opts.Emoji))+
 			paint(meta, checkBadges(r.item, l.opts.Emoji)))
 	}
 	b.WriteString(strings.Join(rest, " "))

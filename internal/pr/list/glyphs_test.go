@@ -28,8 +28,8 @@ func TestIconsMatchSpecTable(t *testing.T) {
 		classify.Handled:          "🏁",
 	}
 	for st, want := range states {
-		if got := Icon(st, true); got != want {
-			t.Errorf("Icon(%s) = %q, want %q", st, got, want)
+		if got := icon(st, true); got != want {
+			t.Errorf("icon(%s) = %q, want %q", st, got, want)
 		}
 	}
 	if len(stateGlyphs) != len(states) || len(stateNames) != len(states) {
@@ -41,7 +41,7 @@ func TestIconsMatchSpecTable(t *testing.T) {
 		}
 	}
 	for _, st := range []classify.State{classify.Started, classify.ApprovedInline, classify.Approved, classify.NotRequested, classify.WaitingOnAuthor, classify.Handled} {
-		if strings.ContainsRune(Icon(st, true), '️') {
+		if strings.ContainsRune(icon(st, true), '️') {
 			t.Errorf("round 4 glyph for %s contains U+FE0F", st)
 		}
 	}
@@ -50,8 +50,8 @@ func TestIconsMatchSpecTable(t *testing.T) {
 		SessionDead: "🪦", SessionArchived: "📁", SessionNone: "➕",
 	}
 	for st, want := range sessions {
-		if got := SessionIcon(st, true); got != want {
-			t.Errorf("SessionIcon(%v) = %q, want %q", st, got, want)
+		if got := sessionIcon(st, true); got != want {
+			t.Errorf("sessionIcon(%v) = %q, want %q", st, got, want)
 		}
 	}
 	badges := map[badgeKind]string{
@@ -91,8 +91,8 @@ func TestEmojiFalseUsesASCII(t *testing.T) {
 		classify.WaitingOnAuthor: "[au]", classify.Handled: "[d]",
 	}
 	for st, want := range states {
-		if got := Icon(st, false); got != want {
-			t.Errorf("Icon(%s, false) = %q, want %q", st, got, want)
+		if got := icon(st, false); got != want {
+			t.Errorf("icon(%s, false) = %q, want %q", st, got, want)
 		}
 	}
 	sessions := map[SessionState]string{
@@ -100,8 +100,8 @@ func TestEmojiFalseUsesASCII(t *testing.T) {
 		SessionDead: "x", SessionArchived: "a", SessionNone: "[+]",
 	}
 	for st, want := range sessions {
-		if got := SessionIcon(st, false); got != want {
-			t.Errorf("SessionIcon(%v, false) = %q, want %q", st, got, want)
+		if got := sessionIcon(st, false); got != want {
+			t.Errorf("sessionIcon(%v, false) = %q, want %q", st, got, want)
 		}
 	}
 	badges := map[badgeKind]string{

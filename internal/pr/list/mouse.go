@@ -16,6 +16,10 @@ func (l *List) RowAt(y int) (key string, ok bool) {
 // Click takes x and y relative to the first line of the last Lines result. A second click on
 // the same row within the double click window opens it.
 func (l *List) Click(x, y int, now time.Time) Action {
+	if len(l.lineKeys) == 0 {
+		l.lastKey = ""
+		return Action{}
+	}
 	if y == 0 {
 		l.lastKey = ""
 		v := Others

@@ -28,7 +28,7 @@ var t0 = time.Date(2026, 11, 13, 9, 0, 0, 0, time.UTC)
 var testPalette = Palette{
 	Selected: "#202428",
 	Bright:   "#f0f0f0", Text: "#c0c0c0", Dim: "#909090", Subtle: "#707070", Accent: "#5599ee", Accent2: "#ee9955",
-	Working: "#11aa11", Waiting: "#aaaa11", Finished: "#11aaaa", Errored: "#aa1111", Idle: "#6611aa",
+	Working: "#11aa11", Waiting: "#aaaa11", Errored: "#aa1111", Idle: "#6611aa",
 }
 
 var othersRank = map[classify.State]int{
@@ -444,5 +444,16 @@ func TestRepoCountDerivesFromData(t *testing.T) {
 	single := newList(fixture(), Options{})
 	if strings.Contains(strings.Join(frame(single, 80, 30), "\n"), "web#3631") {
 		t.Error("a single repo shows a repo prefix")
+	}
+}
+
+func TestSetDataKeepsItsOwnCopyOfTheWarnings(t *testing.T) {
+	d := fixture()
+	d.Banner = Banner{Warnings: []string{"acme/web: first warning"}}
+	l := newList(d, Options{})
+	before := strings.Join(frame(l, 80, 20), "\n")
+	d.Banner.Warnings[0] = "changed by the caller"
+	if after := strings.Join(frame(l, 80, 20), "\n"); after != before {
+		t.Fatalf("a caller's edit to its warnings changed the frame:\nbefore\n%s\nafter\n%s", before, after)
 	}
 }
