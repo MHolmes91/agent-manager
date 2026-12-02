@@ -100,7 +100,7 @@ func TestPROpenRevealsASessionAFoldHides(t *testing.T) {
 		t.Fatal("test setup: the fold does not hide the session")
 	}
 	preparedView(m)
-	m.handleKey(runeKey("p"))
+	m.handleKey(prToggleKey(m))
 	data := prTestData()
 	data.Others[0].PR.HeadOID = prTestSHA
 	m.handleMsg(prFetchMsg{gen: m.workspace.pr.gen, res: refresh.Result{Others: data.Others, Own: data.Own}})
@@ -428,7 +428,7 @@ func TestPRHeadsResultForAStaleGenerationIsDropped(t *testing.T) {
 	data.Others[0].PR.HeadOID = prTestSHA
 	old := m.workspace.pr.gen
 	m.handleKey(key("esc"))
-	m.handleKey(runeKey("p"))
+	m.handleKey(prToggleKey(m))
 	m.handleMsg(prFetchMsg{gen: m.workspace.pr.gen, res: refresh.Result{Others: data.Others, Own: data.Own}})
 	stale := prHeadsMsg{gen: old, heads: []link.Head{{SessionID: prLinkedID, Repo: "acme/web", SHA: prTestSHA}}}
 	if _, cmd := m.handleMsg(stale); cmd != nil {
@@ -446,7 +446,7 @@ func TestPRHeadsFollowEnteringAndEveryAppliedFetch(t *testing.T) {
 	m := shotModel()
 	m.selectSessionRow(t, "notes")
 	preparedView(m)
-	_, cmd := m.handleKey(runeKey("p"))
+	_, cmd := m.handleKey(prToggleKey(m))
 	if msg := prMsgOf[prHeadsMsg](t, cmd); msg.gen != m.workspace.pr.gen {
 		t.Fatalf("entering scanned for generation %d, want %d", msg.gen, m.workspace.pr.gen)
 	}

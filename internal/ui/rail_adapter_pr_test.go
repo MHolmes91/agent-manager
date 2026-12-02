@@ -108,9 +108,9 @@ func TestPRViewFooterHeightMatchesNormalMode(t *testing.T) {
 				}
 				preparedView(m)
 				normal := lipgloss.Height(m.footer().Text)
-				m.handleKey(runeKey("p"))
+				m.handleKey(prToggleKey(m))
 				if !m.prActive() {
-					t.Fatal("p did not enter the PR view")
+					t.Fatal("the PR toggle key did not enter the PR view")
 				}
 				preparedView(m)
 				if got := lipgloss.Height(m.footer().Text); got != normal {

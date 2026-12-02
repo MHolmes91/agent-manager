@@ -13,7 +13,7 @@ import (
 // leave the view, open a card, quit or arm the divider. Every other key
 // must leave the real rail exactly as it was.
 var prDesignedKeys = map[string]bool{
-	"esc": true, "p": true, "?": true, "s": true, "M": true, "q": true, "ctrl+c": true, "ctrl+]": true,
+	"esc": true, "P": true, "?": true, "s": true, "M": true, "q": true, "ctrl+c": true, "ctrl+]": true,
 }
 
 // prSweepKeys is every key type Bubble Tea names and every printable ASCII
@@ -33,6 +33,47 @@ func prSweepKeys() []tea.KeyMsg {
 		tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("xdv")},
 		tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("p q ? s\x1b"), Paste: true},
 	)
+}
+
+// prToggleKey presses whatever the table binds to the PR view, so a later
+// change of the default key touches no test.
+func prToggleKey(m *Model) tea.KeyMsg {
+	keys := m.services.listKeys.Binding(keybind.PRView).Keys()
+	if len(keys) == 0 {
+		panic("the PR view has no bound key")
+	}
+	return runeKey(keys[0].Tea())
+}
+
+// A default shared by two actions refuses every stored table that moves one
+// of them onto it, and a user's prompt binding naturally lands on p, so the
+// PR view defaults to shift+p and leaves p free.
+func TestDefaultListSharesNoKeyAndPutsThePRViewOnShiftP(t *testing.T) {
+	list := keybind.DefaultList()
+	owner := map[string]string{}
+	for _, action := range list.Actions() {
+		for _, k := range list.Binding(action.Name).Keys() {
+			if other, dup := owner[k.Tea()]; dup {
+				t.Errorf("%s is the default of both %s and %s", k.Tea(), other, action.Name)
+			}
+			owner[k.Tea()] = action.Name
+		}
+	}
+	if keys := list.Binding(keybind.PRView).Keys(); len(keys) != 1 || keys[0].Tea() != "P" {
+		t.Errorf("pr_view defaults to %v, want exactly P", keys)
+	}
+	if got, bound := list.ActionFor("p"); bound {
+		t.Errorf("p is bound to %s by default, want it free for the user", got)
+	}
+}
+
+func TestPRViewSwallowsLowercaseP(t *testing.T) {
+	m := prModel(t)
+	before := realRailOf(m)
+	_, cmd := m.handleKey(runeKey("p"))
+	if !m.prActive() || cmd != nil || !reflect.DeepEqual(realRailOf(m), before) {
+		t.Fatalf("p in the PR view: active %t, cmd %t, rail changed %t", m.prActive(), cmd != nil, !reflect.DeepEqual(realRailOf(m), before))
+	}
 }
 
 func TestPRViewKeySweepCoversEveryBinding(t *testing.T) {

@@ -51,9 +51,9 @@ func prModel(t *testing.T) *Model {
 	m := shotModel()
 	m.selectSessionRow(t, "notes")
 	preparedView(m)
-	m.handleKey(runeKey("p"))
+	m.handleKey(prToggleKey(m))
 	if !m.prActive() {
-		t.Fatal("p did not enter the PR view")
+		t.Fatal("the PR toggle key did not enter the PR view")
 	}
 	m.workspace.pr.list.SetData(prTestData())
 	preparedView(m)
@@ -113,9 +113,9 @@ func TestPRViewEnterAndLeaveLeaveTheRealRailUntouched(t *testing.T) {
 	preparedView(m)
 	before := realRailOf(m)
 	frame := m.layout.displayedRail
-	m.handleKey(runeKey("p"))
+	m.handleKey(prToggleKey(m))
 	if !m.prActive() {
-		t.Fatal("p did not enter the PR view")
+		t.Fatal("the PR toggle key did not enter the PR view")
 	}
 	preparedView(m)
 	if reflect.DeepEqual(m.layout.displayedRail.Lines, frame.Lines) {
@@ -134,10 +134,10 @@ func TestPRViewEnterAndLeaveLeaveTheRealRailUntouched(t *testing.T) {
 	if railSelectedSession(m).Name != "notes" {
 		t.Fatalf("selected %q after leaving, want notes", railSelectedSession(m).Name)
 	}
-	m.handleKey(runeKey("p"))
-	m.handleKey(runeKey("p"))
+	m.handleKey(prToggleKey(m))
+	m.handleKey(prToggleKey(m))
 	if m.workspace.pr.on {
-		t.Fatal("p did not toggle the PR view off")
+		t.Fatal("the PR toggle key did not toggle the PR view off")
 	}
 }
 
@@ -149,9 +149,9 @@ func TestPRViewRefusedWhileRailBusy(t *testing.T) {
 		if !m.rail.Busy() {
 			t.Fatal("test setup: / did not start the search")
 		}
-		m.handleKey(runeKey("p"))
+		m.handleKey(prToggleKey(m))
 		if m.workspace.pr.on {
-			t.Fatal("p typed into the search toggled the PR view")
+			t.Fatal("the toggle key typed into the search toggled the PR view")
 		}
 	})
 	t.Run("row menu", func(t *testing.T) {
@@ -162,9 +162,9 @@ func TestPRViewRefusedWhileRailBusy(t *testing.T) {
 		if !m.rail.MenuOpen() || !m.rail.Busy() {
 			t.Fatal("test setup: the right click opened no row menu")
 		}
-		m.handleKey(runeKey("p"))
+		m.handleKey(prToggleKey(m))
 		if m.workspace.pr.on {
-			t.Fatal("p entered the PR view over the row menu")
+			t.Fatal("the toggle key entered the PR view over the row menu")
 		}
 	})
 }
@@ -184,9 +184,9 @@ func TestPRViewRefusedWithSurfaceOpen(t *testing.T) {
 			if m.prCanEnter() {
 				t.Fatal("the PR view may open under a surface")
 			}
-			m.handleKey(runeKey("p"))
+			m.handleKey(prToggleKey(m))
 			if m.workspace.pr.on {
-				t.Fatal("p entered the PR view under a surface")
+				t.Fatal("the toggle key entered the PR view under a surface")
 			}
 		})
 	}
@@ -205,9 +205,9 @@ func TestPRViewRefusedWhileFocusedOrQuitting(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			m := shotModel()
 			set(m)
-			m.handleKey(runeKey("p"))
+			m.handleKey(prToggleKey(m))
 			if m.workspace.pr.on {
-				t.Fatalf("p entered the PR view while %s", name)
+				t.Fatalf("the toggle key entered the PR view while %s", name)
 			}
 		})
 	}
@@ -321,9 +321,9 @@ func TestPRViewRightClickIsSwallowed(t *testing.T) {
 	// A left press on a rail row arms the rail's click focus, which any
 	// press that reaches rail.Mouse clears: the spy on the real rail.
 	m = leftPress(m, 10, y0+1)
-	m.handleKey(runeKey("p"))
+	m.handleKey(prToggleKey(m))
 	if !m.prActive() {
-		t.Fatal("p did not enter the PR view")
+		t.Fatal("the PR toggle key did not enter the PR view")
 	}
 	m.workspace.pr.list.SetData(prTestData())
 	preparedView(m)
@@ -466,9 +466,9 @@ func prLive(t *testing.T, rd github.Reader, run exec.Runner, body string) *Model
 	m := shotModel()
 	m.selectSessionRow(t, "notes")
 	preparedView(m)
-	_, cmd := m.handleKey(runeKey("p"))
+	_, cmd := m.handleKey(prToggleKey(m))
 	if cmd == nil {
-		t.Fatal("p returned no command to load the config")
+		t.Fatal("the toggle key returned no command to load the config")
 	}
 	cfg := prMsgOf[prConfigMsg](t, cmd)
 	_, cmd = m.handleMsg(cfg)
@@ -535,7 +535,7 @@ func TestPRFetchStaleGenerationDropped(t *testing.T) {
 	m := prLive(t, rd, &exec.Fake{}, prTestConfig)
 	old := m.workspace.pr.gen
 	m.handleKey(key("esc"))
-	_, cmd := m.handleKey(runeKey("p"))
+	_, cmd := m.handleKey(prToggleKey(m))
 	m.handleMsg(prMsgOf[prConfigMsg](t, cmd))
 	if m.workspace.pr.gen == old {
 		t.Fatal("entering again kept the generation")
@@ -687,7 +687,7 @@ func TestPRTwoConfigAnswersOfOneGenerationStartOneChain(t *testing.T) {
 	m := shotModel()
 	m.selectSessionRow(t, "notes")
 	preparedView(m)
-	_, cmd := m.handleKey(runeKey("p"))
+	_, cmd := m.handleKey(prToggleKey(m))
 	msg := prMsgOf[prConfigMsg](t, cmd)
 	var ticks int
 	for range 2 {
@@ -705,7 +705,7 @@ func TestPRRefreshBeforeTheConfigAnswersStartsOneChain(t *testing.T) {
 		t.Fatal("test setup: the config did not fail")
 	}
 	m.handleKey(key("esc"))
-	_, enter := m.handleKey(runeKey("p"))
+	_, enter := m.handleKey(prToggleKey(m))
 	if err := os.WriteFile(prConfigPath(), []byte(prTestConfig), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -787,9 +787,9 @@ func TestPRFetchRunsInACmdNotOnUpdate(t *testing.T) {
 	m := shotModel()
 	m.selectSessionRow(t, "notes")
 	preparedView(m)
-	_, cmd := m.handleKey(runeKey("p"))
+	_, cmd := m.handleKey(prToggleKey(m))
 	if cmd == nil {
-		t.Fatal("p returned no command")
+		t.Fatal("the toggle key returned no command")
 	}
 	if err := os.WriteFile(path, []byte(prTestConfig), 0o600); err != nil {
 		t.Fatal(err)
@@ -802,7 +802,7 @@ func TestPRFetchRunsInACmdNotOnUpdate(t *testing.T) {
 	}
 	msg := prMsgOf[prConfigMsg](t, cmd)
 	if msg.err != nil || len(msg.cfg.Repos) != 1 {
-		t.Fatalf("the command did not read the config written after p: %+v", msg)
+		t.Fatalf("the command did not read the config written after the toggle key: %+v", msg)
 	}
 	_, cmd = m.handleMsg(msg)
 	mu.Lock()
@@ -861,7 +861,7 @@ func TestPRConfigEditRebuildsThePoller(t *testing.T) {
 	m := prLive(t, &prStubReader{res: prStubResult()}, &exec.Fake{}, prTestConfig)
 	first := m.workspace.pr.poller
 	m.handleKey(key("esc"))
-	_, cmd := m.handleKey(runeKey("p"))
+	_, cmd := m.handleKey(prToggleKey(m))
 	m.handleMsg(prMsgOf[prConfigMsg](t, cmd))
 	if m.workspace.pr.poller != first {
 		t.Fatal("an unchanged config rebuilt the poller")
@@ -870,7 +870,7 @@ func TestPRConfigEditRebuildsThePoller(t *testing.T) {
 	if err := os.WriteFile(prConfigPath(), []byte(prTestConfig+"[repos.\"acme/api\"]\npath = \"/tmp/acme-api\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, cmd = m.handleKey(runeKey("p"))
+	_, cmd = m.handleKey(prToggleKey(m))
 	m.handleMsg(prMsgOf[prConfigMsg](t, cmd))
 	if m.workspace.pr.poller == first || m.prOptions().RepoCount != 2 {
 		t.Fatalf("an edited config kept the poller, repo count %d", m.prOptions().RepoCount)

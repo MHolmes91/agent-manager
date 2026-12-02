@@ -331,7 +331,7 @@ var listActions = []Action{
 	{Settings, "settings", keys("s")},
 	{Messages, "messages", keys("M")},
 	{Help, "the key map", keys("?")},
-	{PRView, "PR view", keys("p")},
+	{PRView, "PR view", keys("P")},
 	{Quit, "quit (sessions keep running)", keys("q")},
 }
 
