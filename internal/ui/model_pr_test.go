@@ -1,9 +1,14 @@
 package ui
 
 import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -11,7 +16,11 @@ import (
 	"github.com/YoanWai/agent-manager/internal/pr/classify"
 	"github.com/YoanWai/agent-manager/internal/pr/domain"
 	dt "github.com/YoanWai/agent-manager/internal/pr/domain/domaintest"
+	"github.com/YoanWai/agent-manager/internal/pr/exec"
+	"github.com/YoanWai/agent-manager/internal/pr/github"
 	"github.com/YoanWai/agent-manager/internal/pr/list"
+	"github.com/YoanWai/agent-manager/internal/pr/prconfig"
+	"github.com/YoanWai/agent-manager/internal/pr/refresh"
 	"github.com/YoanWai/agent-manager/internal/store"
 	uieffects "github.com/YoanWai/agent-manager/internal/ui/effects"
 	uirail "github.com/YoanWai/agent-manager/internal/ui/rail"
@@ -397,5 +406,383 @@ func TestPRViewDividerDragStillWorks(t *testing.T) {
 	}
 	if !m.prActive() || !strings.Contains(ansi.Strip(preparedView(m)), "#101") {
 		t.Fatal("the drag left the PR view")
+	}
+}
+
+type prStubReader struct {
+	mu               sync.Mutex
+	res              github.Result
+	err              error
+	fetches, updates int
+}
+
+func (r *prStubReader) read(count *int) (github.Result, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	*count++
+	return r.res, r.err
+}
+
+func (r *prStubReader) Fetch(context.Context, string) (github.Result, error) {
+	return r.read(&r.fetches)
+}
+func (r *prStubReader) Update(context.Context, string) (github.Result, error) {
+	return r.read(&r.updates)
+}
+func (r *prStubReader) Spent(time.Duration) int { return 0 }
+
+func (r *prStubReader) counts() (fetches, updates int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.fetches, r.updates
+}
+
+func prWriteConfig(t *testing.T, body string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if body != "" {
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return path
+}
+
+const prTestConfig = "login = \"me-login\"\n[repos.\"acme/web\"]\npath = \"/tmp/acme-web\"\n"
+
+// prWire points the PR view at a config file and a poller over rd and run.
+func prWire(t *testing.T, path string, rd github.Reader, run exec.Runner) {
+	t.Helper()
+	oldPath, oldNew := prConfigPath, prNewPoller
+	prConfigPath = func() string { return path }
+	prNewPoller = func(cfg prconfig.Config) *refresh.Poller { return refresh.NewPoller(rd, run, cfg) }
+	t.Cleanup(func() { prConfigPath, prNewPoller = oldPath, oldNew })
+}
+
+// prMsgOf runs cmd and every command a batch holds, and returns the first
+// message of type T; the tick that a batch also holds never answers in time.
+func prMsgOf[T tea.Msg](t *testing.T, cmd tea.Cmd) T {
+	t.Helper()
+	out := make(chan tea.Msg, 8)
+	var run func(c tea.Cmd)
+	run = func(c tea.Cmd) {
+		if c == nil {
+			return
+		}
+		go func() {
+			msg := c()
+			if batch, ok := msg.(tea.BatchMsg); ok {
+				for _, sub := range batch {
+					run(sub)
+				}
+				return
+			}
+			out <- msg
+		}()
+	}
+	run(cmd)
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case msg := <-out:
+			if v, ok := msg.(T); ok {
+				return v
+			}
+		case <-deadline:
+			var zero T
+			t.Fatalf("no %T from the command", zero)
+		}
+	}
+}
+
+// prLive enters the PR view and delivers the config and the first fetch.
+func prLive(t *testing.T, rd github.Reader, run exec.Runner, body string) *Model {
+	t.Helper()
+	prWire(t, prWriteConfig(t, body), rd, run)
+	m := shotModel()
+	m.selectSessionRow(t, "notes")
+	preparedView(m)
+	_, cmd := m.handleKey(runeKey("p"))
+	if cmd == nil {
+		t.Fatal("p returned no command to load the config")
+	}
+	cfg := prMsgOf[prConfigMsg](t, cmd)
+	_, cmd = m.handleMsg(cfg)
+	if cmd != nil {
+		_, _ = m.handleMsg(prMsgOf[prFetchMsg](t, cmd))
+	}
+	return m
+}
+
+func prFrameText(m *Model) string {
+	var rows []string
+	for _, l := range m.workspace.pr.list.Lines(300, 30) {
+		rows = append(rows, ansi.Strip(l.Text))
+	}
+	return strings.Join(rows, "\n")
+}
+
+func prStubResult() github.Result {
+	return github.Result{PRs: []domain.PR{prTestPR(101, "Fix the flaky login test"), prTestPR(102, "Add rate limiting")}}
+}
+
+func TestPRFetchResultFillsTheList(t *testing.T) {
+	rd := &prStubReader{res: prStubResult()}
+	m := prLive(t, rd, &exec.Fake{}, prTestConfig)
+	text := prFrameText(m)
+	for _, want := range []string{"Fix the flaky login test", "Add rate limiting"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the list does not show %q:\n%s", want, text)
+		}
+	}
+	if opts := m.prOptions(); opts.RepoCount != 1 {
+		t.Errorf("RepoCount %d, want the one configured repo", opts.RepoCount)
+	}
+}
+
+func TestPRFetchStaleGenerationDropped(t *testing.T) {
+	rd := &prStubReader{res: prStubResult()}
+	m := prLive(t, rd, &exec.Fake{}, prTestConfig)
+	old := m.workspace.pr.gen
+	m.handleKey(key("esc"))
+	_, cmd := m.handleKey(runeKey("p"))
+	m.handleMsg(prMsgOf[prConfigMsg](t, cmd))
+	if m.workspace.pr.gen == old {
+		t.Fatal("entering again kept the generation")
+	}
+	before := prFrameText(m)
+	other := prTestPR(999, "From a stale fetch")
+	res := refresh.Result{Others: []classify.Item{{PR: other, State: classify.NewDirect}}}
+	for name, msg := range map[string]tea.Msg{
+		"fetch":  prFetchMsg{gen: old, res: res},
+		"tick":   prTickMsg{gen: old},
+		"config": prConfigMsg{gen: old, err: errors.New("stale")},
+	} {
+		if _, cmd := m.handleMsg(msg); cmd != nil {
+			t.Errorf("a stale %s started more work", name)
+		}
+	}
+	if after := prFrameText(m); after != before || strings.Contains(after, "stale fetch") {
+		t.Fatalf("a stale result changed the list:\n%s", after)
+	}
+}
+
+func TestPRFetchResultAfterLeavingIsDropped(t *testing.T) {
+	rd := &prStubReader{res: prStubResult()}
+	m := prLive(t, rd, &exec.Fake{}, prTestConfig)
+	gen := m.workspace.pr.gen
+	m.handleKey(key("esc"))
+	m.handleMsg(prFetchMsg{gen: gen})
+	m.handleMsg(prFetchMsg{gen: m.workspace.pr.gen, err: errors.New("late")})
+	if strings.Contains(prFrameText(m), "late") {
+		t.Fatal("a result after leaving reached the list")
+	}
+}
+
+func TestPRFetchErrorKeepsRowsAndShowsBanner(t *testing.T) {
+	rd := &prStubReader{res: prStubResult()}
+	m := prLive(t, rd, &exec.Fake{}, prTestConfig)
+	rd.mu.Lock()
+	rd.err = errors.New("GitHub exploded\nsecond line")
+	rd.mu.Unlock()
+	_, cmd := m.handleMsg(prTickMsg{gen: m.workspace.pr.gen})
+	_, _ = m.handleMsg(prMsgOf[prFetchMsg](t, cmd))
+	text := prFrameText(m)
+	for _, want := range []string{"error: acme/web: GitHub exploded", "stale:", "Fix the flaky login test"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the list lacks %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "second line") {
+		t.Errorf("the banner shows more than the first line:\n%s", text)
+	}
+}
+
+func TestPRFetchErrorWithoutRowsIsNotStale(t *testing.T) {
+	rd := &prStubReader{err: errors.New("down")}
+	m := prLive(t, rd, &exec.Fake{}, prTestConfig)
+	if text := prFrameText(m); !strings.Contains(text, "error: acme/web: down") || strings.Contains(text, "stale:") {
+		t.Fatalf("an error with no rows:\n%s", text)
+	}
+}
+
+func TestPRFetchWarningsPassThrough(t *testing.T) {
+	res := prStubResult()
+	res.Warnings = []string{"acme/web#101: review threads truncated"}
+	m := prLive(t, &prStubReader{res: res}, &exec.Fake{}, prTestConfig)
+	if text := prFrameText(m); !strings.Contains(text, "warning: acme/web#101: review threads truncated") {
+		t.Fatalf("no warning banner:\n%s", text)
+	}
+}
+
+func TestPRFetchNotLoggedInShowsTheReason(t *testing.T) {
+	fake := &exec.Fake{Handler: func(string, []string) ([]byte, error) {
+		return nil, exec.Failure("To get started with GitHub CLI, please run:  gh auth login")
+	}}
+	m := prLive(t, github.NewReader(fake), fake, prTestConfig)
+	if text := prFrameText(m); !strings.Contains(text, "gh is not authenticated, run `gh auth login`") {
+		t.Fatalf("the reason is not shown:\n%s", text)
+	}
+}
+
+func TestPRNoReposShowsConfigPath(t *testing.T) {
+	t.Run("no repos", func(t *testing.T) {
+		m := prLive(t, &prStubReader{}, &exec.Fake{}, "login = \"me-login\"\n")
+		want := `no PR repos configured: add [repos."owner/name"] with a path to ` + prConfigPath()
+		if text := prFrameText(m); !strings.Contains(text, want) {
+			t.Fatalf("want %q in\n%s", want, text)
+		}
+	})
+	t.Run("missing file", func(t *testing.T) {
+		m := prLive(t, &prStubReader{}, &exec.Fake{}, "")
+		if text := prFrameText(m); !strings.Contains(text, "with a path to "+prConfigPath()) {
+			t.Fatalf("the missing file's path is not named:\n%s", text)
+		}
+	})
+	t.Run("malformed", func(t *testing.T) {
+		m := prLive(t, &prStubReader{}, &exec.Fake{}, "login = [\n")
+		if text := prFrameText(m); !strings.Contains(text, "error: parse "+prConfigPath()) {
+			t.Fatalf("a parse error is not shown as itself:\n%s", text)
+		}
+	})
+}
+
+func TestPRTickRearmsOnlyWhileOn(t *testing.T) {
+	m := prLive(t, &prStubReader{res: prStubResult()}, &exec.Fake{}, prTestConfig)
+	gen := m.workspace.pr.gen
+	if _, cmd := m.handleMsg(prTickMsg{gen: gen}); cmd == nil {
+		t.Fatal("a tick while on did not re-arm")
+	}
+	m.handleKey(key("esc"))
+	if _, cmd := m.handleMsg(prTickMsg{gen: gen}); cmd != nil {
+		t.Fatal("a tick after leaving re-armed")
+	}
+	if _, cmd := m.handleMsg(prTickMsg{gen: m.workspace.pr.gen}); cmd != nil {
+		t.Fatal("a tick of the current generation re-armed while off")
+	}
+}
+
+func TestPRPollIntervalComesFromTheConfig(t *testing.T) {
+	m := prLive(t, &prStubReader{res: prStubResult()}, &exec.Fake{}, "refresh_minutes = 7\n"+prTestConfig)
+	if got := m.workspace.pr.poller.Interval(); got != 7*time.Minute {
+		t.Fatalf("interval %v, want 7m", got)
+	}
+}
+
+func TestPRFetchRunsInACmdNotOnUpdate(t *testing.T) {
+	var mu sync.Mutex
+	calls := 0
+	fake := &exec.Fake{Handler: func(string, []string) ([]byte, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		calls++
+		return nil, errors.New("offline")
+	}}
+	path := prWriteConfig(t, "")
+	prWire(t, path, github.NewReader(fake), fake)
+	m := shotModel()
+	m.selectSessionRow(t, "notes")
+	preparedView(m)
+	_, cmd := m.handleKey(runeKey("p"))
+	if cmd == nil {
+		t.Fatal("p returned no command")
+	}
+	if err := os.WriteFile(path, []byte(prTestConfig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	before := calls
+	mu.Unlock()
+	if before != 0 {
+		t.Fatalf("%d gh calls ran on the update path", before)
+	}
+	msg := prMsgOf[prConfigMsg](t, cmd)
+	if msg.err != nil || len(msg.cfg.Repos) != 1 {
+		t.Fatalf("the command did not read the config written after p: %+v", msg)
+	}
+	_, cmd = m.handleMsg(msg)
+	mu.Lock()
+	before = calls
+	mu.Unlock()
+	if cmd == nil || before != 0 {
+		t.Fatalf("the config message ran %d gh calls itself, cmd %t", before, cmd != nil)
+	}
+	prMsgOf[prFetchMsg](t, cmd)
+	mu.Lock()
+	defer mu.Unlock()
+	if calls == 0 {
+		t.Fatal("the fetch command made no gh call")
+	}
+}
+
+func TestPRRefreshKeyForcesAFullRead(t *testing.T) {
+	rd := &prStubReader{res: prStubResult()}
+	m := prLive(t, rd, &exec.Fake{}, prTestConfig)
+	if f, u := rd.counts(); f != 1 || u != 0 {
+		t.Fatalf("after entering: %d fetches, %d updates, want 1 and 0", f, u)
+	}
+	_, cmd := m.handleMsg(prTickMsg{gen: m.workspace.pr.gen})
+	m.handleMsg(prMsgOf[prFetchMsg](t, cmd))
+	if f, u := rd.counts(); f != 1 || u != 1 {
+		t.Fatalf("after a tick: %d fetches, %d updates, want 1 and 1", f, u)
+	}
+	_, cmd = m.handleKey(runeKey("r"))
+	if cmd == nil {
+		t.Fatal("r returned no command")
+	}
+	m.handleMsg(prMsgOf[prFetchMsg](t, cmd))
+	if f, u := rd.counts(); f != 2 || u != 1 {
+		t.Fatalf("after r: %d fetches, %d updates, want 2 and 1", f, u)
+	}
+}
+
+func TestPRRefreshKeyRetriesAFailedConfig(t *testing.T) {
+	m := prLive(t, &prStubReader{res: prStubResult()}, &exec.Fake{}, "")
+	if err := os.WriteFile(prConfigPath(), []byte(prTestConfig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, cmd := m.handleKey(runeKey("r"))
+	if cmd == nil {
+		t.Fatal("r returned no command after a failed config")
+	}
+	cfg := prMsgOf[prConfigMsg](t, cmd)
+	_, cmd = m.handleMsg(cfg)
+	m.handleMsg(prMsgOf[prFetchMsg](t, cmd))
+	if text := prFrameText(m); !strings.Contains(text, "Add rate limiting") {
+		t.Fatalf("the retry did not load the rows:\n%s", text)
+	}
+}
+
+func TestPRConfigEditRebuildsThePoller(t *testing.T) {
+	m := prLive(t, &prStubReader{res: prStubResult()}, &exec.Fake{}, prTestConfig)
+	first := m.workspace.pr.poller
+	m.handleKey(key("esc"))
+	_, cmd := m.handleKey(runeKey("p"))
+	m.handleMsg(prMsgOf[prConfigMsg](t, cmd))
+	if m.workspace.pr.poller != first {
+		t.Fatal("an unchanged config rebuilt the poller")
+	}
+	m.handleKey(key("esc"))
+	if err := os.WriteFile(prConfigPath(), []byte(prTestConfig+"[repos.\"acme/api\"]\npath = \"/tmp/acme-api\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, cmd = m.handleKey(runeKey("p"))
+	m.handleMsg(prMsgOf[prConfigMsg](t, cmd))
+	if m.workspace.pr.poller == first || m.prOptions().RepoCount != 2 {
+		t.Fatalf("an edited config kept the poller, repo count %d", m.prOptions().RepoCount)
+	}
+}
+
+func TestRoutePRMsgHandlesOnlyThePRMessages(t *testing.T) {
+	m := prModel(t)
+	for _, msg := range []tea.Msg{prFetchMsg{}, prTickMsg{}, prConfigMsg{}} {
+		if _, _, ok := m.routePRMsg(msg); !ok {
+			t.Errorf("%T not handled", msg)
+		}
+	}
+	for _, msg := range []tea.Msg{nil, tea.KeyMsg{}, struct{}{}} {
+		if _, _, ok := m.routePRMsg(msg); ok {
+			t.Errorf("%T handled", msg)
+		}
 	}
 }

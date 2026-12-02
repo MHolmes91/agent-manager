@@ -1,10 +1,20 @@
 package ui
 
 import (
+	"context"
+	"errors"
+	"io/fs"
+	"reflect"
+	"strings"
 	"time"
 
 	"github.com/YoanWai/agent-manager/internal/keybind"
+	"github.com/YoanWai/agent-manager/internal/pr/classify"
+	"github.com/YoanWai/agent-manager/internal/pr/exec"
+	"github.com/YoanWai/agent-manager/internal/pr/github"
 	"github.com/YoanWai/agent-manager/internal/pr/list"
+	"github.com/YoanWai/agent-manager/internal/pr/prconfig"
+	"github.com/YoanWai/agent-manager/internal/pr/refresh"
 	"github.com/YoanWai/agent-manager/internal/ui/presentation"
 	uirail "github.com/YoanWai/agent-manager/internal/ui/rail"
 	uitheme "github.com/YoanWai/agent-manager/internal/ui/theme"
@@ -17,9 +27,42 @@ type prState struct {
 	on         bool
 	list       *list.List
 	savedFrame uirail.Frame
+
+	// gen fences every async answer: entering and leaving bump it, so a
+	// result or tick of an earlier visit is dropped and its tick chain lapses.
+	gen       uint64
+	poller    *refresh.Poller
+	cfg       prconfig.Config
+	cfgFailed bool
+	// others and own are the last good rows, re-sent under an error banner
+	// because SetData replaces the rows with whatever it is given.
+	others, own []classify.Item
 }
 
-var prNow = time.Now
+type prFetchMsg struct {
+	gen uint64
+	res refresh.Result
+	err error
+}
+
+type prTickMsg struct{ gen uint64 }
+
+type prConfigMsg struct {
+	gen uint64
+	cfg prconfig.Config
+	err error
+}
+
+const prFetchTimeout = 2 * time.Minute
+
+var (
+	prNow        = time.Now
+	prConfigPath = prconfig.DefaultPath
+	prNewPoller  = func(cfg prconfig.Config) *refresh.Poller {
+		run := exec.OS{}
+		return refresh.NewPoller(github.NewReader(run), run, cfg)
+	}
+)
 
 // prActive is false while a session is focused, so a notification click
 // that focuses one under the PR view paints the real rail again.
@@ -32,18 +75,21 @@ func (m *Model) prCanEnter() bool {
 		!m.effects.Quitting && !m.startup.Booting && m.layout.width > 0
 }
 
-func (m *Model) prEnter() {
+func (m *Model) prEnter() tea.Cmd {
 	if m.workspace.pr.list == nil {
 		m.workspace.pr.list = list.New(m.prOptions(), m.prPalette())
 	}
 	m.workspace.pr.on = true
+	m.workspace.pr.gen++
 	m.workspace.pr.savedFrame = m.layout.displayedRail
 	m.mouse.pressed = clickTarget{}
 	m.takeForeground()
+	return m.prConfigCmd()
 }
 
 func (m *Model) prLeave() {
 	m.workspace.pr.on = false
+	m.workspace.pr.gen++
 	m.layout.displayedRail = m.workspace.pr.savedFrame
 	m.workspace.pr.savedFrame = uirail.Frame{}
 	m.mouse.pressed = clickTarget{}
@@ -57,8 +103,7 @@ func (m *Model) prKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 	action, _ := m.services.listKeys.ActionFor(name)
 	if !m.prActive() {
 		if action == keybind.PRView && m.prCanEnter() {
-			m.prEnter()
-			return nil, true
+			return m.prEnter(), true
 		}
 		return nil, false
 	}
@@ -88,9 +133,110 @@ func (m *Model) prKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 	case action == keybind.Review:
 		l.Key("ctrl+r")
 	default:
-		l.Key(name)
+		if l.Key(name).Intent == list.Refresh {
+			return m.prRefreshCmd(), true
+		}
 	}
 	return nil, true
+}
+
+func (m *Model) prConfigCmd() tea.Cmd {
+	gen, path := m.workspace.pr.gen, prConfigPath
+	return func() tea.Msg {
+		cfg, err := prconfig.Load(path())
+		return prConfigMsg{gen: gen, cfg: cfg, err: err}
+	}
+}
+
+// prRefreshCmd forces a full read, or loads the config again when the last
+// load failed and there is no poller to read with.
+func (m *Model) prRefreshCmd() tea.Cmd {
+	if m.workspace.pr.poller == nil && m.workspace.pr.cfgFailed {
+		return m.prConfigCmd()
+	}
+	return m.prFetchCmd(true)
+}
+
+func (m *Model) prFetchCmd(full bool) tea.Cmd {
+	p, gen, now := m.workspace.pr.poller, m.workspace.pr.gen, prNow()
+	if p == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), prFetchTimeout)
+		defer cancel()
+		res, err := p.Refresh(ctx, now, full)
+		return prFetchMsg{gen: gen, res: res, err: err}
+	}
+}
+
+func (m *Model) prTickCmd() tea.Cmd {
+	gen := m.workspace.pr.gen
+	return tea.Tick(m.workspace.pr.poller.Interval(), func(time.Time) tea.Msg { return prTickMsg{gen: gen} })
+}
+
+func (m *Model) routePRMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
+	pr := &m.workspace.pr
+	switch msg := msg.(type) {
+	case prConfigMsg:
+		if msg.gen != pr.gen || !pr.on {
+			return m, nil, true
+		}
+		return m, m.prConfigLoaded(msg), true
+	case prFetchMsg:
+		if msg.gen == pr.gen && pr.on {
+			m.prFetched(msg)
+		}
+		return m, nil, true
+	case prTickMsg:
+		if msg.gen != pr.gen || !pr.on || pr.poller == nil {
+			return m, nil, true
+		}
+		return m, tea.Batch(m.prFetchCmd(false), m.prTickCmd()), true
+	}
+	return nil, nil, false
+}
+
+func (m *Model) prConfigLoaded(msg prConfigMsg) tea.Cmd {
+	pr := &m.workspace.pr
+	if msg.err != nil {
+		pr.poller, pr.cfg, pr.cfgFailed = nil, prconfig.Config{}, true
+		pr.others, pr.own = nil, nil
+		pr.list.SetOptions(m.prOptions())
+		pr.list.SetData(list.Data{Banner: list.Banner{Err: prConfigBanner(msg.err)}})
+		return nil
+	}
+	pr.cfgFailed = false
+	if pr.poller == nil || !reflect.DeepEqual(pr.cfg, msg.cfg) {
+		pr.poller, pr.cfg = prNewPoller(msg.cfg), msg.cfg
+	}
+	pr.list.SetOptions(m.prOptions())
+	return tea.Batch(m.prFetchCmd(false), m.prTickCmd())
+}
+
+func prConfigBanner(err error) string {
+	if errors.Is(err, prconfig.ErrNoRepos) || errors.Is(err, fs.ErrNotExist) {
+		return `no PR repos configured: add [repos."owner/name"] with a path to ` + prConfigPath()
+	}
+	return prFirstLine(err.Error())
+}
+
+func prFirstLine(s string) string {
+	line, _, _ := strings.Cut(strings.TrimSpace(s), "\n")
+	return strings.TrimSpace(line)
+}
+
+func (m *Model) prFetched(msg prFetchMsg) {
+	pr := &m.workspace.pr
+	data := list.Data{Others: pr.others, Own: pr.own}
+	if msg.err != nil {
+		data.Banner = list.Banner{Err: prFirstLine(msg.err.Error()), Stale: len(pr.others)+len(pr.own) > 0}
+	} else {
+		pr.others, pr.own = msg.res.Others, msg.res.Own
+		data = list.Data{Others: pr.others, Own: pr.own, Banner: list.Banner{Warnings: msg.res.Warnings}}
+	}
+	pr.list.SetOptions(m.prOptions())
+	pr.list.SetData(data)
 }
 
 // prMouse leaves the divider to the code that drags it and takes every
@@ -126,7 +272,10 @@ func (m *Model) prMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd, bool) {
 }
 
 func (m *Model) prOptions() list.Options {
-	return list.Options{Emoji: m.prefs.glyphMode.Effective() == presentation.GlyphModeAdvanced}
+	return list.Options{
+		Emoji:     m.prefs.glyphMode.Effective() == presentation.GlyphModeAdvanced,
+		RepoCount: len(m.workspace.pr.cfg.Repos),
+	}
 }
 
 func (m *Model) prPalette() list.Palette {
