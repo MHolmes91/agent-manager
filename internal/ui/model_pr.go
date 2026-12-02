@@ -151,8 +151,13 @@ func (m *Model) prKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 			return m.prReviewCmd(), true
 		}
 	default:
-		if l.Key(name).Intent == list.Refresh {
+		switch l.Key(name).Intent {
+		case list.Refresh:
 			return m.prRefreshCmd(), true
+		case list.Open:
+			return m.prOpen(), true
+		case list.Review:
+			return m.prReviewCmd(), true
 		}
 	}
 	return nil, true
@@ -217,6 +222,11 @@ func (m *Model) routePRMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 	case prTickMsg:
 		if msg.gen != pr.gen || !pr.on || pr.poller == nil {
 			return m, nil, true
+		}
+		// A session focused over the view hides it: the chain stays armed,
+		// but no GraphQL points go on rows nobody sees.
+		if !m.prActive() {
+			return m, m.prTickCmd(), true
 		}
 		return m, tea.Batch(m.prFetchCmd(false), m.prTickCmd()), true
 	}
@@ -293,8 +303,8 @@ func (m *Model) prMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd, bool) {
 	}
 	y0, y1 := m.bodyYRange()
 	inList := msg.Y >= y0 && msg.Y < y1 && (m.prefs.fullLayout || msg.X < m.dividerX())
-	if isLeftPress(msg) && inList {
-		l.Click(msg.X-1, msg.Y-y0, prNow())
+	if isLeftPress(msg) && inList && l.Click(msg.X-1, msg.Y-y0, prNow()).Intent == list.Open {
+		return m, m.prOpen(), true
 	}
 	return m, nil, true
 }

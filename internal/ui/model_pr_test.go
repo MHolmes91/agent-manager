@@ -213,32 +213,6 @@ func TestPRViewRefusedWhileFocusedOrQuitting(t *testing.T) {
 	}
 }
 
-func TestPRViewSwallowsEveryUnmappedKey(t *testing.T) {
-	keys := map[string]tea.KeyMsg{
-		"space":      {Type: tea.KeySpace, Runes: []rune{' '}},
-		"ctrl+r":     {Type: tea.KeyCtrlR},
-		"ctrl+@":     {Type: tea.KeyCtrlAt},
-		"shift+up":   {Type: tea.KeyShiftUp},
-		"shift+down": {Type: tea.KeyShiftDown},
-	}
-	for _, r := range []string{"x", "X", "a", "d", "v", "V", "f", "F", "n", "m"} {
-		keys[r] = runeKey(r)
-	}
-	for name, msg := range keys {
-		t.Run(name, func(t *testing.T) {
-			m := prModel(t)
-			before := realRailOf(m)
-			_, cmd := m.handleKey(msg)
-			if after := realRailOf(m); !reflect.DeepEqual(after, before) {
-				t.Fatalf("%s reached the real rail:\nbefore %+v\nafter  %+v", name, before, after)
-			}
-			if cmd != nil || !m.prActive() || m.rail.Busy() {
-				t.Fatalf("%s: cmd %v, active %t, busy %t", name, cmd != nil, m.prActive(), m.rail.Busy())
-			}
-		})
-	}
-}
-
 func TestPRViewOpenReviewAndRefreshWithoutASessionStartNothing(t *testing.T) {
 	for _, msg := range []tea.KeyMsg{key("enter"), {Type: tea.KeyRight}, runeKey("A"), runeKey("r"), {Type: tea.KeyCtrlR}} {
 		m := prModel(t)
@@ -324,19 +298,6 @@ func TestPRViewLeftColumnClickSelectsAListRow(t *testing.T) {
 	}
 	if after := realRailOf(m); !reflect.DeepEqual(after, before) {
 		t.Fatal("the click reached the real rail")
-	}
-}
-
-func TestPRViewDoubleClickIsInert(t *testing.T) {
-	at := time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)
-	defer func(now func() time.Time) { prNow = now }(prNow)
-	prNow = func() time.Time { return at }
-	m := prModel(t)
-	before := realRailOf(m)
-	y := prRowY(t, m, "#102")
-	m = leftClick(leftClick(m, 4, y), 4, y)
-	if after := realRailOf(m); !reflect.DeepEqual(after, before) || m.focused() || !m.prActive() {
-		t.Fatal("a double click on a PR row reached the real rail")
 	}
 }
 
@@ -692,6 +653,35 @@ func TestPRTickRearmsOnlyWhileOn(t *testing.T) {
 	}
 }
 
+func prFetches(msgs []tea.Msg) (n int) {
+	for _, msg := range msgs {
+		if _, ok := msg.(prFetchMsg); ok {
+			n++
+		}
+	}
+	return n
+}
+
+func TestPRTickUnderAFocusedSessionKeepsTheChainButDoesNotFetch(t *testing.T) {
+	rd := &prStubReader{res: prStubResult()}
+	m := prLive(t, rd, &exec.Fake{}, prTestConfig)
+	m.push(newFocusSurface(m))
+	if m.prActive() {
+		t.Fatal("test setup: the PR view is still active over the focused session")
+	}
+	_, cmd := m.handleMsg(prTickMsg{gen: m.workspace.pr.gen})
+	msgs := prRunAll(cmd)
+	if prTicks(msgs) != 1 || prFetches(msgs) != 0 {
+		t.Fatalf("a hidden tick: %d ticks, %d fetches; want 1 and 0", prTicks(msgs), prFetches(msgs))
+	}
+	m.Pop()
+	_, cmd = m.handleMsg(prTickMsg{gen: m.workspace.pr.gen})
+	msgs = prRunAll(cmd)
+	if prTicks(msgs) != 1 || prFetches(msgs) != 1 {
+		t.Fatalf("a tick back in the view: %d ticks, %d fetches; want 1 and 1", prTicks(msgs), prFetches(msgs))
+	}
+}
+
 func TestPRTwoConfigAnswersOfOneGenerationStartOneChain(t *testing.T) {
 	prWire(t, prWriteConfig(t, prTestConfig), &prStubReader{res: prStubResult()}, &exec.Fake{})
 	m := shotModel()
@@ -747,6 +737,32 @@ func TestPRDoubleRefreshOnAFailedConfigStartsOneChain(t *testing.T) {
 	}
 	if ticks != 1 {
 		t.Fatalf("%d tick chains are live, want 1", ticks)
+	}
+}
+
+func TestPRConfigRetryDropsTheAnswerOfTheRetryBefore(t *testing.T) {
+	m := prLive(t, &prStubReader{res: prStubResult()}, &exec.Fake{}, "")
+	if !m.workspace.pr.cfgFailed {
+		t.Fatal("test setup: the config did not fail")
+	}
+	write := func(body string) {
+		if err := os.WriteFile(prConfigPath(), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(prTestConfig)
+	_, a := m.handleKey(runeKey("r"))
+	first := prMsgOf[prConfigMsg](t, a)
+	write(prTestConfig + "[repos.\"acme/api\"]\npath = \"/tmp/acme-api\"\n")
+	_, b := m.handleKey(runeKey("r"))
+	second := prMsgOf[prConfigMsg](t, b)
+	m.handleMsg(first)
+	if m.workspace.pr.poller != nil {
+		t.Fatal("the answer of the first retry was applied after a second retry")
+	}
+	m.handleMsg(second)
+	if m.workspace.pr.poller == nil || len(m.workspace.pr.cfg.Repos) != 2 {
+		t.Fatalf("the second retry's config was not applied: %+v", m.workspace.pr.cfg.Repos)
 	}
 }
 

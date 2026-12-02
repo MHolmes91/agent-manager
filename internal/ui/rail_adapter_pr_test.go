@@ -226,3 +226,25 @@ func TestPRViewFooterOpenPairFocusesTheLinkedSession(t *testing.T) {
 		t.Fatalf("clicking open: PR view %t, selected %q", m.workspace.pr.on, railSelectedSession(m).ID)
 	}
 }
+
+func TestPRViewDetailPaintsTheListStatus(t *testing.T) {
+	m := prModel(t)
+	if strings.Contains(ansi.Strip(preparedView(m)), "nothing hidden") {
+		t.Fatal("test setup: the status shows before h")
+	}
+	m.handleKey(runeKey("h"))
+	if !strings.Contains(ansi.Strip(preparedView(m)), "nothing hidden") {
+		t.Fatalf("h with nothing concealed painted no status:\n%s", ansi.Strip(preparedView(m)))
+	}
+	data := prTestData()
+	data.Others[0].PR.InMergeQueue, data.Others[0].PR.QueuePosition = true, 2
+	m.workspace.pr.list.SetData(data)
+	m.handleKey(runeKey("g"))
+	m.handleKey(runeKey("g"))
+	if prSelected(t, m) != 101 {
+		t.Fatalf("test setup: selected #%d, want #101", prSelected(t, m))
+	}
+	if frame := ansi.Strip(preparedView(m)); !strings.Contains(frame, "queued #2 of acme/web") {
+		t.Fatalf("the merge queue status is not painted:\n%s", frame)
+	}
+}

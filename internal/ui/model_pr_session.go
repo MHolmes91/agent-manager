@@ -92,15 +92,21 @@ func (m *Model) prSessions() map[string]list.SessionState {
 }
 
 // prSessionFor matches only heads whose session is still live in the store,
-// so one archived or removed since the scan is never offered.
+// so one archived or removed since the scan is never offered. A terminal
+// shares its agent's checkout, so a session with no parent is tried first.
 func (m *Model) prSessionFor(pr domain.PR) (store.Session, bool) {
-	heads := make([]link.Head, 0, len(m.workspace.pr.heads))
+	var parents, children []link.Head
 	for _, head := range m.workspace.pr.heads {
-		if sess, ok := m.sessionByID(head.SessionID); ok && !sess.Archived {
-			heads = append(heads, head)
+		sess, ok := m.sessionByID(head.SessionID)
+		switch {
+		case !ok || sess.Archived:
+		case sess.ParentID == "":
+			parents = append(parents, head)
+		default:
+			children = append(children, head)
 		}
 	}
-	id, ok := link.Match(heads, pr)
+	id, ok := link.Match(append(parents, children...), pr)
 	if !ok {
 		return store.Session{}, false
 	}
@@ -202,11 +208,11 @@ func (m *Model) prReviewCmd() tea.Cmd {
 	}
 }
 
-// TODO(Task 11): check by hand that the diff opened here shows the base the
-// review just wrote; the manager applies the mailbox on its poll.
+// prDiffArrived refuses a result under a card, since openDiff would close
+// the card the user opened over the view.
 func (m *Model) prDiffArrived(msg prDiffMsg) tea.Cmd {
 	pr := &m.workspace.pr
-	current := msg.gen == pr.gen && m.prActive()
+	current := msg.gen == pr.gen && m.prActive() && len(m.surfaces) == 0
 	if msg.gen == pr.gen {
 		pr.reviewing = 0
 	}

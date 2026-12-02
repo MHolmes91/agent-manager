@@ -1,0 +1,87 @@
+package ui
+
+import (
+	"reflect"
+	"slices"
+	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/keybind"
+	tea "github.com/charmbracelet/bubbletea"
+)
+
+// prDesignedKeys are the keys prKey hands to the root on purpose: they
+// leave the view, open a card, quit or arm the divider. Every other key
+// must leave the real rail exactly as it was.
+var prDesignedKeys = map[string]bool{
+	"esc": true, "p": true, "?": true, "s": true, "M": true, "q": true, "ctrl+c": true, "ctrl+]": true,
+}
+
+// prSweepKeys is every key type Bubble Tea names and every printable ASCII
+// rune, each with and without alt, plus a typed run and a paste.
+func prSweepKeys() []tea.KeyMsg {
+	var keys []tea.KeyMsg
+	for kt := tea.KeyF20; kt <= tea.KeyBackspace; kt++ {
+		if kt == tea.KeyRunes || kt.String() == "" {
+			continue
+		}
+		keys = append(keys, tea.KeyMsg{Type: kt}, tea.KeyMsg{Type: kt, Alt: true})
+	}
+	for r := rune(' '); r <= '~'; r++ {
+		keys = append(keys, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}}, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}, Alt: true})
+	}
+	return append(keys,
+		tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("xdv")},
+		tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("p q ? s\x1b"), Paste: true},
+	)
+}
+
+func TestPRViewKeySweepCoversEveryBinding(t *testing.T) {
+	swept := map[string]bool{}
+	for _, msg := range prSweepKeys() {
+		swept[keybind.Normalize(msg.String())] = true
+	}
+	for _, table := range []keybind.Table{keybind.DefaultList(), keybind.DefaultSession()} {
+		for _, action := range table.Actions() {
+			for _, k := range table.Binding(action.Name).Keys() {
+				if !swept[k.Tea()] {
+					t.Errorf("%s binding %s (%s) is not in the key sweep", table.Scope(), action.Name, k.Tea())
+				}
+			}
+		}
+	}
+}
+
+func TestPRViewSwallowsEveryUnmappedKey(t *testing.T) {
+	for _, msg := range prSweepKeys() {
+		name := keybind.Normalize(msg.String())
+		m := prModel(t)
+		before := realRailOf(m)
+		_, cmd := m.handleKey(msg)
+		after := realRailOf(m)
+		if after.selection != before.selection || after.selected != before.selected ||
+			!slices.Equal(after.collapsed, before.collapsed) || !reflect.DeepEqual(after.sessions, before.sessions) || after.busy {
+			t.Errorf("%q (alt %t) reached the real rail:\nbefore %+v\nafter  %+v", name, msg.Alt, before, after)
+			continue
+		}
+		if prDesignedKeys[name] {
+			continue
+		}
+		if !reflect.DeepEqual(after, before) || cmd != nil || !m.prActive() {
+			t.Errorf("%q (alt %t): rail %+v -> %+v, cmd %t, active %t", name, msg.Alt, before, after, cmd != nil, m.prActive())
+		}
+	}
+}
+
+func TestPRRightOpensLikeEnter(t *testing.T) {
+	m := prLinkedModel(t)
+	_, cmd := m.handleKey(tea.KeyMsg{Type: tea.KeyRight})
+	if m.workspace.pr.on {
+		t.Fatal("right on a linked PR stayed in the PR view")
+	}
+	if got := railSelectedSession(m).ID; got != prLinkedID {
+		t.Fatalf("the rail selects %q, want %q", got, prLinkedID)
+	}
+	if id, ok := prProbeFor(m); !ok || id != prLinkedID || cmd == nil {
+		t.Fatalf("no focus probe for the session: %q %t, cmd %t", id, ok, cmd != nil)
+	}
+}

@@ -464,3 +464,35 @@ func TestPRHeadsFollowEnteringAndEveryAppliedFetch(t *testing.T) {
 		t.Fatal("a dropped fetch scanned heads")
 	}
 }
+
+func TestPRReviewResultUnderACardDoesNotCloseIt(t *testing.T) {
+	m := prLinkedModel(t)
+	prWireReview(t, m, &prFakeReview{})
+	_, cmd := m.handleKey(tea.KeyMsg{Type: tea.KeyCtrlR})
+	msg := prMsgOf[prDiffMsg](t, cmd)
+	m.handleKey(runeKey("?"))
+	if !m.helpOpen() {
+		t.Fatal("test setup: ? opened no key map")
+	}
+	m.handleMsg(msg)
+	if !m.helpOpen() || m.base != baseList || m.review.Active() {
+		t.Fatalf("a review under a card: help %t, base %v, review %t", m.helpOpen(), m.base, m.review.Active())
+	}
+	if !strings.Contains(m.errBar.text, "PR 101") || !m.errBar.warned() {
+		t.Fatalf("notice %q (warned %t)", m.errBar.text, m.errBar.warned())
+	}
+}
+
+func TestPRSessionForPrefersTheAgentOverItsTerminal(t *testing.T) {
+	m := prLinkedModel(t)
+	item, _, _ := m.workspace.pr.list.Selected()
+	heads := []link.Head{{SessionID: "notes", Repo: "acme/web", SHA: prTestSHA}, {SessionID: prLinkedID, Repo: "acme/web", SHA: prTestSHA}}
+	m.handleMsg(prHeadsMsg{gen: m.workspace.pr.gen, heads: heads})
+	if sess, ok := m.prSessionFor(item.PR); !ok || sess.ID != "notes" {
+		t.Fatalf("two agents on one head chose %q %t, want the first, notes", sess.ID, ok)
+	}
+	m.workspace.sessions[prSessionIndex(t, m, "notes")].ParentID = prLinkedID
+	if sess, ok := m.prSessionFor(item.PR); !ok || sess.ID != prLinkedID {
+		t.Fatalf("a terminal sorted before its agent chose %q %t, want the agent %s", sess.ID, ok, prLinkedID)
+	}
+}

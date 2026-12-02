@@ -114,9 +114,13 @@ func (m *Model) prContentLines(width, height int) ([]contentLine, bool) {
 	}
 	gutter := strings.Repeat(" ", contentGutter)
 	inner := max(width-2*contentGutter, 0)
+	l := m.workspace.pr.list
 	texts := prWrap("", "Select a pull request to inspect it.", uitheme.MutedStyle(), inner)
-	if item, _, ok := m.workspace.pr.list.Selected(); ok {
+	if item, _, ok := l.Selected(); ok {
 		texts = m.prDetail(item, inner)
+	}
+	if status := list.OneLine(l.Status()); status != "" {
+		texts = append(append(texts, ""), prWrap("", status, uitheme.MutedStyle(), inner)...)
 	}
 	lines := make([]contentLine, 0, min(len(texts), max(height, 0)))
 	for _, text := range texts[:min(len(texts), max(height, 0))] {
