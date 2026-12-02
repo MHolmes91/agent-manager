@@ -177,7 +177,7 @@ func (p *Runner) maybeDeliverInbox(sess store.Session, pane, derived string, age
 	if err != nil || typing {
 		return false, err
 	}
-	style, err := p.mcpStyle(sess.Tool)
+	style, err := p.mcpStyle(sess)
 	if err != nil {
 		return false, err
 	}
@@ -337,18 +337,20 @@ func (p *Runner) senderIsShell(senderID string) bool {
 	return err == nil && p.shellTools[sender.Tool]
 }
 
-// mcpStyle is the front a tool's sessions hold now: its startup style,
-// unless Settings turned the tool off since. A failed read is returned before
-// the message is claimed, so it stays queued and the next poll retries it.
-func (p *Runner) mcpStyle(tool string) (string, error) {
-	off, err := p.store.MCPDisabled()
+// mcpStyle is the front a session launched with: none when that launch
+// registered no agent-manager tools, otherwise its tool's startup style, which
+// is also what a session that predates the marker keeps until it restarts. A
+// failed read is returned before the message is claimed, so it stays queued
+// and the next poll retries it.
+func (p *Runner) mcpStyle(sess store.Session) (string, error) {
+	none, err := p.hooks.NoMCP(sess.ID)
 	if err != nil {
 		return "", err
 	}
-	if off[tool] {
+	if none {
 		return mcpreg.StyleNone, nil
 	}
-	return p.mcpStyles[tool], nil
+	return p.mcpStyles[sess.Tool], nil
 }
 
 // replyInstruction spells the answer in the words of the front the

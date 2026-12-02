@@ -786,3 +786,56 @@ func TestWithMCPSettingReturnsAFailedReadAndLeavesTheToolAlone(t *testing.T) {
 		t.Fatalf("a failed read changed the tool: got %+v, want %+v", got, tool)
 	}
 }
+
+// The marker follows the last launch: it exists exactly when that launch
+// registered no agent-manager tools, so a relaunch with them back on clears it.
+func TestEnvironmentMarksALaunchThatRegisteredNoMCPTools(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "state.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	t.Cleanup(func() { st.Close() })
+	manager := hooks.NewManager(t.TempDir())
+	const id = "abcd1234"
+	launchAs := func(toolName string) {
+		t.Helper()
+		tool, err := WithMCPSetting(st, toolName, config.Tool{Command: "cat", PromptFlag: "-p"})
+		if err != nil {
+			t.Fatalf("WithMCPSetting: %v", err)
+		}
+		if _, _, _, err := Environment(manager, toolName, tool, tool.Command, id, t.TempDir(), time.Time{}, nil); err != nil {
+			t.Fatalf("Environment(%s): %v", toolName, err)
+		}
+	}
+	marked := func() bool {
+		t.Helper()
+		none, err := manager.NoMCP(id)
+		if err != nil {
+			t.Fatalf("NoMCP: %v", err)
+		}
+		return none
+	}
+
+	launchAs("claude")
+	if marked() {
+		t.Fatal("a CLI left on registered its tools but was marked")
+	}
+	if err := st.SetMCPDisabled(map[string]bool{"claude": true}); err != nil {
+		t.Fatal(err)
+	}
+	launchAs("claude")
+	if !marked() {
+		t.Fatal("a CLI turned off registered nothing but was not marked")
+	}
+	if err := st.SetMCPDisabled(nil); err != nil {
+		t.Fatal(err)
+	}
+	launchAs("claude")
+	if marked() {
+		t.Fatal("a relaunch with the tools back on kept the marker")
+	}
+	launchAs("pi")
+	if !marked() {
+		t.Fatal("a CLI with no MCP client was not marked")
+	}
+}

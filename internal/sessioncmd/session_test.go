@@ -375,6 +375,9 @@ default_status = "idle"
 		t.Fatalf("FormatSession = %q, want the warning shown", FormatSession(created))
 	}
 	waitForSessionOutput(t, h.sessions, h.caller.ID, created.ID, "started")
+	if none, err := hooks.NewManager(h.sessions.configDir).NoMCP(created.ID); err != nil || !none {
+		t.Fatalf("a launch that started without the tools was not marked: %v, %v", none, err)
+	}
 
 	if _, err := h.sessions.Kill(h.caller.ID, created.ID); err != nil {
 		t.Fatalf("Kill: %v", err)

@@ -272,7 +272,8 @@ func Environment(manager *hooks.Manager, toolName string, tool config.Tool, base
 	if err := os.MkdirAll(manager.Dir(), 0o755); err != nil {
 		return "", nil, "", err
 	}
-	command, err := mcpreg.Apply(mcpreg.Style(toolName, tool.MCP), Executable(), manager.Dir(), agentCommand(baseCommand), env)
+	style := mcpreg.Style(toolName, tool.MCP)
+	command, err := mcpreg.Apply(style, Executable(), manager.Dir(), agentCommand(baseCommand), env)
 	var timedOut *mcpreg.TimeoutError
 	if errors.As(err, &timedOut) {
 		// A CLI that stops answering must not keep the session from
@@ -282,6 +283,9 @@ func Environment(manager *hooks.Manager, toolName string, tool config.Tool, base
 		warning = timedOut.Error() + ": started without the agent-manager tools, will try again next time"
 	}
 	if err != nil {
+		return "", nil, "", err
+	}
+	if err := manager.SetNoMCP(id, style == mcpreg.StyleNone || timedOut != nil); err != nil {
 		return "", nil, "", err
 	}
 	if tracksConversations {

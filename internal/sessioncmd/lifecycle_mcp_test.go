@@ -193,3 +193,29 @@ func TestLifecycleRestartKeepsALiveAgentWhenTheMCPSettingCannotBeRead(t *testing
 		t.Fatalf("a failed settings read stopped the live agent: running %v, %v", running, err)
 	}
 }
+
+func TestLifecycleDeleteRemovesTheLaunchMarker(t *testing.T) {
+	h := newSessionHarness(t)
+	lifecycle, err := NewLifecycle(harnessRuntime(t, h))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess := store.Session{ID: "marked", Name: "marked", Tool: "echoer", Cwd: t.TempDir(), Status: status.Starting}
+	if _, err := lifecycle.Launch(LaunchRequest{
+		Session: sess, Tool: lifecycle.runtime.Config.Tools["echoer"], BaseCommand: "sleep 30",
+		Pane: PaneSize{Width: 80, Height: 24}, Reason: lifecyclehook.ReasonSpawn,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	marker := lifecycle.runtime.Hooks.NoMCPFile(sess.ID)
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("a CLI with no MCP client launched without a marker: %v", err)
+	}
+
+	if _, err := lifecycle.DeleteForHuman(DeleteSelection{Sessions: []store.Session{sess}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("the marker outlived its session: %v", err)
+	}
+}

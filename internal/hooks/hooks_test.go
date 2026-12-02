@@ -794,3 +794,37 @@ func TestStopFailureWritesErroredForEveryErrorType(t *testing.T) {
 		})
 	}
 }
+
+func TestNoMCPMarkerFollowsWhatTheLaunchRegistered(t *testing.T) {
+	m := NewManager(t.TempDir())
+	if none, err := m.NoMCP("s1"); err != nil || none {
+		t.Fatalf("NoMCP before any launch = %v, %v, want false", none, err)
+	}
+	if err := m.SetNoMCP("s1", true); err != nil {
+		t.Fatal(err)
+	}
+	if none, err := m.NoMCP("s1"); err != nil || !none {
+		t.Fatalf("NoMCP after a launch without tools = %v, %v, want true", none, err)
+	}
+	if none, err := m.NoMCP("s2"); err != nil || none {
+		t.Fatalf("NoMCP for another session = %v, %v, want false", none, err)
+	}
+	if err := m.SetNoMCP("s1", false); err != nil {
+		t.Fatal(err)
+	}
+	if none, err := m.NoMCP("s1"); err != nil || none {
+		t.Fatalf("NoMCP after a launch with tools = %v, %v, want false", none, err)
+	}
+	if err := m.SetNoMCP("s1", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.RemoveNoMCP("s1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.RemoveNoMCP("s1"); err != nil {
+		t.Fatalf("removing a marker that is gone = %v, want nil", err)
+	}
+	if none, err := m.NoMCP("s1"); err != nil || none {
+		t.Fatalf("NoMCP after removal = %v, %v, want false", none, err)
+	}
+}

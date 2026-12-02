@@ -654,6 +654,7 @@ func (l *Lifecycle) DeleteForHuman(selection DeleteSelection) (DeleteResult, err
 			l.runtime.Hooks.RemoveReviewRepo,
 			l.runtime.Hooks.RemoveReviewBase,
 			l.runtime.Hooks.RemoveReviewScope,
+			l.runtime.Hooks.RemoveNoMCP,
 			l.runtime.Hooks.RemoveSettings,
 			l.runtime.Hooks.RemoveAgentFiles,
 		} {

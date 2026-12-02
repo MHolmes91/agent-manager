@@ -485,6 +485,36 @@ func (m *Manager) RemoveReviewScope(id string) error {
 	return removeIfExists(m.ReviewScopeFile(id))
 }
 
+// NoMCPFile marks a session whose last launch registered no agent-manager
+// MCP tools, so what it is told about replying names the shell command.
+func (m *Manager) NoMCPFile(id string) string {
+	return filepath.Join(m.dir, id+".nomcp")
+}
+
+// SetNoMCP records what a launch registered: the marker exists exactly when
+// the session started without the agent-manager tools.
+func (m *Manager) SetNoMCP(id string, none bool) error {
+	if !none {
+		return m.RemoveNoMCP(id)
+	}
+	if err := os.MkdirAll(m.dir, 0o755); err != nil {
+		return err
+	}
+	return WriteWhole(m.NoMCPFile(id), "")
+}
+
+func (m *Manager) NoMCP(id string) (bool, error) {
+	_, err := os.Stat(m.NoMCPFile(id))
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+func (m *Manager) RemoveNoMCP(id string) error {
+	return removeIfExists(m.NoMCPFile(id))
+}
+
 // WriteWhole leaves the file complete or absent, never half written, so
 // a reader polling for it never picks up a partial line. Each writer
 // stages under a name of its own, so two of them cannot publish each
