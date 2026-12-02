@@ -123,9 +123,13 @@ func TestPROpenThatCannotShowTheSessionStaysInPRMode(t *testing.T) {
 	i := prSessionIndex(t, m, prLinkedID)
 	m.workspace.sessions[i].ID = "unlisted"
 	m.handleMsg(prHeadsMsg{gen: m.workspace.pr.gen, heads: []link.Head{{SessionID: "unlisted", Repo: "acme/web", SHA: prTestSHA}}})
+	before, _ := m.rail.Selected()
 	m.handleKey(key("enter"))
 	if !m.prActive() {
 		t.Fatal("a failed open left the PR view")
+	}
+	if after, _ := m.rail.Selected(); after != before {
+		t.Fatalf("the rail selection moved from %+v to %+v", before, after)
 	}
 	if _, ok := prProbeFor(m); ok || m.focused() {
 		t.Fatal("a failed open focused a session")
@@ -287,6 +291,46 @@ func TestPRReviewResultAfterTheViewChangedDoesNotOpenTheDiff(t *testing.T) {
 	}
 	if !strings.Contains(m.errBar.text, "PR 101") || !m.errBar.warned() {
 		t.Fatalf("notice %q (warned %t)", m.errBar.text, m.errBar.warned())
+	}
+}
+
+func TestPRReviewResultForAnUnlistedSessionStaysInPRMode(t *testing.T) {
+	m := prLinkedModel(t)
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	drv, err := git.New()
+	if err != nil {
+		t.Skip("git not installed")
+	}
+	m.services.gitDrv = drv
+	// A record the rail has not listed yet cannot be revealed, so openDiff,
+	// which opens the rail's selection, must not run.
+	i := prSessionIndex(t, m, prLinkedID)
+	m.workspace.sessions[i].ID = "unlisted"
+	m.workspace.sessions[i].Name = "un\x1b]52;c;aGk=\x07listed\u009b"
+	before, beforeOK := m.rail.Selected()
+	m.handleMsg(prDiffMsg{gen: m.workspace.pr.gen, sessionID: "unlisted", number: 101, notice: "PR 101: showing the full PR diff"})
+	if m.base != baseList || m.review.Active() || !m.prActive() {
+		t.Fatalf("a review for an unlisted session: base %v, review %t, PR view %t", m.base, m.review.Active(), m.prActive())
+	}
+	if after, ok := m.rail.Selected(); after != before || ok != beforeOK {
+		t.Fatalf("the rail selection moved from %+v to %+v", before, after)
+	}
+	if m.errBar.text != "unlisted is not listed in the sidebar" {
+		t.Fatalf("notice %q, want the session named inert", m.errBar.text)
+	}
+}
+
+func TestPRReviewResultOpensItsOwnSessionNotTheRailSelection(t *testing.T) {
+	m := prLinkedModel(t)
+	prWireReview(t, m, &prFakeReview{})
+	_, cmd := m.handleKey(tea.KeyMsg{Type: tea.KeyCtrlR})
+	msg := prMsgOf[prDiffMsg](t, cmd)
+	m.selectSessionRow(t, "ui-polish")
+	m.handleMsg(msg)
+	if m.base != baseReview || m.review.SessionID() != prLinkedID || railSelectedSession(m).ID != prLinkedID {
+		t.Fatalf("base %v, review %q, selected %q; want the diff of %s", m.base, m.review.SessionID(), railSelectedSession(m).ID, prLinkedID)
 	}
 }
 

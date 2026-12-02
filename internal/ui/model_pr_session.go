@@ -157,8 +157,17 @@ func (m *Model) prShow(sess store.Session) bool {
 	if m.focusSession(sess.ID) {
 		return true
 	}
+	previous, ok := m.rail.Selected()
 	m.queueRail(m.rail.RevealGroup(sess.Group).Mutations, 0, true)
-	return m.focusSession(sess.ID)
+	if m.focusSession(sess.ID) {
+		return true
+	}
+	// RevealGroup left the cursor on the group row; a failed show must not
+	// move the selection the user had.
+	if ok {
+		m.rail.Focus(previous)
+	}
+	return false
 }
 
 // prShowFailed goes back into the view, so a row the rail cannot list
