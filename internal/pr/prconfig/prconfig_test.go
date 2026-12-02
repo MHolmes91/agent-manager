@@ -136,3 +136,210 @@ func TestRefreshMinutesFloorsAtOne(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadReadsReadOnlyMergeAndGroup(t *testing.T) {
+	t.Setenv("PRR_READ_ONLY", "")
+	p := writeConfig(t, `
+read_only = true
+merge_mode = "auto"
+
+[repos."acme/alpha"]
+path = "/src/alpha"
+group = "custom/Group"
+merge_method = "squash"
+merge_mode = "default"
+
+[repos."acme/beta"]
+path = "/src/beta"
+`)
+	c, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.ReadOnly || c.MergeMode != "auto" {
+		t.Fatalf("got %+v", c)
+	}
+	a, ok := c.RepoByName("acme/alpha")
+	if !ok || a.Group != "custom/Group" || a.MergeMethod != "squash" || a.MergeMode != "default" {
+		t.Fatalf("alpha = %+v", a)
+	}
+	b, _ := c.RepoByName("acme/beta")
+	if b.Group != "" || b.MergeMethod != "" || b.MergeMode != "" {
+		t.Fatalf("beta = %+v", b)
+	}
+}
+
+func TestLoadExpandsTildePaths(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	p := writeConfig(t, `
+[repos."acme/a"]
+path = "~/src/a"
+[repos."acme/b"]
+path = "~"
+[repos."acme/c"]
+path = "/abs/~/c"
+[repos."acme/d"]
+path = "~other/d"
+`)
+	c, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"acme/a": filepath.Join(home, "src/a"),
+		"acme/b": home,
+		"acme/c": "/abs/~/c",
+		"acme/d": "~other/d",
+	}
+	for name, path := range want {
+		r, ok := c.RepoByName(name)
+		if !ok || r.Path != path {
+			t.Fatalf("%s path = %q, want %q", name, r.Path, path)
+		}
+	}
+}
+
+func TestPRRReadOnlyEnvForcesReadOnly(t *testing.T) {
+	body := "[repos.\"acme/a\"]\npath = \"/a\"\n"
+	t.Setenv("PRR_READ_ONLY", "1")
+	c, err := Load(writeConfig(t, body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.ReadOnly {
+		t.Fatal("PRR_READ_ONLY=1 must force ReadOnly")
+	}
+	t.Setenv("PRR_READ_ONLY", "true")
+	c, err = Load(writeConfig(t, body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.ReadOnly {
+		t.Fatal("only the exact value 1 forces ReadOnly")
+	}
+	t.Setenv("PRR_READ_ONLY", "")
+	c, _ = Load(writeConfig(t, body))
+	if c.ReadOnly {
+		t.Fatal("ReadOnly must default to false")
+	}
+}
+
+func TestLoadRejectsUnknownPromptKey(t *testing.T) {
+	cases := map[string]string{
+		"global":   "[prompts]\nown_respnse = \"x\"\n[repos.\"acme/a\"]\npath = \"/a\"\n",
+		"per-repo": "[repos.\"acme/a\"]\npath = \"/a\"\n[repos.\"acme/a\".prompts]\nbogus = \"x\"\n",
+	}
+	for name, body := range cases {
+		p := writeConfig(t, body)
+		_, err := Load(p)
+		if err == nil {
+			t.Fatalf("%s: want error", name)
+		}
+		key := "own_respnse"
+		if name == "per-repo" {
+			key = "bogus"
+		}
+		if !strings.Contains(err.Error(), key) || !strings.Contains(err.Error(), p) {
+			t.Fatalf("%s: err = %v", name, err)
+		}
+	}
+}
+
+func TestLoadRejectsBadMergeModeAndMethod(t *testing.T) {
+	cases := []struct{ body, key, val string }{
+		{"merge_mode = \"fast\"\n[repos.\"acme/a\"]\npath = \"/a\"\n", "merge_mode", "fast"},
+		{"[repos.\"acme/a\"]\npath = \"/a\"\nmerge_mode = \"nope\"\n", "merge_mode", "nope"},
+		{"[repos.\"acme/a\"]\npath = \"/a\"\nmerge_method = \"ff\"\n", "merge_method", "ff"},
+	}
+	for _, tc := range cases {
+		p := writeConfig(t, tc.body)
+		_, err := Load(p)
+		if err == nil {
+			t.Fatalf("%s=%s: want error", tc.key, tc.val)
+		}
+		for _, s := range []string{tc.key, tc.val, p} {
+			if !strings.Contains(err.Error(), s) {
+				t.Fatalf("err %v lacks %q", err, s)
+			}
+		}
+	}
+	for _, m := range []string{"merge", "squash", "rebase"} {
+		if _, err := Load(writeConfig(t, "[repos.\"acme/a\"]\npath = \"/a\"\nmerge_method = \""+m+"\"\n")); err != nil {
+			t.Fatalf("%s: %v", m, err)
+		}
+	}
+}
+
+func TestRepoGroupDefaultsToReposGroup(t *testing.T) {
+	c, err := Load(writeConfig(t, `
+[repos."acme/web-app"]
+path = "/w"
+[repos."acme/api"]
+path = "/a"
+group = "Mine"
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g := c.RepoGroup("acme/web-app"); g != "web-app/Reviews" {
+		t.Fatalf("got %q", g)
+	}
+	if g := c.RepoGroup("ACME/API"); g != "Mine" {
+		t.Fatalf("got %q", g)
+	}
+	if g := c.RepoGroup("other/unknown"); g != "unknown/Reviews" {
+		t.Fatalf("got %q", g)
+	}
+}
+
+func TestEffectiveMergeModeRepoBeatsGlobal(t *testing.T) {
+	c, err := Load(writeConfig(t, `
+merge_mode = "auto"
+[repos."acme/a"]
+path = "/a"
+merge_mode = "default"
+[repos."acme/b"]
+path = "/b"
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := c.EffectiveMergeMode("acme/a"); m != "default" {
+		t.Fatalf("a = %q", m)
+	}
+	if m := c.EffectiveMergeMode("acme/b"); m != "auto" {
+		t.Fatalf("b = %q", m)
+	}
+	if m := c.EffectiveMergeMode("acme/missing"); m != "auto" {
+		t.Fatalf("missing = %q", m)
+	}
+	c2, _ := Load(writeConfig(t, "[repos.\"acme/a\"]\npath = \"/a\"\n"))
+	if m := c2.EffectiveMergeMode("acme/a"); m != "default" {
+		t.Fatalf("unset = %q", m)
+	}
+}
+
+func TestLoadReadsPerRepoAndGlobalPrompts(t *testing.T) {
+	c, err := Load(writeConfig(t, `
+[prompts]
+own_response = "global own"
+request_changes = "global rc"
+
+[repos."acme/a"]
+path = "/a"
+
+[repos."acme/a".prompts]
+handled = "repo handled"
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(c.Prompts, map[string]string{"own_response": "global own", "request_changes": "global rc"}) {
+		t.Fatalf("global = %+v", c.Prompts)
+	}
+	r, _ := c.RepoByName("acme/a")
+	if !reflect.DeepEqual(r.Prompts, map[string]string{"handled": "repo handled"}) {
+		t.Fatalf("repo = %+v", r.Prompts)
+	}
+}
