@@ -24,6 +24,7 @@ import (
 )
 
 type workspace struct {
+	pr       prState
 	sessions []store.Session
 	// tmuxSocket is the server the last poll read panes from; rows stamped
 	// with another server belong to a manager running against it, and rows

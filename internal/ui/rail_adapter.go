@@ -209,6 +209,10 @@ func (m *Model) sessionGlyph(session store.Session) string {
 }
 
 func (m *Model) prepareRailFrame(width, height int) {
+	if m.prActive() {
+		m.layout.displayedRail = m.prRailFrame(width, height)
+		return
+	}
 	footText := m.railFootLines(width)
 	foot := make([]uirail.Line, len(footText))
 	for i, line := range footText {
@@ -311,7 +315,7 @@ func (m *Model) viewLegend() legendSection {
 	default:
 		ctx.Unread = [2]string{glyph, label}
 	}
-	return legendOf(m.rail.ViewLegend(ctx))
+	return m.prViewToggle(legendOf(m.rail.ViewLegend(ctx)))
 }
 
 // legendReference is every footer the cursor or the messages alert can
@@ -353,7 +357,7 @@ func (m *Model) legendReference() [][]legendSection {
 	}
 	widestView := func(ctx uirail.LegendContext) legendSection {
 		ctx.Widest = true
-		return legendOf(m.rail.ViewLegend(ctx))
+		return m.prViewToggle(legendOf(m.rail.ViewLegend(ctx)))
 	}
 	views := []legendSection{widestView(ctx)}
 	if glyph := m.listGlyph(keybind.Messages); glyph != "" {
@@ -370,7 +374,7 @@ func (m *Model) legendReference() [][]legendSection {
 			refs = append(refs, []legendSection{row, view})
 		}
 	}
-	return refs
+	return append(refs, m.prLegendRefs()...)
 }
 
 func legendOf(legend uirail.Legend) legendSection {

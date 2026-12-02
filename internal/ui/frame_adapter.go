@@ -340,6 +340,9 @@ func (m *Model) footerOf() uiframe.Footer {
 // listTiers is the base screen's tiers: the cursor's row, then the keys that
 // always apply.
 func (m *Model) listTiers() []legendSection {
+	if m.prActive() {
+		return m.prTiers()
+	}
 	return []legendSection{m.rowLegend(), m.viewLegend()}
 }
 

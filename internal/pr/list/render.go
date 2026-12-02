@@ -17,11 +17,7 @@ const (
 )
 
 func headerText(st classify.State, n int, emoji bool) string {
-	name := stateNames[st]
-	if name == "" {
-		name = string(st)
-	}
-	return fmt.Sprintf("%s %s (%d)", Icon(st, emoji), name, n)
+	return fmt.Sprintf("%s %s (%d)", Icon(st, emoji), StateName(st), n)
 }
 
 type bodyLine struct {

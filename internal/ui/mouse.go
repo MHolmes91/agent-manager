@@ -271,6 +271,9 @@ func (m *Model) railMouseContext() uirail.MouseContext {
 // listMouse runs the mouse on the list screen: the rail, the split's
 // divider, the preview beside the rail, and the quick bar.
 func (m *Model) listMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
+	if model, cmd, ok := m.prMouse(msg); ok {
+		return model, cmd
+	}
 	ctx := m.railMouseContext()
 	if m.rail.Reordering() || m.rail.MenuOpen() {
 		return m.applyRailDecision(m.rail.Mouse(msg, m.layout.displayedRail, ctx))

@@ -202,3 +202,12 @@ func TestRowBadges(t *testing.T) {
 		}
 	}
 }
+
+func TestStateNameFallsBackToTheRawState(t *testing.T) {
+	if got := StateName(classify.AwaitingHuman); got != "AWAITING (human)" {
+		t.Errorf("StateName(AwaitingHuman) = %q", got)
+	}
+	if got := StateName(classify.State("odd")); got != "odd" {
+		t.Errorf("StateName(odd) = %q, want the raw state", got)
+	}
+}

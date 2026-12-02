@@ -70,6 +70,7 @@ func listHelpRows(list keybind.Table, arrowStep, arrowAttach bool, glyphs Glyphs
 	h.action("settings (also in the root row menu)", keybind.Settings)
 	h.action("messages", keybind.Messages)
 	h.action("this key map", keybind.Help)
+	h.action("PR view", keybind.PRView)
 	h.action("quit (sessions keep running)", keybind.Quit)
 	h.fixed("ctrl+c", "quit, except while a session is focused")
 	return h.rows

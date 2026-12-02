@@ -71,6 +71,9 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.gens.foreground++
 		return m.handleDiffKey(msg)
 	}
+	if cmd, ok := m.prKey(msg); ok {
+		return m, cmd
+	}
 	return m.handleRailKey(msg)
 }
 

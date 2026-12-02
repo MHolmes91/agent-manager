@@ -105,6 +105,14 @@ var badgeGlyphs = map[badgeKind]glyph{
 
 func Icon(state classify.State, emoji bool) string { return stateGlyphs[state].pick(emoji) }
 
+// StateName is the state's group header name, its raw value for a state the table lacks.
+func StateName(state classify.State) string {
+	if name := stateNames[state]; name != "" {
+		return name
+	}
+	return string(state)
+}
+
 func SessionIcon(s SessionState, emoji bool) string { return sessionGlyphs[s].pick(emoji) }
 
 func badge(b badgeKind, emoji bool) string { return badgeGlyphs[b].pick(emoji) }

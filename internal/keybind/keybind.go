@@ -273,6 +273,7 @@ const (
 	Settings    = "settings"
 	Messages    = "messages"
 	Help        = "help"
+	PRView      = "pr_view"
 )
 
 const NewConnection = "new_connection"
@@ -330,6 +331,7 @@ var listActions = []Action{
 	{Settings, "settings", keys("s")},
 	{Messages, "messages", keys("M")},
 	{Help, "the key map", keys("?")},
+	{PRView, "PR view", keys("p")},
 	{Quit, "quit (sessions keep running)", keys("q")},
 }
 
