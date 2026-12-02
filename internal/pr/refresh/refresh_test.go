@@ -1,4 +1,4 @@
-package refresh_test
+package refresh
 
 import (
 	"context"
@@ -12,7 +12,6 @@ import (
 	"github.com/YoanWai/agent-manager/internal/pr/exec"
 	"github.com/YoanWai/agent-manager/internal/pr/github"
 	"github.com/YoanWai/agent-manager/internal/pr/prconfig"
-	"github.com/YoanWai/agent-manager/internal/pr/refresh"
 )
 
 type fakeReader struct {
@@ -24,18 +23,26 @@ type fakeReader struct {
 	spent   int
 	started chan struct{}
 	release chan struct{}
+	// hang names repos whose read blocks until its context ends.
+	hang map[string]bool
+	hung chan struct{}
 }
 
 func newReader() *fakeReader {
 	return &fakeReader{fetches: map[string]int{}, updates: map[string]int{}, prs: map[string][]domain.PR{}, errs: map[string]error{}}
 }
 
-func (f *fakeReader) read(repo string, counts map[string]int) (github.Result, error) {
+func (f *fakeReader) read(ctx context.Context, repo string, counts map[string]int) (github.Result, error) {
 	f.mu.Lock()
 	counts[repo]++
 	prs, err := f.prs[repo], f.errs[repo]
-	started, release := f.started, f.release
+	started, release, hang := f.started, f.release, f.hang[repo]
 	f.mu.Unlock()
+	if hang {
+		f.hung <- struct{}{}
+		<-ctx.Done()
+		return github.Result{}, ctx.Err()
+	}
 	if started != nil {
 		started <- struct{}{}
 		<-release
@@ -46,12 +53,12 @@ func (f *fakeReader) read(repo string, counts map[string]int) (github.Result, er
 	return github.Result{PRs: prs}, nil
 }
 
-func (f *fakeReader) Fetch(_ context.Context, repo string) (github.Result, error) {
-	return f.read(repo, f.fetches)
+func (f *fakeReader) Fetch(ctx context.Context, repo string) (github.Result, error) {
+	return f.read(ctx, repo, f.fetches)
 }
 
-func (f *fakeReader) Update(_ context.Context, repo string) (github.Result, error) {
-	return f.read(repo, f.updates)
+func (f *fakeReader) Update(ctx context.Context, repo string) (github.Result, error) {
+	return f.read(ctx, repo, f.updates)
 }
 
 func (f *fakeReader) Spent(time.Duration) int {
@@ -83,7 +90,7 @@ var t0 = time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC)
 func TestRefreshFirstCallFetches(t *testing.T) {
 	rd := newReader()
 	rd.prs["acme/a"] = []domain.PR{pr("acme/a", 1, "user-1")}
-	p := refresh.NewPoller(rd, &exec.Fake{}, config("acme/a"))
+	p := NewPoller(rd, &exec.Fake{}, config("acme/a"))
 	res, err := p.Refresh(context.Background(), t0, false)
 	if err != nil {
 		t.Fatal(err)
@@ -98,7 +105,7 @@ func TestRefreshFirstCallFetches(t *testing.T) {
 
 func TestRefreshLaterCallUpdates(t *testing.T) {
 	rd := newReader()
-	p := refresh.NewPoller(rd, &exec.Fake{}, config("acme/a"))
+	p := NewPoller(rd, &exec.Fake{}, config("acme/a"))
 	for i := range 2 {
 		if _, err := p.Refresh(context.Background(), t0.Add(time.Duration(i)*time.Minute), false); err != nil {
 			t.Fatal(err)
@@ -111,7 +118,7 @@ func TestRefreshLaterCallUpdates(t *testing.T) {
 
 func TestRefreshFullAfter15Minutes(t *testing.T) {
 	rd := newReader()
-	p := refresh.NewPoller(rd, &exec.Fake{}, config("acme/a"))
+	p := NewPoller(rd, &exec.Fake{}, config("acme/a"))
 	for _, at := range []time.Duration{0, 14 * time.Minute, 15 * time.Minute} {
 		if _, err := p.Refresh(context.Background(), t0.Add(at), false); err != nil {
 			t.Fatal(err)
@@ -124,7 +131,7 @@ func TestRefreshFullAfter15Minutes(t *testing.T) {
 
 func TestRefreshForcedFull(t *testing.T) {
 	rd := newReader()
-	p := refresh.NewPoller(rd, &exec.Fake{}, config("acme/a"))
+	p := NewPoller(rd, &exec.Fake{}, config("acme/a"))
 	for _, full := range []bool{false, true} {
 		if _, err := p.Refresh(context.Background(), t0, full); err != nil {
 			t.Fatal(err)
@@ -139,7 +146,7 @@ func TestRefreshOneRepoFailsKeepsOthers(t *testing.T) {
 	rd := newReader()
 	rd.prs["acme/a"] = []domain.PR{pr("acme/a", 1, "user-1")}
 	rd.errs["acme/b"] = github.ErrOffline
-	p := refresh.NewPoller(rd, &exec.Fake{}, config("acme/a", "acme/b"))
+	p := NewPoller(rd, &exec.Fake{}, config("acme/a", "acme/b"))
 	res, err := p.Refresh(context.Background(), t0, false)
 	if err != nil {
 		t.Fatal(err)
@@ -156,7 +163,7 @@ func TestRefreshAllFailReturnsError(t *testing.T) {
 	rd := newReader()
 	rd.errs["acme/a"] = github.ErrNotAuthenticated
 	rd.errs["acme/b"] = github.ErrNotAuthenticated
-	p := refresh.NewPoller(rd, &exec.Fake{}, config("acme/a", "acme/b"))
+	p := NewPoller(rd, &exec.Fake{}, config("acme/a", "acme/b"))
 	_, err := p.Refresh(context.Background(), t0, false)
 	if !errors.Is(err, github.ErrNotAuthenticated) {
 		t.Fatalf("err = %v", err)
@@ -169,7 +176,7 @@ func TestRefreshLoginFallsBackToGHAPIUser(t *testing.T) {
 	run := &exec.Fake{Script: []exec.Result{{Out: []byte("me-login\n")}}}
 	cfg := config("acme/a")
 	cfg.Login = ""
-	p := refresh.NewPoller(rd, run, cfg)
+	p := NewPoller(rd, run, cfg)
 	for range 2 {
 		res, err := p.Refresh(context.Background(), t0, false)
 		if err != nil {
@@ -188,7 +195,7 @@ func TestRefreshLoginLookupFailureIsAnError(t *testing.T) {
 	run := &exec.Fake{Script: []exec.Result{{Err: exec.Failure("boom")}}}
 	cfg := config("acme/a")
 	cfg.Login = ""
-	p := refresh.NewPoller(newReader(), run, cfg)
+	p := NewPoller(newReader(), run, cfg)
 	_, err := p.Refresh(context.Background(), t0, false)
 	if err == nil || !strings.Contains(err.Error(), "login") {
 		t.Fatalf("err = %v", err)
@@ -197,7 +204,7 @@ func TestRefreshLoginLookupFailureIsAnError(t *testing.T) {
 
 func TestIntervalThrottlesAbove1250Points(t *testing.T) {
 	rd := newReader()
-	p := refresh.NewPoller(rd, &exec.Fake{}, config("acme/a"))
+	p := NewPoller(rd, &exec.Fake{}, config("acme/a"))
 	if got := p.Interval(); got != 2*time.Minute {
 		t.Fatalf("interval = %v", got)
 	}
@@ -212,14 +219,17 @@ func TestIntervalThrottlesAbove1250Points(t *testing.T) {
 }
 
 func TestRefreshCoalescesConcurrentCalls(t *testing.T) {
+	const waiters = 3
 	rd := newReader()
 	rd.prs["acme/a"] = []domain.PR{pr("acme/a", 1, "user-1")}
 	rd.started = make(chan struct{}, 4)
 	rd.release = make(chan struct{})
-	p := refresh.NewPoller(rd, &exec.Fake{}, config("acme/a"))
+	p := NewPoller(rd, &exec.Fake{}, config("acme/a"))
+	waiting := make(chan struct{}, waiters)
+	p.onWait = func() { waiting <- struct{}{} }
 
 	type out struct {
-		res refresh.Result
+		res Result
 		err error
 	}
 	first := make(chan out, 1)
@@ -228,21 +238,117 @@ func TestRefreshCoalescesConcurrentCalls(t *testing.T) {
 		first <- out{r, err}
 	}()
 	<-rd.started
-	second := make(chan out, 1)
-	go func() {
-		r, err := p.Refresh(context.Background(), t0.Add(time.Minute), false)
-		second <- out{r, err}
-	}()
-	time.Sleep(10 * time.Millisecond)
+	rest := make(chan out, waiters)
+	for i := range waiters {
+		go func() {
+			r, err := p.Refresh(context.Background(), t0.Add(time.Duration(i+1)*time.Minute), false)
+			rest <- out{r, err}
+		}()
+	}
+	for range waiters {
+		<-waiting
+	}
 	close(rd.release)
-	a, b := <-first, <-second
-	if a.err != nil || b.err != nil {
-		t.Fatalf("errs = %v, %v", a.err, b.err)
+	a := <-first
+	if a.err != nil {
+		t.Fatal(a.err)
+	}
+	for range waiters {
+		b := <-rest
+		if b.err != nil || !b.res.At.Equal(a.res.At) || len(b.res.Others) != 1 {
+			t.Fatalf("first %+v waiter %+v, %v", a.res, b.res, b.err)
+		}
 	}
 	if f, u := rd.counts("acme/a"); f != 1 || u != 0 {
 		t.Fatalf("fetch=%d update=%d, want one read", f, u)
 	}
-	if !b.res.At.Equal(a.res.At) || len(b.res.Others) != 1 {
-		t.Fatalf("first %+v second %+v", a.res, b.res)
+
+	rd.started = nil
+	if _, err := p.Refresh(context.Background(), t0.Add(time.Minute), false); err != nil {
+		t.Fatal(err)
+	}
+	if f, u := rd.counts("acme/a"); f != 1 || u != 1 {
+		t.Fatalf("after the group: fetch=%d update=%d, want a fresh update", f, u)
+	}
+}
+
+func TestRefreshWaiterLeavesOnItsOwnCancel(t *testing.T) {
+	rd := newReader()
+	rd.prs["acme/a"] = []domain.PR{pr("acme/a", 1, "user-1")}
+	rd.started = make(chan struct{}, 4)
+	rd.release = make(chan struct{})
+	p := NewPoller(rd, &exec.Fake{}, config("acme/a"))
+	waiting := make(chan struct{}, 1)
+	p.onWait = func() { waiting <- struct{}{} }
+
+	first := make(chan error, 1)
+	go func() {
+		_, err := p.Refresh(context.Background(), t0, false)
+		first <- err
+	}()
+	<-rd.started
+	ctx, cancel := context.WithCancel(context.Background())
+	waiter := make(chan error, 1)
+	go func() {
+		_, err := p.Refresh(ctx, t0, false)
+		waiter <- err
+	}()
+	<-waiting
+	cancel()
+	if err := <-waiter; !errors.Is(err, context.Canceled) {
+		t.Fatalf("waiter err = %v", err)
+	}
+	close(rd.release)
+	if err := <-first; err != nil {
+		t.Fatalf("first run err = %v", err)
+	}
+}
+
+func TestRefreshCancelledRunIsAnErrorAndStaysFull(t *testing.T) {
+	rd := newReader()
+	rd.prs["acme/a"] = []domain.PR{pr("acme/a", 1, "user-1")}
+	rd.hang = map[string]bool{"acme/b": true}
+	rd.hung = make(chan struct{}, 1)
+	p := NewPoller(rd, &exec.Fake{}, config("acme/a", "acme/b"))
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	var res Result
+	var err error
+	go func() {
+		res, err = p.Refresh(ctx, t0, false)
+		close(done)
+	}()
+	<-rd.hung
+	cancel()
+	<-done
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v", err)
+	}
+	if len(res.Others) != 0 || len(res.Warnings) != 0 || !res.At.IsZero() {
+		t.Fatalf("partial result = %+v", res)
+	}
+
+	rd.hang = nil
+	if _, err := p.Refresh(context.Background(), t0.Add(time.Minute), false); err != nil {
+		t.Fatal(err)
+	}
+	if f, u := rd.counts("acme/a"); f != 2 || u != 0 {
+		t.Fatalf("fetch=%d update=%d, want the next call to be full again", f, u)
+	}
+}
+
+func TestRefreshFailedFullRunStaysFull(t *testing.T) {
+	rd := newReader()
+	rd.errs["acme/a"] = github.ErrOffline
+	p := NewPoller(rd, &exec.Fake{}, config("acme/a"))
+	if _, err := p.Refresh(context.Background(), t0, false); !errors.Is(err, github.ErrOffline) {
+		t.Fatalf("err = %v", err)
+	}
+	delete(rd.errs, "acme/a")
+	if _, err := p.Refresh(context.Background(), t0.Add(time.Minute), false); err != nil {
+		t.Fatal(err)
+	}
+	if f, u := rd.counts("acme/a"); f != 2 || u != 0 {
+		t.Fatalf("fetch=%d update=%d, want 2 and 0", f, u)
 	}
 }

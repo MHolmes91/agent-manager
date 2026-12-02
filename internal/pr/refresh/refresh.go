@@ -44,6 +44,9 @@ type Poller struct {
 	login    string
 	lastFull time.Time
 	inflight *flight
+
+	// onWait is a test seam, called when a caller starts waiting on a running refresh.
+	onWait func()
 }
 
 func NewPoller(r github.Reader, run exec.Runner, cfg prconfig.Config) *Poller {
@@ -63,6 +66,9 @@ func (p *Poller) Refresh(ctx context.Context, now time.Time, full bool) (Result,
 	p.mu.Lock()
 	if f := p.inflight; f != nil {
 		p.mu.Unlock()
+		if p.onWait != nil {
+			p.onWait()
+		}
 		select {
 		case <-f.done:
 			return f.res, f.err
@@ -115,6 +121,9 @@ func (p *Poller) refresh(ctx context.Context, now time.Time, full bool) (Result,
 		}()
 	}
 	wg.Wait()
+	if err := ctx.Err(); err != nil {
+		return Result{}, err
+	}
 
 	var prs []domain.PR
 	var warnings []string
