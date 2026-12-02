@@ -34,6 +34,10 @@ type prState struct {
 	poller    *refresh.Poller
 	cfg       prconfig.Config
 	cfgFailed bool
+	// cfgSeq numbers every config request of the visit, so only the latest
+	// answer applies: an enter's load and r's reload can both be in flight.
+	// reloadSeq is r's request while it holds a clock count, released once.
+	cfgSeq, reloadSeq uint64
 	// ticking is set while this generation's tick chain is live; it keeps a
 	// second config answer of the same generation from starting another.
 	ticking bool
@@ -69,10 +73,10 @@ type prFetchMsg struct {
 type prTickMsg struct{ gen uint64 }
 
 type prConfigMsg struct {
-	gen    uint64
-	cfg    prconfig.Config
-	err    error
-	reload bool
+	gen, seq uint64
+	cfg      prconfig.Config
+	err      error
+	reload   bool
 }
 
 const prFetchTimeout = 2 * time.Minute
@@ -189,10 +193,12 @@ func (m *Model) prKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 }
 
 func (m *Model) prConfigCmd(reload bool) tea.Cmd {
-	gen, path := m.workspace.pr.gen, prConfigPath
+	pr := &m.workspace.pr
+	pr.cfgSeq++
+	gen, seq, path := pr.gen, pr.cfgSeq, prConfigPath
 	return func() tea.Msg {
 		cfg, err := prconfig.Load(path())
-		return prConfigMsg{gen: gen, cfg: cfg, err: err, reload: reload}
+		return prConfigMsg{gen: gen, seq: seq, cfg: cfg, err: err, reload: reload}
 	}
 }
 
@@ -205,15 +211,7 @@ func (m *Model) routePRMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 	pr := &m.workspace.pr
 	switch msg := msg.(type) {
 	case prConfigMsg:
-		switch {
-		case msg.gen != pr.gen || !pr.on:
-			return m, nil, true
-		case msg.reload:
-			return m, m.prConfigReloaded(msg), true
-		case pr.ticking:
-			return m, nil, true
-		}
-		return m, m.prConfigLoaded(msg), true
+		return m, m.prConfigArrived(msg), true
 	case prClockMsg:
 		return m, m.prClockTicked(msg), true
 	case prTrackedMsg:

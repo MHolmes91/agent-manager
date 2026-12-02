@@ -51,7 +51,7 @@ func (m *Model) prSay(text string) { m.workspace.pr.list.SetStatus(list.OneLine(
 // fenced by the generation, so its answer never ends this visit's count.
 func (m *Model) prStatusReset() {
 	pr := &m.workspace.pr
-	pr.inflight, pr.reading, pr.clockFrame = 0, 0, 0
+	pr.inflight, pr.reading, pr.clockFrame, pr.reloadSeq = 0, 0, 0, 0
 	pr.clockGen++
 	pr.list.SetClock("")
 	pr.list.SetStatus("")
@@ -117,7 +117,37 @@ func (m *Model) prRefresh() tea.Cmd {
 		m.prSay("already refreshing")
 		return nil
 	}
-	return tea.Batch(m.prClockStart(), m.prConfigCmd(true))
+	start, load := m.prClockStart(), m.prConfigCmd(true)
+	pr.reloadSeq = pr.cfgSeq
+	return tea.Batch(start, load)
+}
+
+// prConfigArrived drops every answer but the latest request's, before any
+// other handling, so an older success never replaces a newer failure.
+func (m *Model) prConfigArrived(msg prConfigMsg) tea.Cmd {
+	pr := &m.workspace.pr
+	if msg.gen != pr.gen || !pr.on {
+		return nil
+	}
+	holds := msg.reload && msg.seq == pr.reloadSeq
+	if holds {
+		pr.reloadSeq = 0
+	}
+	switch {
+	case msg.seq != pr.cfgSeq:
+		if holds {
+			m.prClockStop()
+		}
+		return nil
+	case msg.reload:
+		if !holds {
+			return nil
+		}
+		return m.prConfigReloaded(msg)
+	case pr.ticking:
+		return nil
+	}
+	return m.prConfigLoaded(msg)
 }
 
 // prConfigReloaded answers r. The read it starts takes over the clock count

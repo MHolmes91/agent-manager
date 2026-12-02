@@ -455,3 +455,95 @@ func TestStatusTextIsSanitised(t *testing.T) {
 		t.Fatalf("status %q lost its text", got)
 	}
 }
+
+const prTwoRepoConfig = prTestConfig + "[repos.\"acme/api\"]\npath = \"/tmp/acme-api\"\n"
+
+const prThreeRepoConfig = prTwoRepoConfig + "[repos.\"acme/cli\"]\npath = \"/tmp/acme-cli\"\n"
+
+// prReenter leaves, writes body and enters again, and returns the answer of
+// the config load the entry started, read while the file held body.
+func prReenter(t *testing.T, m *Model, body string) prConfigMsg {
+	t.Helper()
+	m.handleKey(key("esc"))
+	prWriteConfigFile(t, body)
+	_, enter := m.handleKey(prToggleKey(m))
+	return prMsgOf[prConfigMsg](t, enter)
+}
+
+func TestPRAFailedReloadIsNotUndoneByTheEntrysOlderAnswer(t *testing.T) {
+	m := prLive(t, &prStubReader{res: prStubResult()}, &exec.Fake{}, "")
+	if !m.workspace.pr.cfgFailed {
+		t.Fatal("test setup: the config did not fail")
+	}
+	older := prReenter(t, m, prTwoRepoConfig)
+	prWriteConfigFile(t, "login = [\n")
+	_, r := m.handleKey(runeKey("r"))
+	if r == nil {
+		t.Fatal("test setup: r started nothing")
+	}
+	m.handleMsg(prMsgOf[prConfigMsg](t, r))
+	if _, cmd := m.handleMsg(older); cmd != nil {
+		t.Fatal("the entry's older answer started work after r's answer")
+	}
+	if m.workspace.pr.poller != nil || len(m.workspace.pr.cfg.Repos) != 0 {
+		t.Fatalf("the entry's older config was applied over r's: %+v", m.workspace.pr.cfg.Repos)
+	}
+	if text := prFrameText(m); !strings.Contains(text, "error: parse "+prConfigPath()) {
+		t.Fatalf("r's error left the banner:\n%s", text)
+	}
+	if m.workspace.pr.inflight != 0 || strings.Contains(prBottom(m), "🕐") {
+		t.Fatalf("the older answer touched the clock: inflight %d, %q", m.workspace.pr.inflight, prBottom(m))
+	}
+}
+
+func TestPRAReloadIsNotUndoneByTheEntrysOlderAnswer(t *testing.T) {
+	m := prLive(t, &prStubReader{res: prStubResult()}, &exec.Fake{}, prTestConfig)
+	older := prReenter(t, m, prTwoRepoConfig)
+	prWriteConfigFile(t, prThreeRepoConfig)
+	_, r := m.handleKey(runeKey("r"))
+	if r == nil {
+		t.Fatal("test setup: r started nothing")
+	}
+	_, read := m.handleMsg(prMsgOf[prConfigMsg](t, r))
+	reloaded := m.workspace.pr.poller
+	if len(m.workspace.pr.cfg.Repos) != 3 {
+		t.Fatalf("test setup: r applied %d repos, want 3", len(m.workspace.pr.cfg.Repos))
+	}
+	if _, cmd := m.handleMsg(older); cmd != nil {
+		t.Fatal("the entry's older answer started work after r's answer")
+	}
+	if m.workspace.pr.poller != reloaded || len(m.workspace.pr.cfg.Repos) != 3 || m.prOptions().RepoCount != 3 {
+		t.Fatalf("the entry's older config replaced r's: %d repos", len(m.workspace.pr.cfg.Repos))
+	}
+	if m.workspace.pr.inflight != 1 || prBottom(m) != "🕐" {
+		t.Fatalf("the older answer touched the clock: inflight %d, %q", m.workspace.pr.inflight, prBottom(m))
+	}
+	m.handleMsg(prMsgOf[prFetchMsg](t, read))
+	if m.workspace.pr.inflight != 0 || strings.Contains(prBottom(m), "🕐") {
+		t.Fatalf("the clock did not stop when r's read ended: inflight %d, %q", m.workspace.pr.inflight, prBottom(m))
+	}
+}
+
+func TestPRAStaleReloadAnswerReleasesItsClockOnce(t *testing.T) {
+	m := prLive(t, &prStubReader{res: prStubResult()}, &exec.Fake{}, prTestConfig)
+	_, r := m.handleKey(runeKey("r"))
+	stale := prMsgOf[prConfigMsg](t, r)
+	newer := prMsgOf[prConfigMsg](t, m.prConfigCmd(false))
+	_, tick := m.handleMsg(prTickMsg{gen: m.workspace.pr.gen})
+	if m.workspace.pr.inflight != 2 {
+		t.Fatalf("test setup: inflight %d, want r's and the update's", m.workspace.pr.inflight)
+	}
+	for range 2 {
+		if _, cmd := m.handleMsg(stale); cmd != nil {
+			t.Fatal("a stale reload answer started a read")
+		}
+	}
+	if m.workspace.pr.inflight != 1 || prBottom(m) != "🕐" {
+		t.Fatalf("a stale reload answer released %d counts, want exactly its own: %q", 2-m.workspace.pr.inflight, prBottom(m))
+	}
+	m.handleMsg(newer)
+	m.handleMsg(prMsgOf[prFetchMsg](t, tick))
+	if m.workspace.pr.inflight != 0 || strings.Contains(prBottom(m), "🕐") {
+		t.Fatalf("the clock did not stop when the update ended: inflight %d, %q", m.workspace.pr.inflight, prBottom(m))
+	}
+}
