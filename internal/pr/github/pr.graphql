@@ -1,0 +1,76 @@
+fragment PRFields on PullRequest {
+  id
+  number
+  title
+  url
+  isDraft
+  state
+  createdAt
+  updatedAt
+  additions
+  deletions
+  headRefOid
+  baseRefName
+  reviewDecision
+  mergeStateStatus
+  isInMergeQueue
+  mergeQueueEntry { position state headCommit { statusCheckRollup { state } } }
+  autoMergeRequest { enabledAt }
+  author { __typename login }
+  lastCommit: commits(last: 1) {
+    nodes {
+      commit {
+        statusCheckRollup {
+          state
+          contexts(first: 100) {
+            pageInfo { hasNextPage }
+            nodes {
+              __typename
+              ... on CheckRun { name conclusion checkSuite { workflowRun { databaseId } } }
+              ... on StatusContext { context state }
+            }
+          }
+        }
+      }
+    }
+  }
+  reviewRequests(first: 100) {
+    pageInfo { hasNextPage endCursor }
+    nodes {
+      requestedReviewer {
+        __typename
+        ... on User { login }
+        ... on Bot { login }
+        ... on Team { slug organization { login } }
+      }
+    }
+  }
+  reviews(first: 50) {
+    pageInfo { hasNextPage endCursor }
+    nodes { author { __typename login } state submittedAt body commit { oid } comments(first: 1) { totalCount } }
+  }
+  comments(first: 100) {
+    pageInfo { hasNextPage endCursor }
+    nodes { author { __typename login } createdAt }
+  }
+  reviewThreads(first: 50) {
+    pageInfo { hasNextPage endCursor }
+    nodes {
+      id
+      isResolved
+      isOutdated
+      comments(first: 100) {
+        pageInfo { hasNextPage endCursor }
+        nodes { author { __typename login } createdAt }
+      }
+    }
+  }
+  commits(first: 100) {
+    pageInfo { hasNextPage endCursor }
+    nodes { commit { oid committedDate parents { totalCount } } }
+  }
+  timelineItems(first: 100, itemTypes: [HEAD_REF_FORCE_PUSHED_EVENT]) {
+    pageInfo { hasNextPage endCursor }
+    nodes { ... on HeadRefForcePushedEvent { createdAt } }
+  }
+}

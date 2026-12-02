@@ -1,0 +1,147 @@
+{
+  "data": {
+    "repository": {
+      "defaultBranchRef": {
+        "name": "main"
+      },
+      "mergeCommitAllowed": true,
+      "mergeQueue": null,
+      "rebaseMergeAllowed": true,
+      "squashMergeAllowed": true,
+      "viewerDefaultMergeMethod": "SQUASH"
+    },
+    "search": {
+      "nodes": [
+        {
+          "author": {
+            "__typename": "User",
+            "login": "pr-author"
+          },
+          "baseRefName": "main",
+          "comments": {
+            "nodes": [],
+            "pageInfo": {
+              "endCursor": null,
+              "hasNextPage": false
+            }
+          },
+          "commits": {
+            "nodes": [
+              {
+                "commit": {
+                  "committedDate": "2026-01-02T09:00:00Z",
+                  "oid": "c1",
+                  "parents": {
+                    "totalCount": 1
+                  }
+                }
+              }
+            ],
+            "pageInfo": {
+              "endCursor": null,
+              "hasNextPage": false
+            }
+          },
+          "createdAt": "2026-01-02T08:00:00Z",
+          "headRefOid": "c1",
+          "id": "PR_own_102",
+          "isDraft": false,
+          "isInMergeQueue": false,
+          "lastCommit": {
+            "nodes": [
+              {
+                "commit": {
+                  "statusCheckRollup": {
+                    "state": "SUCCESS"
+                  }
+                }
+              }
+            ]
+          },
+          "mergeStateStatus": "CLEAN",
+          "number": 102,
+          "reviewDecision": "APPROVED",
+          "reviewRequests": {
+            "nodes": [],
+            "pageInfo": {
+              "endCursor": null,
+              "hasNextPage": false
+            }
+          },
+          "reviewThreads": {
+            "nodes": [
+              {
+                "comments": {
+                  "nodes": [
+                    {
+                      "author": {
+                        "__typename": "User",
+                        "login": "reviewer-1"
+                      },
+                      "createdAt": "2026-01-02T10:59:00Z"
+                    },
+                    {
+                      "author": {
+                        "__typename": "User",
+                        "login": "pr-author"
+                      },
+                      "createdAt": "2026-01-02T12:00:00Z"
+                    }
+                  ],
+                  "pageInfo": {
+                    "endCursor": null,
+                    "hasNextPage": false
+                  }
+                },
+                "id": "T1",
+                "isOutdated": false,
+                "isResolved": true
+              }
+            ],
+            "pageInfo": {
+              "endCursor": null,
+              "hasNextPage": false
+            }
+          },
+          "reviews": {
+            "nodes": [
+              {
+                "author": {
+                  "__typename": "User",
+                  "login": "reviewer-1"
+                },
+                "body": "",
+                "comments": {
+                  "totalCount": 2
+                },
+                "commit": {
+                  "oid": "c1"
+                },
+                "state": "APPROVED",
+                "submittedAt": "2026-01-02T11:00:00Z"
+              }
+            ],
+            "pageInfo": {
+              "endCursor": null,
+              "hasNextPage": false
+            }
+          },
+          "timelineItems": {
+            "nodes": [],
+            "pageInfo": {
+              "endCursor": null,
+              "hasNextPage": false
+            }
+          },
+          "title": "PR title",
+          "updatedAt": "2026-01-02T12:00:00Z",
+          "url": "https://github.com/acme/widgets/pull/102"
+        }
+      ],
+      "pageInfo": {
+        "endCursor": null,
+        "hasNextPage": false
+      }
+    }
+  }
+}

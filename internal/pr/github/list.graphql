@@ -1,0 +1,22 @@
+query($q: String!, $after: String) {
+  search(query: $q, type: ISSUE, first: 100, after: $after) {
+    pageInfo { hasNextPage endCursor }
+    nodes {
+      ... on PullRequest {
+        id
+        number
+        updatedAt
+        headRefOid
+        state
+        isDraft
+        mergeStateStatus
+        reviewDecision
+        isInMergeQueue
+        mergeQueueEntry { position state headCommit { statusCheckRollup { state } } }
+        autoMergeRequest { enabledAt }
+        lastCommit: commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+      }
+    }
+  }
+  rateLimit { cost }
+}

@@ -25,7 +25,7 @@ func sessions(m map[int]sessionInfo) func(domain.PR) (bool, bool) {
 func TestPromoteStarted_NewWithLinkBecomesStarted(t *testing.T) {
 	prs := []domain.PR{
 		dt.PR("o/r", 1, dt.RequestUser("me")),
-		dt.PR("o/r", 2, dt.RequestTeam("calm", "web")),
+		dt.PR("o/r", 2, dt.RequestTeam("acme", "web")),
 		dt.PR("o/r", 3, dt.RequestUser("me"), dt.IssueCommentBy("dev", "User", h(1))),
 	}
 	items := Others(prs, testRules)
@@ -60,7 +60,7 @@ func TestPromoteStarted_NoLinkStaysNew(t *testing.T) {
 func TestPromoteStarted_TouchedPRNeverStarted(t *testing.T) {
 	prs := []domain.PR{
 		dt.PR("o/r", 1, dt.CommitAt("a", h(0), 1), dt.ReviewBy("me", "User", "COMMENTED", h(1), "a", ""), dt.IssueCommentBy("dev", "User", h(2))),
-		dt.PR("o/r", 2, dt.CommitAt("a", h(0), 1), dt.ReviewBy("me", "User", "COMMENTED", h(1), "a", ""), dt.IssueCommentBy("codecov", "Bot", h(2))),
+		dt.PR("o/r", 2, dt.CommitAt("a", h(0), 1), dt.ReviewBy("me", "User", "COMMENTED", h(1), "a", ""), dt.IssueCommentBy("bot-e", "Bot", h(2))),
 		dt.PR("o/r", 3, dt.CommitAt("a", h(0), 1), dt.ReviewBy("me", "User", "APPROVED", h(1), "a", ""), dt.IssueCommentBy("dev", "User", h(2))),
 	}
 	items := Others(prs, testRules)
@@ -106,7 +106,7 @@ func TestPromoteStarted_LiveFirstThenDeadThenOldest(t *testing.T) {
 
 func TestPromoteStarted_BotAuthoredLast(t *testing.T) {
 	prs := []domain.PR{
-		dt.PR("o/r", 1, dt.CreatedAt(h(0)), dt.Author("calm-renovate", "Bot"), dt.RequestUser("me")),
+		dt.PR("o/r", 1, dt.CreatedAt(h(0)), dt.Author("bot-c", "Bot"), dt.RequestUser("me")),
 		dt.PR("o/r", 2, dt.CreatedAt(h(5)), dt.RequestUser("me")),
 		dt.PR("o/r", 3, dt.CreatedAt(h(9)), dt.RequestUser("me")),
 	}
@@ -117,7 +117,7 @@ func TestPromoteStarted_BotAuthoredLast(t *testing.T) {
 func TestPromoteStarted_DoesNotMutateInput(t *testing.T) {
 	items := Others([]domain.PR{
 		dt.PR("o/r", 1, dt.CreatedAt(h(5)), dt.RequestUser("me")),
-		dt.PR("o/r", 2, dt.CreatedAt(h(1)), dt.RequestTeam("calm", "web")),
+		dt.PR("o/r", 2, dt.CreatedAt(h(1)), dt.RequestTeam("acme", "web")),
 	}, testRules)
 	before := slices.Clone(items)
 	got := PromoteStarted(items, sessions(map[int]sessionInfo{2: {true, true}}))

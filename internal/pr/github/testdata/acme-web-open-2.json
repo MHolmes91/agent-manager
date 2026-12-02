@@ -1,0 +1,1975 @@
+{
+  "data": {
+    "search": {
+      "nodes": [
+        {
+          "author": {
+            "__typename": "User",
+            "login": "user-4"
+          },
+          "baseRefName": "main",
+          "comments": {
+            "nodes": [
+              {
+                "author": {
+                  "__typename": "Bot",
+                  "login": "bot-e"
+                },
+                "createdAt": "2026-11-11T23:30:03Z"
+              }
+            ],
+            "pageInfo": {
+              "endCursor": "Y3Vyc29yOnYyOpHPAAAAAZXj9bc=",
+              "hasNextPage": false
+            }
+          },
+          "commits": {
+            "nodes": [
+              {
+                "commit": {
+                  "committedDate": "2026-11-11T23:16:05Z",
+                  "oid": "7b996d898676a15e5e4ad3a596dcd4fd70059470",
+                  "parents": {
+                    "totalCount": 1
+                  }
+                }
+              }
+            ],
+            "pageInfo": {
+              "endCursor": "MQ",
+              "hasNextPage": false
+            }
+          },
+          "createdAt": "2026-11-11T23:16:23Z",
+          "headRefOid": "7b996d898676a15e5e4ad3a596dcd4fd70059470",
+          "id": "PR_kwDOIPOpKM8AAAABOgM_Ww",
+          "isDraft": false,
+          "isInMergeQueue": false,
+          "lastCommit": {
+            "nodes": [
+              {
+                "commit": {
+                  "statusCheckRollup": {
+                    "state": "SUCCESS"
+                  }
+                }
+              }
+            ]
+          },
+          "mergeStateStatus": "CLEAN",
+          "number": 3624,
+          "reviewDecision": "APPROVED",
+          "reviewRequests": {
+            "nodes": [
+              {
+                "requestedReviewer": {
+                  "__typename": "User",
+                  "login": "bot-a"
+                }
+              }
+            ],
+            "pageInfo": {
+              "endCursor": "Y3Vyc29yOnYyOpHO7wvRKQ==",
+              "hasNextPage": false
+            }
+          },
+          "reviewThreads": {
+            "nodes": [],
+            "pageInfo": {
+              "endCursor": null,
+              "hasNextPage": false
+            }
+          },
+          "reviews": {
+            "nodes": [
+              {
+                "author": {
+                  "__typename": "Bot",
+                  "login": "bot-d"
+                },
+                "body": "",
+                "commit": {
+                  "oid": "7b996d898676a15e5e4ad3a596dcd4fd70059470"
+                },
+                "state": "COMMENTED",
+                "submittedAt": "2026-11-11T23:18:43Z"
+              },
+              {
+                "author": {
+                  "__typename": "User",
+                  "login": "me-login"
+                },
+                "body": "",
+                "commit": {
+                  "oid": "7b996d898676a15e5e4ad3a596dcd4fd70059470"
+                },
+                "state": "APPROVED",
+                "submittedAt": "2026-11-12T17:30:29Z"
+              }
+            ],
+            "pageInfo": {
+              "endCursor": "Y3Vyc29yOnYyOpO0MjAyNi0xMS0xMlQxNzozMDoyOVq0MjAyNi0xMS0xMlQxNzozMDoyOFrPAAAAAV5rjZ4=",
+              "hasNextPage": false
+            }
+          },
+          "timelineItems": {
+            "nodes": [],
+            "pageInfo": {
+              "endCursor": null,
+              "hasNextPage": false
+            }
+          },
+          "title": "PR 3624",
+          "updatedAt": "2026-11-12T17:30:29Z",
+          "url": "https://github.com/acme/web/pull/3624"
+        },
+        {
+          "author": {
+            "__typename": "User",
+            "login": "user-1"
+          },
+          "baseRefName": "main",
+          "comments": {
+            "nodes": [],
+            "pageInfo": {
+              "endCursor": null,
+              "hasNextPage": false
+            }
+          },
+          "commits": {
+            "nodes": [
+              {
+                "commit": {
+                  "committedDate": "2026-11-11T21:44:29Z",
+                  "oid": "b26d978d4f3b400794319c41242f727c1d97d8d3",
+                  "parents": {
+                    "totalCount": 1
+                  }
+                }
+              }
+            ],
+            "pageInfo": {
+              "endCursor": "MQ",
+              "hasNextPage": false
+            }
+          },
+          "createdAt": "2026-11-12T16:04:01Z",
+          "headRefOid": "b26d978d4f3b400794319c41242f727c1d97d8d3",
+          "id": "PR_kwDOIPOpKM8AAAABOsJXSQ",
+          "isDraft": true,
+          "isInMergeQueue": false,
+          "lastCommit": {
+            "nodes": [
+              {
+                "commit": {
+                  "statusCheckRollup": {
+                    "state": "FAILURE"
+                  }
+                }
+              }
+            ]
+          },
+          "mergeStateStatus": "BLOCKED",
+          "number": 3630,
+          "reviewDecision": "REVIEW_REQUIRED",
+          "reviewRequests": {
+            "nodes": [],
+            "pageInfo": {
+              "endCursor": null,
+              "hasNextPage": false
+            }
+          },
+          "reviewThreads": {
+            "nodes": [],
+            "pageInfo": {
+              "endCursor": null,
+              "hasNextPage": false
+            }
+          },
+          "reviews": {
+            "nodes": [],
+            "pageInfo": {
+              "endCursor": null,
+              "hasNextPage": false
+            }
+          },
+          "timelineItems": {
+            "nodes": [],
+            "pageInfo": {
+              "endCursor": null,
+              "hasNextPage": false
+            }
+          },
+          "title": "PR 3630",
+          "updatedAt": "2026-11-12T16:04:06Z",
+          "url": "https://github.com/acme/web/pull/3630"
+        },
+        {
+          "author": {
+            "__typename": "Bot",
+            "login": "bot-c"
+          },
+          "baseRefName": "main",
+          "comments": {
+            "nodes": [
+              {
+                "author": {
+                  "__typename": "Bot",
+                  "login": "bot-e"
+                },
+                "createdAt": "2026-11-09T13:27:50Z"
+              },
+              {
+                "author": {
+                  "__typename": "User",
+                  "login": "me-login"
+                },
+                "createdAt": "2026-11-10T13:17:54Z"
+              }
+            ],
+            "pageInfo": {
+              "endCursor": "Y3Vyc29yOnYyOpHPAAAAAZNs5lk=",
+              "hasNextPage": false
+            }
+          },
+          "commits": {
+            "nodes": [
+              {
+                "commit": {
+                  "committedDate": "2026-11-12T13:10:34Z",
+                  "oid": "83696f574acb10d9ba92356d4d7c4a7605d6f12f",
+                  "parents": {
+                    "totalCount": 1
+                  }
+                }
+              }
+            ],
+            "pageInfo": {
+              "endCursor": "MQ",
+              "hasNextPage": false
+            }
+          },
+          "createdAt": "2026-11-09T13:12:21Z",
+          "headRefOid": "83696f574acb10d9ba92356d4d7c4a7605d6f12f",
+          "id": "PR_kwDOIPOpKM8AAAABN2Ztsg",
+          "isDraft": false,
+          "isInMergeQueue": false,
+          "lastCommit": {
+            "nodes": [
+              {
+                "commit": {
+                  "statusCheckRollup": {
+                    "state": "SUCCESS"
+                  }
+                }
+              }
+            ]
+          },
+          "mergeStateStatus": "CLEAN",
+          "number": 3596,
+          "reviewDecision": "APPROVED",
+          "reviewRequests": {
+            "nodes": [
+              {
+                "requestedReviewer": {
+                  "__typename": "User",
+                  "login": "bot-a"
+                }
+              }
+            ],
+            "pageInfo": {
+              "endCursor": "Y3Vyc29yOnYyOpHO7cvhAA==",
+              "hasNextPage": false
+            }
+          },
+          "reviewThreads": {
+            "nodes": [],
+            "pageInfo": {
+              "endCursor": null,
+              "hasNextPage": false
+            }
+          },
+          "reviews": {
+            "nodes": [
+              {
+                "author": {
+                  "__typename": "User",
+                  "login": "me-login"
+                },
+                "body": "",
+                "commit": {
+                  "oid": "239af5c819151beda664c52da452767d1034f52f"
+                },
+                "state": "APPROVED",
+                "submittedAt": "2026-11-09T13:19:15Z"
+              }
+            ],
+            "pageInfo": {
+              "endCursor": "Y3Vyc29yOnYyOpO0MjAyNi0xMS0wOVQxMzoxOToxNVq0MjAyNi0xMS0wOVQxMzoxOToxNVrPAAAAAVtH8OI=",
+              "hasNextPage": false
+            }
+          },
+          "timelineItems": {
+            "nodes": [
+              {
+                "createdAt": "2026-11-12T13:10:37Z"
+              }
+            ],
+            "pageInfo": {
+              "endCursor": "Y3Vyc29yOnYyOpPPAAABoc_hsMgBqzM1OTE1MDM4MTQ0",
+              "hasNextPage": false
+            }
+          },
+          "title": "PR 3596",
+          "updatedAt": "2026-11-12T13:38:16Z",
+          "url": "https://github.com/acme/web/pull/3596"
+        },
+        {
+          "author": {
+            "__typename": "User",
+            "login": "me-login"
+          },
+          "baseRefName": "main",
+          "comments": {
+            "nodes": [
+              {
+                "author": {
+                  "__typename": "Bot",
+                  "login": "bot-f"
+                },
+                "createdAt": "2026-11-11T19:46:13Z"
+              },
+              {
+                "author": {
+                  "__typename": "Bot",
+                  "login": "bot-e"
+                },
+                "createdAt": "2026-11-11T19:48:03Z"
+              }
+            ],
+            "pageInfo": {
+              "endCursor": "Y3Vyc29yOnYyOpHPAAAAAZWmhdE=",
+              "hasNextPage": false
+            }
+          },
+          "commits": {
+            "nodes": [
+              {
+                "commit": {
+                  "committedDate": "2026-11-11T15:47:58Z",
+                  "oid": "2c4c379e021d71f522fbdf4d05178282b705fb97",
+                  "parents": {
+                    "totalCount": 1
+                  }
+                }
+              },
+              {
+                "commit": {
+                  "committedDate": "2026-11-11T17:13:12Z",
+                  "oid": "4b763d6b2df8ae3b52fca346183b26db3469bf71",
+                  "parents": {
+                    "totalCount": 1
+                  }
+                }
+              },
+              {
+                "commit": {
+                  "committedDate": "2026-11-11T18:29:44Z",
+                  "oid": "50d14530fdae2ec17cfeeda0458d91291f94d06a",
+                  "parents": {
+                    "totalCount": 1
+                  }
+                }
+              },
+              {
+                "commit": {
+                  "committedDate": "2026-11-11T19:33:05Z",
+                  "oid": "d511deb66a03d158dd0c37f85758a06634215be1",
+                  "parents": {
+                    "totalCount": 1
+                  }
+                }
+              },
+              {
+                "commit": {
+                  "committedDate": "2026-11-11T22:19:30Z",
+                  "oid": "2eea008376312c8402a04a32aa263c08d5364020",
+                  "parents": {
+                    "totalCount": 1
+                  }
+                }
+              }
+            ],
+            "pageInfo": {
+              "endCursor": "NQ",
+              "hasNextPage": false
+            }
+          },
+          "createdAt": "2026-11-11T19:45:42Z",
+          "headRefOid": "2eea008376312c8402a04a32aa263c08d5364020",
+          "id": "PR_kwDOIPOpKM8AAAABOd2u2Q",
+          "isDraft": true,
+          "isInMergeQueue": false,
+          "lastCommit": {
+            "nodes": [
+              {
+                "commit": {
+                  "statusCheckRollup": {
+                    "state": "SUCCESS"
+                  }
+                }
+              }
+            ]
+          },
+          "mergeStateStatus": "BLOCKED",
+          "number": 3616,
+          "reviewDecision": "REVIEW_REQUIRED",
+          "reviewRequests": {
+            "nodes": [],
+            "pageInfo": {
+              "endCursor": null,
+              "hasNextPage": false
+            }
+          },
+          "reviewThreads": {
+            "nodes": [
+              {
+                "comments": {
+                  "nodes": [
+                    {
+                      "author": {
+                        "__typename": "Bot",
+                        "login": "bot-d"
+                      },
+                      "createdAt": "2026-11-11T21:14:56Z"
+                    }
+                  ],
+                  "pageInfo": {
+                    "endCursor": "Y3Vyc29yOnYyOpK0MjAyNi0xMS0xMVQyMToxNDo1NlrPAAAAAQ7Mzf4=",
+                    "hasNextPage": false
+                  }
+                },
+                "id": "PRRT_kwDOIPOpKM62XDbB",
+                "isOutdated": false,
+                "isResolved": false
+              },
+              {
+                "comments": {
+                  "nodes": [
+                    {
+                      "author": {
+                        "__typename": "Bot",
+                        "login": "bot-d"
+                      },
+                      "createdAt": "2026-11-11T21:14:57Z"
+                    }
+                  ],
+                  "pageInfo": {
+                    "endCursor": "Y3Vyc29yOnYyOpK0MjAyNi0xMS0xMVQyMToxNDo1N1rPAAAAAQ7Mzic=",
+                    "hasNextPage": false
+                  }
+                },
+                "id": "PRRT_kwDOIPOpKM62XDbZ",
+                "isOutdated": true,
+                "isResolved": false
+              }
+            ],
+            "pageInfo": {
+              "endCursor": "Y3Vyc29yOnYyOpK0MjAyNi0xMS0xMVQyMToxNDo1N1rOtlw22Q==",
+              "hasNextPage": false
+            }
+          },
+          "reviews": {
+            "nodes": [
+              {
+                "author": {
+                  "__typename": "Bot",
+                  "login": "bot-d"
+                },
+                "body": "",
+                "commit": {
+                  "oid": "d511deb66a03d158dd0c37f85758a06634215be1"
+                },
+                "state": "COMMENTED",
+                "submittedAt": "2026-11-11T21:14:57Z"
+              }
+            ],
+            "pageInfo": {
+              "endCursor": "Y3Vyc29yOnYyOpO0MjAyNi0xMS0xMVQyMToxNDo1N1q0MjAyNi0xMS0xMVQyMToxNDo1NlrPAAAAAV2as4o=",
+              "hasNextPage": false
+            }
+          },
+          "timelineItems": {
+            "nodes": [],
+            "pageInfo": {
+              "endCursor": null,
+              "hasNextPage": false
+            }
+          },
+          "title": "PR 3616",
+          "updatedAt": "2026-11-11T22:25:05Z",
+          "url": "https://github.com/acme/web/pull/3616"
+        },
+        {
+          "author": {
+            "__typename": "User",
+            "login": "user-3"
+          },
+          "baseRefName": "main",
+          "comments": {
+            "nodes": [
+              {
+                "author": {
+                  "__typename": "Bot",
+                  "login": "bot-e"
+                },
+                "createdAt": "2026-11-06T00:01:07Z"
+              },
+              {
+                "author": {
+                  "__typename": "User",
+                  "login": "user-3"
+                },
+                "createdAt": "2026-11-10T05:45:54Z"
+              }
+            ],
+            "pageInfo": {
+              "endCursor": "Y3Vyc29yOnYyOpHPAAAAAZLui9U=",
+              "hasNextPage": false
+            }
+          },
+          "commits": {
+            "nodes": [
+              {
+                "commit": {
+                  "committedDate": "2026-11-05T23:43:47Z",
+                  "oid": "8719d99eafe97729696bfeb07a9d4a8b07513411",
+                  "parents": {
+                    "totalCount": 1
+                  }
+                }
+              },
+              {
+                "commit": {
+                  "committedDate": "2026-11-06T00:08:08Z",
+                  "oid": "00660dc825c0143faebb57580601e07168156dad",
+                  "parents": {
+                    "totalCount": 1
+                  }
+                }
+              },
+              {
+                "commit": {
+                  "committedDate": "2026-11-10T05:39:19Z",
+                  "oid": "3ab450fbccd8fb2dba8195624529ca0aca657abf",
+                  "parents": {
+                    "totalCount": 1
+                  }
+                }
+              }
+            ],
+            "pageInfo": {
+              "endCursor": "Mw",
+              "hasNextPage": false
+            }
+          },
+          "createdAt": "2026-11-05T23:44:00Z",
+          "headRefOid": "3ab450fbccd8fb2dba8195624529ca0aca657abf",
+          "id": "PR_kwDOIPOpKM8AAAABNMcR2g",
+          "isDraft": false,
+          "isInMergeQueue": false,
+          "lastCommit": {
+            "nodes": [
+              {
+                "commit": {
+                  "statusCheckRollup": {
+                    "state": "SUCCESS"
+                  }
+                }
+              }
+            ]
+          },
+          "mergeStateStatus": "CLEAN",
+          "number": 3582,
+          "reviewDecision": "APPROVED",
+          "reviewRequests": {
+            "nodes": [],
+            "pageInfo": {
+              "endCursor": null,
+              "hasNextPage": false
+            }
+          },
+          "reviewThreads": {
+            "nodes": [
+              {
+                "comments": {
+                  "nodes": [
+                    {
+                      "author": {
+                        "__typename": "User",
+                        "login": "me-login"
+                      },
+                      "createdAt": "2026-11-09T16:36:02Z"
+                    },
+                    {
+                      "author": {
+                        "__typename": "User",
+                        "login": "user-3"
+                      },
+                      "createdAt": "2026-11-09T19:37:48Z"
+                    }
+                  ],
+                  "pageInfo": {
+                    "endCursor": "Y3Vyc29yOnYyOpK0MjAyNi0xMS0wOVQxOTozNzo0OFrPAAAAAQ09oWA=",
+                    "hasNextPage": false
+                  }
+                },
+                "id": "PRRT_kwDOIPOpKM61WDQk",
+                "isOutdated": false,
+                "isResolved": true
+              },
+              {
+                "comments": {
+                  "nodes": [
+                    {
+                      "author": {
+                        "__typename": "User",
+                        "login": "me-login"
+                      },
+                      "createdAt": "2026-11-09T16:36:02Z"
+                    },
+                    {
+                      "author": {
+                        "__typename": "User",
+                        "login": "user-3"
+                      },
+                      "createdAt": "2026-11-10T05:39:26Z"
+                    }
+                  ],
+                  "pageInfo": {
+                    "endCursor": "Y3Vyc29yOnYyOpK0MjAyNi0xMS0xMFQwNTozOToyNlrPAAAAAQ2Atvk=",
+                    "hasNextPage": false
+                  }
+                },
+                "id": "PRRT_kwDOIPOpKM61WDQq",
+                "isOutdated": true,
+                "isResolved": true
+              },
+              {
+                "comments": {
+                  "nodes": [
+                    {
+                      "author": {
+                        "__typename": "User",
+                        "login": "me-login"
+                      },
+                      "createdAt": "2026-11-09T16:36:02Z"
+                    },
+                    {
+                      "author": {
+                        "__typename": "User",
+                        "login": "user-3"
+                      },
+                      "createdAt": "2026-11-10T05:39:28Z"
+                    }
+                  ],
+                  "pageInfo": {
+                    "endCursor": "Y3Vyc29yOnYyOpK0MjAyNi0xMS0xMFQwNTozOToyOFrPAAAAAQ2At6o=",
+                    "hasNextPage": false
+                  }
+                },
+                "id": "PRRT_kwDOIPOpKM61WDQw",
+                "isOutdated": false,
+                "isResolved": true
+              }
+            ],
+            "pageInfo": {
+              "endCursor": "Y3Vyc29yOnYyOpK0MjAyNi0xMS0wOVQxNjozNjowMlrOtVg0MA==",
+              "hasNextPage": false
+            }
+          },
+          "reviews": {
+            "nodes": [
+              {
+                "author": {
+                  "__typename": "Bot",
+                  "login": "bot-d"
+                },
+                "body": "",
+                "commit": {
+                  "oid": "8719d99eafe97729696bfeb07a9d4a8b07513411"
+                },
+                "state": "COMMENTED",
+                "submittedAt": "2026-11-05T23:45:50Z"
+              },
+              {
+                "author": {
+                  "__typename": "User",
+                  "login": "bot-a"
+                },
+                "body": "",
+                "commit": {
+                  "oid": "8719d99eafe97729696bfeb07a9d4a8b07513411"
+                },
+                "state": "COMMENTED",
+                "submittedAt": "2026-11-05T23:46:37Z"
+              },
+              {
+                "author": {
+                  "__typename": "User",
+                  "login": "me-login"
+                },
+                "body": "",
+                "commit": {
+                  "oid": "00660dc825c0143faebb57580601e07168156dad"
+                },
+                "state": "COMMENTED",
+                "submittedAt": "2026-11-09T16:36:01Z"
+              },
+              {
+                "author": {
+                  "__typename": "User",
+                  "login": "user-3"
+                },
+                "body": "",
+                "commit": {
+                  "oid": "00660dc825c0143faebb57580601e07168156dad"
+                },
+                "state": "COMMENTED",
+                "submittedAt": "2026-11-09T19:37:49Z"
+              },
+              {
+                "author": {
+                  "__typename": "User",
+                  "login": "user-3"
+                },
+                "body": "",
+                "commit": {
+                  "oid": "00660dc825c0143faebb57580601e07168156dad"
+                },
+                "state": "COMMENTED",
+                "submittedAt": "2026-11-10T05:39:26Z"
+              },
+              {
+                "author": {
+                  "__typename": "User",
+                  "login": "user-3"
+                },
+                "body": "",
+                "commit": {
+                  "oid": "3ab450fbccd8fb2dba8195624529ca0aca657abf"
+                },
+                "state": "COMMENTED",
+                "submittedAt": "2026-11-10T05:39:28Z"
+              },
+              {
+                "author": {
+                  "__typename": "User",
+                  "login": "me-login"
+                },
+                "body": "",
+                "commit": {
+                  "oid": "3ab450fbccd8fb2dba8195624529ca0aca657abf"
+                },
+                "state": "APPROVED",
+                "submittedAt": "2026-11-10T15:01:16Z"
+              }
+            ],
+            "pageInfo": {
+              "endCursor": "Y3Vyc29yOnYyOpO0MjAyNi0xMS0xMFQxNTowMToxNlq0MjAyNi0xMS0xMFQxNTowMToxNlrPAAAAAVxUtyw=",
+              "hasNextPage": false
+            }
+          },
+          "timelineItems": {
+            "nodes": [],
+            "pageInfo": {
+              "endCursor": null,
+              "hasNextPage": false
+            }
+          },
+          "title": "PR 3582",
+          "updatedAt": "2026-11-10T15:01:16Z",
+          "url": "https://github.com/acme/web/pull/3582"
+        },
+        {
+          "author": {
+            "__typename": "User",
+            "login": "bot-b"
+          },
+          "baseRefName": "main",
+          "comments": {
+            "nodes": [],
+            "pageInfo": {
+              "endCursor": null,
+              "hasNextPage": false
+            }
+          },
+          "commits": {
+            "nodes": [
+              {
+                "commit": {
+                  "committedDate": "2026-11-04T19:39:12Z",
+                  "oid": "aa00151e8d382d654ca85020a31ffb7db1896708",
+                  "parents": {
+                    "totalCount": 1
+                  }
+                }
+              },
+              {
+                "commit": {
+                  "committedDate": "2026-11-04T19:39:12Z",
+                  "oid": "ff278e7ced936cdafef99579fbf65caae01e5301",
+                  "parents": {
+                    "totalCount": 1
+                  }
+                }
+              },
+              {
+                "commit": {
+                  "committedDate": "2026-11-04T19:39:12Z",
+                  "oid": "e054ccf8e947c939a254aa8f2a207467f034aed6",
+                  "parents": {
+                    "totalCount": 1
+                  }
+                }
+              },
+              {
+                "commit": {
+                  "committedDate": "2026-11-04T19:39:12Z",
+                  "oid": "b0d98519c26446dbce9ca935387a84cbebe5e98f",
+                  "parents": {
+                    "totalCount": 1
+                  }
+                }
+              },
+              {
+                "commit": {
+                  "committedDate": "2026-11-04T19:39:12Z",
+                  "oid": "23eea72da65e25195da092d1d62d76e94ee2fc59",
+                  "parents": {
+                    "totalCount": 1
+                  }
+                }
+              },
+              {
+                "commit": {
+                  "committedDate": "2026-11-04T19:39:12Z",
+                  "oid": "3769a93610062dd453866d82742a8faf5c7df9d2",
+                  "parents": {
+                    "totalCount": 1
+                  }
+                }
+              },
+              {
+                "commit": {
+                  "committedDate": "2026-11-04T19:39:12Z",
+                  "oid": "e93642b0df8d98be9fb469594566364961c3990d",
+                  "parents": {
+                    "totalCount": 1
+                  }
+                }
+              },
+              {
+                "commit": {
+                  "committedDate": "2026-11-04T20:52:13Z",
+                  "oid": "67819f7535f40bcef2e6e0dc4141ced2c732b3fa",
+                  "parents": {
+                    "totalCount": 1
+                  }
+                }
+              },
+              {
+                "commit": {
+                  "committedDate": "2026-11-04T20:52:13Z",
+                  "oid": "49cecdb2d95a15ff2f0e14e1d2d30d9623fbba3f",
+                  "parents": {
+                    "totalCount": 1
+                  }
+                }
+              },
+              {
+                "commit": {
+                  "committedDate": "2026-11-04T21:00:45Z",
+                  "oid": "510f1a457c40f80a5058c4922b83b60ad309bae7",
+                  "parents": {
+                    "totalCount": 1
+                  }
+                }
+              }
+            ],
+            "pageInfo": {
+              "endCursor": "MTA",
+              "hasNextPage": false
+            }
+          },
+          "createdAt": "2026-11-04T21:01:00Z",
+          "headRefOid": "510f1a457c40f80a5058c4922b83b60ad309bae7",
+          "id": "PR_kwDOIPOpKM8AAAABM6cLEg",
+          "isDraft": false,
+          "isInMergeQueue": false,
+          "lastCommit": {
+            "nodes": [
+              {
+                "commit": {
+                  "statusCheckRollup": {
+                    "state": "SUCCESS"
+                  }
+                }
+              }
+            ]
+          },
+          "mergeStateStatus": "BLOCKED",
+          "number": 3565,
+          "reviewDecision": "APPROVED",
+          "reviewRequests": {
+            "nodes": [
+              {
+                "requestedReviewer": {
+                  "__typename": "Team",
+                  "organization": {
+                    "login": "acme"
+                  },
+                  "slug": "ops"
+                }
+              }
+            ],
+            "pageInfo": {
+              "endCursor": "Y3Vyc29yOnYyOpHO7FEA6w==",
+              "hasNextPage": false
+            }
+          },
+          "reviewThreads": {
+            "nodes": [],
+            "pageInfo": {
+              "endCursor": null,
+              "hasNextPage": false
+            }
+          },
+          "reviews": {
+            "nodes": [
+              {
+                "author": {
+                  "__typename": "User",
+                  "login": "bot-a"
+                },
+                "body": "",
+                "commit": {
+                  "oid": "510f1a457c40f80a5058c4922b83b60ad309bae7"
+                },
+                "state": "COMMENTED",
+                "submittedAt": "2026-11-04T21:03:43Z"
+              },
+              {
+                "author": {
+                  "__typename": "User",
+                  "login": "me-login"
+                },
+                "body": "",
+                "commit": {
+                  "oid": "510f1a457c40f80a5058c4922b83b60ad309bae7"
+                },
+                "state": "APPROVED",
+                "submittedAt": "2026-11-05T13:19:50Z"
+              }
+            ],
+            "pageInfo": {
+              "endCursor": "Y3Vyc29yOnYyOpO0MjAyNi0xMS0wNVQxMzoxOTo1MFq0MjAyNi0xMS0wNVQxMzoxOTo1MFrPAAAAAVjYicI=",
+              "hasNextPage": false
+            }
+          },
+          "timelineItems": {
+            "nodes": [],
+            "pageInfo": {
+              "endCursor": null,
+              "hasNextPage": false
+            }
+          },
+          "title": "PR 3565",
+          "updatedAt": "2026-11-05T13:19:50Z",
+          "url": "https://github.com/acme/web/pull/3565"
+        },
+        {
+          "author": {
+            "__typename": "User",
+            "login": "user-2"
+          },
+          "baseRefName": "main",
+          "comments": {
+            "nodes": [
+              {
+                "author": {
+                  "__typename": "Bot",
+                  "login": "bot-e"
+                },
+                "createdAt": "2026-08-11T17:27:56Z"
+              },
+              {
+                "author": {
+                  "__typename": "User",
+                  "login": "me-login"
+                },
+                "createdAt": "2026-10-08T17:16:29Z"
+              }
+            ],
+            "pageInfo": {
+              "endCursor": "Y3Vyc29yOnYyOpHPAAAAAWmD6tE=",
+              "hasNextPage": false
+            }
+          },
+          "commits": {
+            "nodes": [
+              {
+                "commit": {
+                  "committedDate": "2026-08-11T17:15:04Z",
+                  "oid": "7793a4cbb3c5206ec72bcc1422e54383517c4304",
+                  "parents": {
+                    "totalCount": 1
+                  }
+                }
+              },
+              {
+                "commit": {
+                  "committedDate": "2026-08-11T20:59:22Z",
+                  "oid": "ce57e1ef44a5f7a3ae6d439b144d08daecf4ac5a",
+                  "parents": {
+                    "totalCount": 1
+                  }
+                }
+              }
+            ],
+            "pageInfo": {
+              "endCursor": "Mg",
+              "hasNextPage": false
+            }
+          },
+          "createdAt": "2026-08-11T17:16:15Z",
+          "headRefOid": "ce57e1ef44a5f7a3ae6d439b144d08daecf4ac5a",
+          "id": "PR_kwDOIPOpKM79o9YA",
+          "isDraft": false,
+          "isInMergeQueue": false,
+          "lastCommit": {
+            "nodes": [
+              {
+                "commit": {
+                  "statusCheckRollup": {
+                    "state": "SUCCESS"
+                  }
+                }
+              }
+            ]
+          },
+          "mergeStateStatus": "BLOCKED",
+          "number": 3128,
+          "reviewDecision": "REVIEW_REQUIRED",
+          "reviewRequests": {
+            "nodes": [
+              {
+                "requestedReviewer": {
+                  "__typename": "Team",
+                  "organization": {
+                    "login": "acme"
+                  },
+                  "slug": "b2b-dr-mario"
+                }
+              }
+            ],
+            "pageInfo": {
+              "endCursor": "Y3Vyc29yOnYyOpHO0F9CCw==",
+              "hasNextPage": false
+            }
+          },
+          "reviewThreads": {
+            "nodes": [
+              {
+                "comments": {
+                  "nodes": [
+                    {
+                      "author": {
+                        "__typename": "Bot",
+                        "login": "bot-d"
+                      },
+                      "createdAt": "2026-08-11T17:19:52Z"
+                    },
+                    {
+                      "author": {
+                        "__typename": "User",
+                        "login": "user-2"
+                      },
+                      "createdAt": "2026-08-11T21:00:27Z"
+                    }
+                  ],
+                  "pageInfo": {
+                    "endCursor": "Y3Vyc29yOnYyOpK0MjAyNi0wOC0xMVQyMTowMDoyN1rO4DarxQ==",
+                    "hasNextPage": false
+                  }
+                },
+                "id": "PRRT_kwDOIPOpKM6YUJZC",
+                "isOutdated": true,
+                "isResolved": true
+              },
+              {
+                "comments": {
+                  "nodes": [
+                    {
+                      "author": {
+                        "__typename": "Bot",
+                        "login": "bot-d"
+                      },
+                      "createdAt": "2026-08-11T17:19:52Z"
+                    },
+                    {
+                      "author": {
+                        "__typename": "User",
+                        "login": "user-2"
+                      },
+                      "createdAt": "2026-08-11T21:00:28Z"
+                    }
+                  ],
+                  "pageInfo": {
+                    "endCursor": "Y3Vyc29yOnYyOpK0MjAyNi0wOC0xMVQyMTowMDoyOFrO4DasVw==",
+                    "hasNextPage": false
+                  }
+                },
+                "id": "PRRT_kwDOIPOpKM6YUJZa",
+                "isOutdated": true,
+                "isResolved": true
+              },
+              {
+                "comments": {
+                  "nodes": [
+                    {
+                      "author": {
+                        "__typename": "User",
+                        "login": "bot-a"
+                      },
+                      "createdAt": "2026-08-11T17:24:45Z"
+                    },
+                    {
+                      "author": {
+                        "__typename": "User",
+                        "login": "user-2"
+                      },
+                      "createdAt": "2026-08-11T21:00:29Z"
+                    }
+                  ],
+                  "pageInfo": {
+                    "endCursor": "Y3Vyc29yOnYyOpK0MjAyNi0wOC0xMVQyMTowMDoyOVrO4DaszQ==",
+                    "hasNextPage": false
+                  }
+                },
+                "id": "PRRT_kwDOIPOpKM6YUP73",
+                "isOutdated": true,
+                "isResolved": true
+              }
+            ],
+            "pageInfo": {
+              "endCursor": "Y3Vyc29yOnYyOpK0MjAyNi0wOC0xMVQxNzoyNDo0NVrOmFD-9w==",
+              "hasNextPage": false
+            }
+          },
+          "reviews": {
+            "nodes": [
+              {
+                "author": {
+                  "__typename": "Bot",
+                  "login": "bot-d"
+                },
+                "body": "",
+                "commit": {
+                  "oid": "7793a4cbb3c5206ec72bcc1422e54383517c4304"
+                },
+                "state": "COMMENTED",
+                "submittedAt": "2026-08-11T17:19:52Z"
+              },
+              {
+                "author": {
+                  "__typename": "User",
+                  "login": "bot-a"
+                },
+                "body": "",
+                "commit": {
+                  "oid": "7793a4cbb3c5206ec72bcc1422e54383517c4304"
+                },
+                "state": "COMMENTED",
+                "submittedAt": "2026-08-11T17:24:35Z"
+              },
+              {
+                "author": {
+                  "__typename": "User",
+                  "login": "bot-a"
+                },
+                "body": "",
+                "commit": {
+                  "oid": "7793a4cbb3c5206ec72bcc1422e54383517c4304"
+                },
+                "state": "COMMENTED",
+                "submittedAt": "2026-08-11T17:24:45Z"
+              },
+              {
+                "author": {
+                  "__typename": "User",
+                  "login": "user-2"
+                },
+                "body": "",
+                "commit": {
+                  "oid": "ce57e1ef44a5f7a3ae6d439b144d08daecf4ac5a"
+                },
+                "state": "COMMENTED",
+                "submittedAt": "2026-08-11T21:00:27Z"
+              },
+              {
+                "author": {
+                  "__typename": "User",
+                  "login": "user-2"
+                },
+                "body": "",
+                "commit": {
+                  "oid": "ce57e1ef44a5f7a3ae6d439b144d08daecf4ac5a"
+                },
+                "state": "COMMENTED",
+                "submittedAt": "2026-08-11T21:00:28Z"
+              },
+              {
+                "author": {
+                  "__typename": "User",
+                  "login": "user-2"
+                },
+                "body": "",
+                "commit": {
+                  "oid": "ce57e1ef44a5f7a3ae6d439b144d08daecf4ac5a"
+                },
+                "state": "COMMENTED",
+                "submittedAt": "2026-08-11T21:00:29Z"
+              }
+            ],
+            "pageInfo": {
+              "endCursor": "Y3Vyc29yOnYyOpO0MjAyNi0wOC0xMVQyMTowMDoyOVq0MjAyNi0wOC0xMVQyMTowMDoyOVrPAAAAASSzhHU=",
+              "hasNextPage": false
+            }
+          },
+          "timelineItems": {
+            "nodes": [],
+            "pageInfo": {
+              "endCursor": null,
+              "hasNextPage": false
+            }
+          },
+          "title": "PR 3128",
+          "updatedAt": "2026-10-08T17:16:29Z",
+          "url": "https://github.com/acme/web/pull/3128"
+        },
+        {
+          "author": {
+            "__typename": "User",
+            "login": "user-2"
+          },
+          "baseRefName": "main",
+          "comments": {
+            "nodes": [
+              {
+                "author": {
+                  "__typename": "Bot",
+                  "login": "bot-e"
+                },
+                "createdAt": "2026-08-11T17:28:21Z"
+              },
+              {
+                "author": {
+                  "__typename": "User",
+                  "login": "me-login"
+                },
+                "createdAt": "2026-10-08T17:16:23Z"
+              }
+            ],
+            "pageInfo": {
+              "endCursor": "Y3Vyc29yOnYyOpHPAAAAAWmD5Cs=",
+              "hasNextPage": false
+            }
+          },
+          "commits": {
+            "nodes": [
+              {
+                "commit": {
+                  "committedDate": "2026-08-11T17:13:33Z",
+                  "oid": "474663614e54239fe0b123b7bb3f9d2e974ca8a9",
+                  "parents": {
+                    "totalCount": 1
+                  }
+                }
+              },
+              {
+                "commit": {
+                  "committedDate": "2026-08-11T20:56:50Z",
+                  "oid": "4bba16e7682d4c1e5d92bf2651bbd7285ffa2edc",
+                  "parents": {
+                    "totalCount": 1
+                  }
+                }
+              }
+            ],
+            "pageInfo": {
+              "endCursor": "Mg",
+              "hasNextPage": false
+            }
+          },
+          "createdAt": "2026-08-11T17:14:49Z",
+          "headRefOid": "4bba16e7682d4c1e5d92bf2651bbd7285ffa2edc",
+          "id": "PR_kwDOIPOpKM79o6UG",
+          "isDraft": false,
+          "isInMergeQueue": false,
+          "lastCommit": {
+            "nodes": [
+              {
+                "commit": {
+                  "statusCheckRollup": {
+                    "state": "SUCCESS"
+                  }
+                }
+              }
+            ]
+          },
+          "mergeStateStatus": "DIRTY",
+          "number": 3127,
+          "reviewDecision": "REVIEW_REQUIRED",
+          "reviewRequests": {
+            "nodes": [
+              {
+                "requestedReviewer": {
+                  "__typename": "Team",
+                  "organization": {
+                    "login": "acme"
+                  },
+                  "slug": "b2b-dr-mario"
+                }
+              }
+            ],
+            "pageInfo": {
+              "endCursor": "Y3Vyc29yOnYyOpHO0F8Yqg==",
+              "hasNextPage": false
+            }
+          },
+          "reviewThreads": {
+            "nodes": [
+              {
+                "comments": {
+                  "nodes": [
+                    {
+                      "author": {
+                        "__typename": "Bot",
+                        "login": "bot-d"
+                      },
+                      "createdAt": "2026-08-11T17:20:12Z"
+                    },
+                    {
+                      "author": {
+                        "__typename": "User",
+                        "login": "user-2"
+                      },
+                      "createdAt": "2026-08-11T20:59:49Z"
+                    }
+                  ],
+                  "pageInfo": {
+                    "endCursor": "Y3Vyc29yOnYyOpK0MjAyNi0wOC0xMVQyMDo1OTo0OVrO4DabzA==",
+                    "hasNextPage": false
+                  }
+                },
+                "id": "PRRT_kwDOIPOpKM6YUJul",
+                "isOutdated": true,
+                "isResolved": true
+              },
+              {
+                "comments": {
+                  "nodes": [
+                    {
+                      "author": {
+                        "__typename": "Bot",
+                        "login": "bot-d"
+                      },
+                      "createdAt": "2026-08-11T17:20:12Z"
+                    },
+                    {
+                      "author": {
+                        "__typename": "User",
+                        "login": "user-2"
+                      },
+                      "createdAt": "2026-08-11T20:59:50Z"
+                    }
+                  ],
+                  "pageInfo": {
+                    "endCursor": "Y3Vyc29yOnYyOpK0MjAyNi0wOC0xMVQyMDo1OTo1MFrO4DacSw==",
+                    "hasNextPage": false
+                  }
+                },
+                "id": "PRRT_kwDOIPOpKM6YUJu_",
+                "isOutdated": true,
+                "isResolved": true
+              },
+              {
+                "comments": {
+                  "nodes": [
+                    {
+                      "author": {
+                        "__typename": "Bot",
+                        "login": "bot-d"
+                      },
+                      "createdAt": "2026-08-11T17:20:12Z"
+                    },
+                    {
+                      "author": {
+                        "__typename": "User",
+                        "login": "user-2"
+                      },
+                      "createdAt": "2026-08-11T20:59:51Z"
+                    }
+                  ],
+                  "pageInfo": {
+                    "endCursor": "Y3Vyc29yOnYyOpK0MjAyNi0wOC0xMVQyMDo1OTo1MVrO4DacrQ==",
+                    "hasNextPage": false
+                  }
+                },
+                "id": "PRRT_kwDOIPOpKM6YUJvO",
+                "isOutdated": true,
+                "isResolved": true
+              },
+              {
+                "comments": {
+                  "nodes": [
+                    {
+                      "author": {
+                        "__typename": "User",
+                        "login": "bot-a"
+                      },
+                      "createdAt": "2026-08-11T17:21:52Z"
+                    },
+                    {
+                      "author": {
+                        "__typename": "User",
+                        "login": "user-2"
+                      },
+                      "createdAt": "2026-08-11T20:59:52Z"
+                    }
+                  ],
+                  "pageInfo": {
+                    "endCursor": "Y3Vyc29yOnYyOpK0MjAyNi0wOC0xMVQyMDo1OTo1MlrO4DadIA==",
+                    "hasNextPage": false
+                  }
+                },
+                "id": "PRRT_kwDOIPOpKM6YUL_7",
+                "isOutdated": true,
+                "isResolved": true
+              },
+              {
+                "comments": {
+                  "nodes": [
+                    {
+                      "author": {
+                        "__typename": "User",
+                        "login": "bot-a"
+                      },
+                      "createdAt": "2026-08-11T17:21:54Z"
+                    },
+                    {
+                      "author": {
+                        "__typename": "User",
+                        "login": "user-2"
+                      },
+                      "createdAt": "2026-08-11T21:00:07Z"
+                    }
+                  ],
+                  "pageInfo": {
+                    "endCursor": "Y3Vyc29yOnYyOpK0MjAyNi0wOC0xMVQyMTowMDowN1rO4DaiwA==",
+                    "hasNextPage": false
+                  }
+                },
+                "id": "PRRT_kwDOIPOpKM6YUMDX",
+                "isOutdated": true,
+                "isResolved": true
+              },
+              {
+                "comments": {
+                  "nodes": [
+                    {
+                      "author": {
+                        "__typename": "User",
+                        "login": "bot-a"
+                      },
+                      "createdAt": "2026-08-11T17:21:57Z"
+                    },
+                    {
+                      "author": {
+                        "__typename": "User",
+                        "login": "user-2"
+                      },
+                      "createdAt": "2026-08-11T21:00:08Z"
+                    }
+                  ],
+                  "pageInfo": {
+                    "endCursor": "Y3Vyc29yOnYyOpK0MjAyNi0wOC0xMVQyMTowMDowOFrO4DajXA==",
+                    "hasNextPage": false
+                  }
+                },
+                "id": "PRRT_kwDOIPOpKM6YUMHL",
+                "isOutdated": true,
+                "isResolved": true
+              }
+            ],
+            "pageInfo": {
+              "endCursor": "Y3Vyc29yOnYyOpK0MjAyNi0wOC0xMVQxNzoyMTo1N1rOmFDByw==",
+              "hasNextPage": false
+            }
+          },
+          "reviews": {
+            "nodes": [
+              {
+                "author": {
+                  "__typename": "Bot",
+                  "login": "bot-d"
+                },
+                "body": "",
+                "commit": {
+                  "oid": "474663614e54239fe0b123b7bb3f9d2e974ca8a9"
+                },
+                "state": "COMMENTED",
+                "submittedAt": "2026-08-11T17:20:13Z"
+              },
+              {
+                "author": {
+                  "__typename": "User",
+                  "login": "bot-a"
+                },
+                "body": "",
+                "commit": {
+                  "oid": "474663614e54239fe0b123b7bb3f9d2e974ca8a9"
+                },
+                "state": "COMMENTED",
+                "submittedAt": "2026-08-11T17:21:31Z"
+              },
+              {
+                "author": {
+                  "__typename": "User",
+                  "login": "bot-a"
+                },
+                "body": "",
+                "commit": {
+                  "oid": "474663614e54239fe0b123b7bb3f9d2e974ca8a9"
+                },
+                "state": "COMMENTED",
+                "submittedAt": "2026-08-11T17:21:52Z"
+              },
+              {
+                "author": {
+                  "__typename": "User",
+                  "login": "bot-a"
+                },
+                "body": "",
+                "commit": {
+                  "oid": "474663614e54239fe0b123b7bb3f9d2e974ca8a9"
+                },
+                "state": "COMMENTED",
+                "submittedAt": "2026-08-11T17:21:54Z"
+              },
+              {
+                "author": {
+                  "__typename": "User",
+                  "login": "bot-a"
+                },
+                "body": "",
+                "commit": {
+                  "oid": "474663614e54239fe0b123b7bb3f9d2e974ca8a9"
+                },
+                "state": "COMMENTED",
+                "submittedAt": "2026-08-11T17:21:57Z"
+              },
+              {
+                "author": {
+                  "__typename": "User",
+                  "login": "user-2"
+                },
+                "body": "",
+                "commit": {
+                  "oid": "4bba16e7682d4c1e5d92bf2651bbd7285ffa2edc"
+                },
+                "state": "COMMENTED",
+                "submittedAt": "2026-08-11T20:59:49Z"
+              },
+              {
+                "author": {
+                  "__typename": "User",
+                  "login": "user-2"
+                },
+                "body": "",
+                "commit": {
+                  "oid": "4bba16e7682d4c1e5d92bf2651bbd7285ffa2edc"
+                },
+                "state": "COMMENTED",
+                "submittedAt": "2026-08-11T20:59:50Z"
+              },
+              {
+                "author": {
+                  "__typename": "User",
+                  "login": "user-2"
+                },
+                "body": "",
+                "commit": {
+                  "oid": "4bba16e7682d4c1e5d92bf2651bbd7285ffa2edc"
+                },
+                "state": "COMMENTED",
+                "submittedAt": "2026-08-11T20:59:51Z"
+              },
+              {
+                "author": {
+                  "__typename": "User",
+                  "login": "user-2"
+                },
+                "body": "",
+                "commit": {
+                  "oid": "4bba16e7682d4c1e5d92bf2651bbd7285ffa2edc"
+                },
+                "state": "COMMENTED",
+                "submittedAt": "2026-08-11T20:59:52Z"
+              },
+              {
+                "author": {
+                  "__typename": "User",
+                  "login": "user-2"
+                },
+                "body": "",
+                "commit": {
+                  "oid": "4bba16e7682d4c1e5d92bf2651bbd7285ffa2edc"
+                },
+                "state": "COMMENTED",
+                "submittedAt": "2026-08-11T21:00:07Z"
+              },
+              {
+                "author": {
+                  "__typename": "User",
+                  "login": "user-2"
+                },
+                "body": "",
+                "commit": {
+                  "oid": "4bba16e7682d4c1e5d92bf2651bbd7285ffa2edc"
+                },
+                "state": "COMMENTED",
+                "submittedAt": "2026-08-11T21:00:08Z"
+              }
+            ],
+            "pageInfo": {
+              "endCursor": "Y3Vyc29yOnYyOpO0MjAyNi0wOC0xMVQyMTowMDowOFq0MjAyNi0wOC0xMVQyMTowMDowOFrPAAAAASSzedo=",
+              "hasNextPage": false
+            }
+          },
+          "timelineItems": {
+            "nodes": [],
+            "pageInfo": {
+              "endCursor": null,
+              "hasNextPage": false
+            }
+          },
+          "title": "PR 3127",
+          "updatedAt": "2026-10-08T17:16:24Z",
+          "url": "https://github.com/acme/web/pull/3127"
+        },
+        {
+          "author": {
+            "__typename": "User",
+            "login": "bot-a"
+          },
+          "baseRefName": "main",
+          "comments": {
+            "nodes": [
+              {
+                "author": {
+                  "__typename": "User",
+                  "login": "bot-a"
+                },
+                "createdAt": "2026-03-05T18:58:49Z"
+              },
+              {
+                "author": {
+                  "__typename": "Bot",
+                  "login": "bot-e"
+                },
+                "createdAt": "2026-03-05T19:17:18Z"
+              }
+            ],
+            "pageInfo": {
+              "endCursor": "Y3Vyc29yOnYyOpHO7tg9DA==",
+              "hasNextPage": false
+            }
+          },
+          "commits": {
+            "nodes": [
+              {
+                "commit": {
+                  "committedDate": "2026-03-05T18:55:15Z",
+                  "oid": "74518e1430cd9b89e6db1f0bd01dae6ce1019af9",
+                  "parents": {
+                    "totalCount": 1
+                  }
+                }
+              },
+              {
+                "commit": {
+                  "committedDate": "2026-03-05T19:04:21Z",
+                  "oid": "c324d91b43d4d7fedec43dd78aaa7807d67ba2b2",
+                  "parents": {
+                    "totalCount": 1
+                  }
+                }
+              }
+            ],
+            "pageInfo": {
+              "endCursor": "Mg",
+              "hasNextPage": false
+            }
+          },
+          "createdAt": "2026-03-05T18:55:16Z",
+          "headRefOid": "c324d91b43d4d7fedec43dd78aaa7807d67ba2b2",
+          "id": "PR_kwDOIPOpKM7ISxUR",
+          "isDraft": false,
+          "isInMergeQueue": false,
+          "lastCommit": {
+            "nodes": [
+              {
+                "commit": {
+                  "statusCheckRollup": {
+                    "state": "FAILURE"
+                  }
+                }
+              }
+            ]
+          },
+          "mergeStateStatus": "DIRTY",
+          "number": 2460,
+          "reviewDecision": "CHANGES_REQUESTED",
+          "reviewRequests": {
+            "nodes": [],
+            "pageInfo": {
+              "endCursor": null,
+              "hasNextPage": false
+            }
+          },
+          "reviewThreads": {
+            "nodes": [
+              {
+                "comments": {
+                  "nodes": [
+                    {
+                      "author": {
+                        "__typename": "Bot",
+                        "login": "bot-d"
+                      },
+                      "createdAt": "2026-03-05T23:39:06Z"
+                    },
+                    {
+                      "author": {
+                        "__typename": "User",
+                        "login": "me-login"
+                      },
+                      "createdAt": "2026-03-10T17:12:59Z"
+                    },
+                    {
+                      "author": {
+                        "__typename": "User",
+                        "login": "bot-a"
+                      },
+                      "createdAt": "2026-03-10T17:15:37Z"
+                    }
+                  ],
+                  "pageInfo": {
+                    "endCursor": "Y3Vyc29yOnYyOpK0MjAyNi0wMy0xMFQxNzoxNTozN1rOraS-og==",
+                    "hasNextPage": false
+                  }
+                },
+                "id": "PRRT_kwDOIPOpKM5ydm5D",
+                "isOutdated": false,
+                "isResolved": false
+              }
+            ],
+            "pageInfo": {
+              "endCursor": "Y3Vyc29yOnYyOpK0MjAyNi0wMy0wNVQyMzozOTowNlrOcnZuQw==",
+              "hasNextPage": false
+            }
+          },
+          "reviews": {
+            "nodes": [
+              {
+                "author": {
+                  "__typename": "Bot",
+                  "login": "bot-d"
+                },
+                "body": "",
+                "commit": {
+                  "oid": "c324d91b43d4d7fedec43dd78aaa7807d67ba2b2"
+                },
+                "state": "COMMENTED",
+                "submittedAt": "2026-03-05T23:39:06Z"
+              },
+              {
+                "author": {
+                  "__typename": "User",
+                  "login": "me-login"
+                },
+                "body": "",
+                "commit": {
+                  "oid": "c324d91b43d4d7fedec43dd78aaa7807d67ba2b2"
+                },
+                "state": "CHANGES_REQUESTED",
+                "submittedAt": "2026-03-10T17:13:03Z"
+              },
+              {
+                "author": {
+                  "__typename": "User",
+                  "login": "bot-a"
+                },
+                "body": "",
+                "commit": {
+                  "oid": "c324d91b43d4d7fedec43dd78aaa7807d67ba2b2"
+                },
+                "state": "COMMENTED",
+                "submittedAt": "2026-03-10T17:15:37Z"
+              }
+            ],
+            "pageInfo": {
+              "endCursor": "Y3Vyc29yOnYyOpO0MjAyNi0wMy0xMFQxNzoxNTozN1q0MjAyNi0wMy0xMFQxNzoxNTozN1rO6eSopg==",
+              "hasNextPage": false
+            }
+          },
+          "timelineItems": {
+            "nodes": [],
+            "pageInfo": {
+              "endCursor": null,
+              "hasNextPage": false
+            }
+          },
+          "title": "PR 2460",
+          "updatedAt": "2026-03-10T17:15:37Z",
+          "url": "https://github.com/acme/web/pull/2460"
+        },
+        {
+          "author": {
+            "__typename": "User",
+            "login": "bot-a"
+          },
+          "baseRefName": "main",
+          "comments": {
+            "nodes": [
+              {
+                "author": {
+                  "__typename": "Bot",
+                  "login": "bot-e"
+                },
+                "createdAt": "2026-02-19T17:59:06Z"
+              },
+              {
+                "author": {
+                  "__typename": "User",
+                  "login": "bot-a"
+                },
+                "createdAt": "2026-02-19T17:59:12Z"
+              },
+              {
+                "author": {
+                  "__typename": "User",
+                  "login": "user-4"
+                },
+                "createdAt": "2026-02-25T16:04:04Z"
+              },
+              {
+                "author": {
+                  "__typename": "User",
+                  "login": "bot-a"
+                },
+                "createdAt": "2026-02-25T16:09:33Z"
+              }
+            ],
+            "pageInfo": {
+              "endCursor": "Y3Vyc29yOnYyOpHO7A5NLg==",
+              "hasNextPage": false
+            }
+          },
+          "commits": {
+            "nodes": [
+              {
+                "commit": {
+                  "committedDate": "2026-02-19T17:55:07Z",
+                  "oid": "1a971cad08b2821dfbfa39c9cd3d0775bfc74357",
+                  "parents": {
+                    "totalCount": 1
+                  }
+                }
+              },
+              {
+                "commit": {
+                  "committedDate": "2026-02-25T16:17:14Z",
+                  "oid": "5d1099398091139400030f10274eb805062db844",
+                  "parents": {
+                    "totalCount": 1
+                  }
+                }
+              }
+            ],
+            "pageInfo": {
+              "endCursor": "Mg",
+              "hasNextPage": false
+            }
+          },
+          "createdAt": "2026-02-19T17:55:08Z",
+          "headRefOid": "5d1099398091139400030f10274eb805062db844",
+          "id": "PR_kwDOIPOpKM7E8j-k",
+          "isDraft": true,
+          "isInMergeQueue": false,
+          "lastCommit": {
+            "nodes": [
+              {
+                "commit": {
+                  "statusCheckRollup": {
+                    "state": "SUCCESS"
+                  }
+                }
+              }
+            ]
+          },
+          "mergeStateStatus": "DIRTY",
+          "number": 2426,
+          "reviewDecision": "REVIEW_REQUIRED",
+          "reviewRequests": {
+            "nodes": [],
+            "pageInfo": {
+              "endCursor": null,
+              "hasNextPage": false
+            }
+          },
+          "reviewThreads": {
+            "nodes": [],
+            "pageInfo": {
+              "endCursor": null,
+              "hasNextPage": false
+            }
+          },
+          "reviews": {
+            "nodes": [],
+            "pageInfo": {
+              "endCursor": null,
+              "hasNextPage": false
+            }
+          },
+          "timelineItems": {
+            "nodes": [],
+            "pageInfo": {
+              "endCursor": null,
+              "hasNextPage": false
+            }
+          },
+          "title": "PR 2426",
+          "updatedAt": "2026-02-25T16:27:35Z",
+          "url": "https://github.com/acme/web/pull/2426"
+        }
+      ],
+      "pageInfo": {
+        "endCursor": "Y3Vyc29yOjM1",
+        "hasNextPage": false
+      }
+    }
+  }
+}

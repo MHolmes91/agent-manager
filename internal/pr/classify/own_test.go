@@ -78,7 +78,7 @@ func TestOwn_TopLevelOlderThanMyCommitIsReplied(t *testing.T) {
 func TestOwn_BotOnlyIsReplyBot(t *testing.T) {
 	pr := dt.PR("o/r", 1, dt.Author("me", "User"),
 		dt.IssueCommentBy("bot-a", "User", h(1)),
-		dt.ThreadBy(false, false, dt.CommentBy("codecov", "Bot", h(2))))
+		dt.ThreadBy(false, false, dt.CommentBy("bot-e", "Bot", h(2))))
 	it := wantOne(t, Own([]domain.PR{pr}, testRules), ReplyBot, 2)
 	if it.BotResponses != 2 || it.HumanResponses != 0 || !it.OldestUnreplied.Equal(h(1)) {
 		t.Fatalf("counts = %d/%d oldest %v", it.HumanResponses, it.BotResponses, it.OldestUnreplied)
@@ -247,8 +247,8 @@ func TestOwn_ApprovedNonApproverTopLevelUnrepliedIsReplyHuman(t *testing.T) {
 
 func TestOwn_ApprovedBotOnlyResponsesDoNotBlock(t *testing.T) {
 	pr := mine(1, dt.ReviewBy("dev", "User", "APPROVED", h(1), "a", ""),
-		dt.ThreadBy(false, false, dt.CommentBy("codecov", "Bot", h(2))),
-		dt.ReviewBy("copilot-pull-request-reviewer", "Bot", "COMMENTED", h(3), "a", "suggestions"),
+		dt.ThreadBy(false, false, dt.CommentBy("bot-e", "Bot", h(2))),
+		dt.ReviewBy("bot-d", "Bot", "COMMENTED", h(3), "a", "suggestions"),
 		dt.IssueCommentBy("bot-a", "User", h(4)))
 	it := wantOne(t, Own([]domain.PR{pr}, testRules), Approved, 4)
 	if it.BotResponses != 0 {
@@ -301,7 +301,7 @@ func TestOwn_HumanChangesRequestedBlocksApproval(t *testing.T) {
 		dt.ReviewBy("carol", "User", "CHANGES_REQUESTED", h(2), "a", ""))
 	wantOne(t, Own([]domain.PR{quietBody}, testRules), Replied, 5)
 	botBlock := mine(3, dt.ReviewBy("dev", "User", "APPROVED", h(1), "a", ""),
-		dt.ReviewBy("codecov", "Bot", "CHANGES_REQUESTED", h(2), "a", ""))
+		dt.ReviewBy("bot-e", "Bot", "CHANGES_REQUESTED", h(2), "a", ""))
 	wantOne(t, Own([]domain.PR{botBlock}, testRules), Approved, 4)
 }
 
@@ -334,7 +334,7 @@ func TestOwn_PendingAndZeroTimeReviewsIgnoredForApproval(t *testing.T) {
 
 func TestOwn_BotApprovalIsNotHumanApproved(t *testing.T) {
 	for _, by := range []dt.Opt{
-		dt.ReviewBy("copilot-pull-request-reviewer", "Bot", "APPROVED", h(1), "a", ""),
+		dt.ReviewBy("bot-d", "Bot", "APPROVED", h(1), "a", ""),
 		dt.ReviewBy("bot-a", "User", "APPROVED", h(1), "a", ""),
 		dt.ReviewBy("me", "User", "APPROVED", h(1), "a", ""),
 	} {

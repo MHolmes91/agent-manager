@@ -1,0 +1,169 @@
+{
+  "data": {
+    "repository": {
+      "defaultBranchRef": {
+        "name": "main"
+      },
+      "mergeCommitAllowed": true,
+      "mergeQueue": null,
+      "rebaseMergeAllowed": true,
+      "squashMergeAllowed": true,
+      "viewerDefaultMergeMethod": "SQUASH"
+    },
+    "search": {
+      "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+      },
+      "nodes": [
+        {
+          "id": "PR_checks_7",
+          "number": 7,
+          "title": "Checks fixture",
+          "url": "https://github.com/acme/web/pull/7",
+          "isDraft": false,
+          "createdAt": "2026-01-02T08:00:00Z",
+          "updatedAt": "2026-01-03T08:00:00Z",
+          "headRefOid": "abc1234def5678",
+          "baseRefName": "main",
+          "reviewDecision": null,
+          "mergeStateStatus": "BLOCKED",
+          "isInMergeQueue": false,
+          "author": {
+            "__typename": "User",
+            "login": "me"
+          },
+          "lastCommit": {
+            "nodes": [
+              {
+                "commit": {
+                  "statusCheckRollup": {
+                    "state": "FAILURE",
+                    "contexts": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": [
+                        {
+                          "__typename": "CheckRun",
+                          "name": "build",
+                          "conclusion": "FAILURE",
+                          "status": "COMPLETED",
+                          "checkSuite": {
+                            "workflowRun": {
+                              "databaseId": 101
+                            }
+                          }
+                        },
+                        {
+                          "__typename": "CheckRun",
+                          "name": "test",
+                          "conclusion": "FAILURE",
+                          "status": "COMPLETED",
+                          "checkSuite": {
+                            "workflowRun": {
+                              "databaseId": 101
+                            }
+                          }
+                        },
+                        {
+                          "__typename": "CheckRun",
+                          "name": "e2e",
+                          "conclusion": "TIMED_OUT",
+                          "status": "COMPLETED",
+                          "checkSuite": {
+                            "workflowRun": {
+                              "databaseId": 102
+                            }
+                          }
+                        },
+                        {
+                          "__typename": "CheckRun",
+                          "name": "IaC scan",
+                          "conclusion": "FAILURE",
+                          "status": "COMPLETED",
+                          "checkSuite": {
+                            "workflowRun": null
+                          }
+                        },
+                        {
+                          "__typename": "StatusContext",
+                          "context": "ci/legacy",
+                          "state": "ERROR"
+                        },
+                        {
+                          "__typename": "CheckRun",
+                          "name": "lint",
+                          "conclusion": "SUCCESS",
+                          "status": "COMPLETED",
+                          "checkSuite": {
+                            "workflowRun": {
+                              "databaseId": 103
+                            }
+                          }
+                        },
+                        {
+                          "__typename": "CheckRun",
+                          "name": "deploy-preview",
+                          "conclusion": null,
+                          "status": "IN_PROGRESS",
+                          "checkSuite": {
+                            "workflowRun": {
+                              "databaseId": 104
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "reviewRequests": {
+            "pageInfo": {
+              "hasNextPage": false,
+              "endCursor": null
+            },
+            "nodes": []
+          },
+          "reviews": {
+            "pageInfo": {
+              "hasNextPage": false,
+              "endCursor": null
+            },
+            "nodes": []
+          },
+          "comments": {
+            "pageInfo": {
+              "hasNextPage": false,
+              "endCursor": null
+            },
+            "nodes": []
+          },
+          "reviewThreads": {
+            "pageInfo": {
+              "hasNextPage": false,
+              "endCursor": null
+            },
+            "nodes": []
+          },
+          "commits": {
+            "pageInfo": {
+              "hasNextPage": false,
+              "endCursor": null
+            },
+            "nodes": []
+          },
+          "timelineItems": {
+            "pageInfo": {
+              "hasNextPage": false,
+              "endCursor": null
+            },
+            "nodes": []
+          }
+        }
+      ]
+    }
+  }
+}

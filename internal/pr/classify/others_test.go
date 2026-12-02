@@ -12,7 +12,7 @@ var base = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 
 func h(n int) time.Time { return base.Add(time.Duration(n) * time.Hour) }
 
-var testRules = Rules{Login: "me", Teams: []string{"calm/web"}, Bots: []string{"bot-a"}}
+var testRules = Rules{Login: "me", Teams: []string{"acme/web"}, Bots: []string{"bot-a"}}
 
 func numbers(items []Item) []int {
 	out := make([]int, len(items))
@@ -60,13 +60,13 @@ func TestOthers_NewDirectRank5(t *testing.T) {
 }
 
 func TestOthers_NewTeamRank6(t *testing.T) {
-	wantOne(t, Others([]domain.PR{dt.PR("o/r", 1, dt.RequestTeam("calm", "web"))}, testRules), NewTeam, 6)
+	wantOne(t, Others([]domain.PR{dt.PR("o/r", 1, dt.RequestTeam("acme", "web"))}, testRules), NewTeam, 6)
 }
 
 func TestOthers_NoRequestsRank6TeamFirst(t *testing.T) {
 	prs := []domain.PR{
 		dt.PR("o/r", 1, dt.CreatedAt(h(1))),
-		dt.PR("o/r", 2, dt.CreatedAt(h(2)), dt.RequestTeam("calm", "web")),
+		dt.PR("o/r", 2, dt.CreatedAt(h(2)), dt.RequestTeam("acme", "web")),
 	}
 	items := Others(prs, testRules)
 	wantOrder(t, items, 2, 1)
@@ -82,7 +82,7 @@ func TestOthers_NewSeenRank7(t *testing.T) {
 		dt.PR("o/r", 1, dt.ReviewBy("dev", "User", "COMMENTED", h(1), "a", "")),
 		dt.PR("o/r", 2, dt.IssueCommentBy("bot-a", "User", h(1))),
 		dt.PR("o/r", 3, dt.IssueCommentBy("author", "User", h(1))),
-		dt.PR("o/r", 4, dt.IssueCommentBy("codecov", "Bot", h(1))),
+		dt.PR("o/r", 4, dt.IssueCommentBy("bot-e", "Bot", h(1))),
 	}
 	items := Others(prs, testRules)
 	got := map[int]int{}
@@ -103,8 +103,8 @@ func TestOthers_NewSeenRank7(t *testing.T) {
 func TestOthers_RequestedOnlyToOthersHidden(t *testing.T) {
 	prs := []domain.PR{
 		dt.PR("o/r", 1, dt.RequestUser("other")),
-		dt.PR("o/r", 2, dt.RequestTeam("calm", "mobile")),
-		dt.PR("o/r", 3, dt.RequestUser("other"), dt.RequestTeam("calm", "mobile")),
+		dt.PR("o/r", 2, dt.RequestTeam("acme", "mobile")),
+		dt.PR("o/r", 3, dt.RequestUser("other"), dt.RequestTeam("acme", "mobile")),
 	}
 	if items := Others(prs, testRules); len(items) != 0 {
 		t.Fatalf("got %v, want none", numbers(items))
@@ -146,7 +146,7 @@ func TestOthers_AwaitingBotOnlyRank2(t *testing.T) {
 		dt.CommitAt("a", h(0), 1),
 		dt.ReviewBy("me", "User", "CHANGES_REQUESTED", h(1), "a", ""),
 		dt.IssueCommentBy("bot-a", "User", h(2)),
-		dt.IssueCommentBy("codecov", "Bot", h(3)),
+		dt.IssueCommentBy("bot-e", "Bot", h(3)),
 	)
 	it := wantOne(t, Others([]domain.PR{pr}, testRules), AwaitingBot, 2)
 	if it.BotResponses != 2 || it.HumanResponses != 0 || it.NewCommits != 0 {
@@ -334,7 +334,7 @@ func TestOthers_OutdatedThreadReplyCounts(t *testing.T) {
 
 func TestOthers_BotAuthoredSortsAfterHumanInRank(t *testing.T) {
 	prs := []domain.PR{
-		dt.PR("o/r", 1, dt.Author("calm-renovate", "Bot"), dt.CreatedAt(h(1)), dt.RequestUser("me")),
+		dt.PR("o/r", 1, dt.Author("bot-c", "Bot"), dt.CreatedAt(h(1)), dt.RequestUser("me")),
 		dt.PR("o/r", 2, dt.CreatedAt(h(5)), dt.RequestUser("me")),
 		dt.PR("o/r", 3, dt.Author("bot-a", "User"), dt.CreatedAt(h(0)), dt.RequestUser("me")),
 	}
@@ -394,7 +394,7 @@ func TestOthers_GhostAuthorNoPanic(t *testing.T) {
 func TestOthers_PendingReviewByMeIsNotATouch(t *testing.T) {
 	prs := []domain.PR{
 		dt.PR("o/r", 1, dt.RequestUser("me"), dt.ReviewBy("me", "User", "PENDING", time.Time{}, "a", "")),
-		dt.PR("o/r", 2, dt.RequestTeam("calm", "web"), dt.ReviewBy("me", "User", "PENDING", h(2), "a", "")),
+		dt.PR("o/r", 2, dt.RequestTeam("acme", "web"), dt.ReviewBy("me", "User", "PENDING", h(2), "a", "")),
 		dt.PR("o/r", 3, dt.RequestUser("me"), dt.ReviewBy("me", "User", "COMMENTED", time.Time{}, "a", "")),
 	}
 	items := Others(prs, testRules)
@@ -409,7 +409,7 @@ func TestOthers_PendingReviewByMeIsNotATouch(t *testing.T) {
 
 func TestOthers_ApprovedNewLandsRank9(t *testing.T) {
 	byReview := dt.PR("o/r", 1, dt.RequestUser("me"), dt.ReviewBy("dev", "User", "APPROVED", h(1), "a", ""))
-	byDecision := dt.PR("o/r", 2, dt.RequestTeam("calm", "web"))
+	byDecision := dt.PR("o/r", 2, dt.RequestTeam("acme", "web"))
 	byDecision.ReviewDecision = "APPROVED"
 	for _, pr := range []domain.PR{byReview, byDecision} {
 		it := wantOne(t, Others([]domain.PR{pr}, testRules), Approved, 9)
@@ -454,7 +454,7 @@ func TestOthers_ApprovedSortsOldestFirstBotLast(t *testing.T) {
 	approve := dt.ReviewBy("dev", "User", "APPROVED", h(1), "a", "")
 	prs := []domain.PR{
 		dt.PR("o/r", 1, dt.CreatedAt(h(5)), approve),
-		dt.PR("o/r", 2, dt.CreatedAt(h(0)), dt.Author("calm-renovate", "Bot"), approve),
+		dt.PR("o/r", 2, dt.CreatedAt(h(0)), dt.Author("bot-c", "Bot"), approve),
 		dt.PR("o/r", 3, dt.CreatedAt(h(1)), approve),
 		dt.PR("o/r", 4, dt.CreatedAt(h(3)), approve),
 	}
@@ -489,7 +489,7 @@ func TestOthers_QuietNotApprovedWaitsOnAuthor(t *testing.T) {
 }
 
 func TestOthers_BotApprovalAloneNotApproved(t *testing.T) {
-	pr := dt.PR("o/r", 1, dt.ReviewBy("copilot-pull-request-reviewer", "Bot", "APPROVED", h(1), "a", ""),
+	pr := dt.PR("o/r", 1, dt.ReviewBy("bot-d", "Bot", "APPROVED", h(1), "a", ""),
 		dt.ReviewBy("bot-a", "User", "APPROVED", h(1), "a", ""))
 	wantOne(t, Others([]domain.PR{pr}, testRules), NewTeam, 6)
 }
@@ -511,32 +511,32 @@ func TestOthers_ApprovedOutsideCandidateSetHidden(t *testing.T) {
 	}
 }
 
-var showAllRules = Rules{Login: "me", Teams: []string{"calm/web"}, Bots: []string{"bot-a"},
-	ShowAll: map[string]bool{"calm/evexia-web": true}}
+var showAllRules = Rules{Login: "me", Teams: []string{"acme/web"}, Bots: []string{"bot-a"},
+	ShowAll: map[string]bool{"acme/web": true}}
 
 func TestOthers_ShowAllAdmitsOtherTeamRequestedPR(t *testing.T) {
-	pr := dt.PR("calm/evexia-web", 3667, dt.RequestTeam("calm", "ops"))
+	pr := dt.PR("acme/web", 3667, dt.RequestTeam("acme", "ops"))
 	wantOne(t, Others([]domain.PR{pr}, showAllRules), NotRequested, 8)
-	other := dt.PR("calm/evexia-web", 1, dt.RequestUser("carol"), dt.ReviewBy("dev", "User", "COMMENTED", h(1), "a", ""))
+	other := dt.PR("acme/web", 1, dt.RequestUser("carol"), dt.ReviewBy("dev", "User", "COMMENTED", h(1), "a", ""))
 	wantOne(t, Others([]domain.PR{other}, showAllRules), NotRequested, 8)
 }
 
 func TestOthers_ShowAllOffStillHidesIt(t *testing.T) {
-	pr := dt.PR("calm/evexia-web", 3667, dt.RequestTeam("calm", "ops"))
+	pr := dt.PR("acme/web", 3667, dt.RequestTeam("acme", "ops"))
 	if items := Others([]domain.PR{pr}, testRules); len(items) != 0 {
 		t.Fatalf("show_all off: got %v, want none", numbers(items))
 	}
 	elsewhere := showAllRules
-	elsewhere.ShowAll = map[string]bool{"calm/other": true}
+	elsewhere.ShowAll = map[string]bool{"acme/other": true}
 	if items := Others([]domain.PR{pr}, elsewhere); len(items) != 0 {
 		t.Fatalf("show_all on another repo: got %v, want none", numbers(items))
 	}
 }
 
 func TestOthers_ShowAllDoesNotChangeQualifyingPRs(t *testing.T) {
-	repo := "calm/evexia-web"
+	repo := "acme/web"
 	prs := []domain.PR{
-		dt.PR(repo, 1, dt.RequestTeam("calm", "web"), dt.RequestTeam("calm", "ops")),
+		dt.PR(repo, 1, dt.RequestTeam("acme", "web"), dt.RequestTeam("acme", "ops")),
 		dt.PR(repo, 2, dt.RequestUser("me"), dt.RequestUser("carol")),
 		dt.PR(repo, 3),
 		dt.PR(repo, 4, dt.RequestUser("me"), dt.ReviewBy("dev", "User", "COMMENTED", h(1), "a", "")),
@@ -559,7 +559,7 @@ func TestOthers_ShowAllDoesNotChangeQualifyingPRs(t *testing.T) {
 }
 
 func TestOthers_ShowAllLinkedSessionIsStarted(t *testing.T) {
-	items := Others([]domain.PR{dt.PR("calm/evexia-web", 3667, dt.RequestTeam("calm", "ops"))}, showAllRules)
+	items := Others([]domain.PR{dt.PR("acme/web", 3667, dt.RequestTeam("acme", "ops"))}, showAllRules)
 	wantOne(t, items, NotRequested, 8)
 	got := PromoteStarted(items, sessions(map[int]sessionInfo{3667: {true, false}}))
 	wantOne(t, got, Started, 4)
@@ -569,39 +569,39 @@ func TestOthers_ShowAllLinkedSessionIsStarted(t *testing.T) {
 }
 
 func TestOthers_ShowAllApprovedGoesToApproved(t *testing.T) {
-	byReview := dt.PR("calm/evexia-web", 1, dt.RequestTeam("calm", "ops"), dt.ReviewBy("dev", "User", "APPROVED", h(1), "a", ""))
-	byDecision := dt.PR("calm/evexia-web", 2, dt.RequestUser("carol"))
+	byReview := dt.PR("acme/web", 1, dt.RequestTeam("acme", "ops"), dt.ReviewBy("dev", "User", "APPROVED", h(1), "a", ""))
+	byDecision := dt.PR("acme/web", 2, dt.RequestUser("carol"))
 	byDecision.ReviewDecision = "APPROVED"
 	for _, pr := range []domain.PR{byReview, byDecision} {
 		wantOne(t, Others([]domain.PR{pr}, showAllRules), Approved, 9)
 	}
-	blocked := dt.PR("calm/evexia-web", 3, dt.RequestTeam("calm", "ops"),
+	blocked := dt.PR("acme/web", 3, dt.RequestTeam("acme", "ops"),
 		dt.ReviewBy("dev", "User", "APPROVED", h(1), "a", ""),
 		dt.ReviewBy("carol", "User", "CHANGES_REQUESTED", h(2), "a", ""))
 	wantOne(t, Others([]domain.PR{blocked}, showAllRules), NotRequested, 8)
 }
 
 func TestOthers_ShowAllTouchedPRKeepsAwaiting(t *testing.T) {
-	repo := "calm/evexia-web"
-	replied := dt.PR(repo, 1, dt.RequestTeam("calm", "ops"), dt.CommitAt("a", h(0), 1),
+	repo := "acme/web"
+	replied := dt.PR(repo, 1, dt.RequestTeam("acme", "ops"), dt.CommitAt("a", h(0), 1),
 		dt.IssueCommentBy("me", "User", h(1)), dt.IssueCommentBy("dev", "User", h(2)))
 	wantOne(t, Others([]domain.PR{replied}, showAllRules), AwaitingHuman, 1)
-	quiet := dt.PR(repo, 2, dt.RequestTeam("calm", "ops"), dt.CommitAt("a", h(0), 1),
+	quiet := dt.PR(repo, 2, dt.RequestTeam("acme", "ops"), dt.CommitAt("a", h(0), 1),
 		dt.ReviewBy("me", "User", "COMMENTED", h(1), "a", ""))
 	wantOne(t, Others([]domain.PR{quiet}, showAllRules), WaitingOnAuthor, 10)
-	mergeOnly := dt.PR(repo, 3, dt.RequestTeam("calm", "ops"), dt.CommitAt("a", h(0), 1),
+	mergeOnly := dt.PR(repo, 3, dt.RequestTeam("acme", "ops"), dt.CommitAt("a", h(0), 1),
 		dt.ReviewBy("me", "User", "COMMENTED", h(1), "a", ""), dt.CommitAt("m", h(2), 2))
 	wantOne(t, Others([]domain.PR{mergeOnly}, showAllRules), WaitingOnAuthor, 10)
-	approvedByMe := dt.PR(repo, 4, dt.RequestTeam("calm", "ops"), dt.CommitAt("a", h(0), 1),
+	approvedByMe := dt.PR(repo, 4, dt.RequestTeam("acme", "ops"), dt.CommitAt("a", h(0), 1),
 		dt.ReviewBy("me", "User", "APPROVED", h(1), "a", ""))
 	wantOne(t, Others([]domain.PR{approvedByMe}, showAllRules), Approved, 9)
 }
 
 func TestOthers_ShowAllNeverAdmitsDraftOwnOrUnconfigured(t *testing.T) {
 	prs := []domain.PR{
-		dt.PR("calm/evexia-web", 1, dt.Draft(), dt.RequestTeam("calm", "ops")),
-		dt.PR("calm/evexia-web", 2, dt.Author("me", "User"), dt.RequestTeam("calm", "ops")),
-		dt.PR("calm/unlisted", 3, dt.RequestTeam("calm", "ops")),
+		dt.PR("acme/web", 1, dt.Draft(), dt.RequestTeam("acme", "ops")),
+		dt.PR("acme/web", 2, dt.Author("me", "User"), dt.RequestTeam("acme", "ops")),
+		dt.PR("acme/unlisted", 3, dt.RequestTeam("acme", "ops")),
 	}
 	if items := Others(prs, showAllRules); len(items) != 0 {
 		t.Fatalf("got %v, want none", numbers(items))
@@ -609,11 +609,11 @@ func TestOthers_ShowAllNeverAdmitsDraftOwnOrUnconfigured(t *testing.T) {
 }
 
 func TestOthers_NotRequestedSortsOldestFirstBotsLast(t *testing.T) {
-	ops := dt.RequestTeam("calm", "ops")
-	repo := "calm/evexia-web"
+	ops := dt.RequestTeam("acme", "ops")
+	repo := "acme/web"
 	prs := []domain.PR{
 		dt.PR(repo, 1, dt.CreatedAt(h(5)), ops),
-		dt.PR(repo, 2, dt.CreatedAt(h(0)), dt.Author("calm-renovate", "Bot"), ops),
+		dt.PR(repo, 2, dt.CreatedAt(h(0)), dt.Author("bot-c", "Bot"), ops),
 		dt.PR(repo, 3, dt.CreatedAt(h(1)), ops),
 		dt.PR(repo, 4, dt.CreatedAt(h(3)), dt.RequestUser("carol")),
 	}
@@ -627,10 +627,10 @@ func TestOthers_NotRequestedSortsOldestFirstBotsLast(t *testing.T) {
 }
 
 func TestOthers_NotRequestedRankBetweenSeenAndApproved(t *testing.T) {
-	repo := "calm/evexia-web"
+	repo := "acme/web"
 	prs := []domain.PR{
-		dt.PR(repo, 1, dt.CreatedAt(h(0)), dt.RequestTeam("calm", "ops"), dt.ReviewBy("dev", "User", "APPROVED", h(1), "a", "")),
-		dt.PR(repo, 2, dt.CreatedAt(h(1)), dt.RequestTeam("calm", "ops")),
+		dt.PR(repo, 1, dt.CreatedAt(h(0)), dt.RequestTeam("acme", "ops"), dt.ReviewBy("dev", "User", "APPROVED", h(1), "a", "")),
+		dt.PR(repo, 2, dt.CreatedAt(h(1)), dt.RequestTeam("acme", "ops")),
 		dt.PR(repo, 3, dt.CreatedAt(h(2)), dt.RequestUser("me"), dt.IssueCommentBy("dev", "User", h(1))),
 	}
 	items := Others(prs, showAllRules)

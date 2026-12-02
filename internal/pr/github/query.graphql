@@ -1,0 +1,15 @@
+query($q: String!, $owner: String!, $name: String!, $after: String, $repoInfo: Boolean!) {
+  repository(owner: $owner, name: $name) @include(if: $repoInfo) {
+    viewerDefaultMergeMethod
+    mergeCommitAllowed
+    squashMergeAllowed
+    rebaseMergeAllowed
+    mergeQueue { id }
+    defaultBranchRef { name }
+  }
+  search(query: $q, type: ISSUE, first: 25, after: $after) {
+    pageInfo { hasNextPage endCursor }
+    nodes { ...PRFields }
+  }
+  rateLimit { cost }
+}

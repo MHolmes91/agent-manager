@@ -1,0 +1,352 @@
+{
+  "data": {
+    "repository": {
+      "defaultBranchRef": {
+        "name": "main"
+      },
+      "mergeCommitAllowed": true,
+      "mergeQueue": null,
+      "rebaseMergeAllowed": true,
+      "squashMergeAllowed": true,
+      "viewerDefaultMergeMethod": "SQUASH"
+    },
+    "search": {
+      "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+      },
+      "nodes": [
+        {
+          "id": "PR_queued_20",
+          "number": 20,
+          "title": "Queued, checks pending",
+          "url": "https://github.com/acme/web/pull/20",
+          "isDraft": false,
+          "createdAt": "2026-01-02T08:00:00Z",
+          "updatedAt": "2026-01-03T08:00:00Z",
+          "headRefOid": "abc1234def5678",
+          "baseRefName": "main",
+          "reviewDecision": null,
+          "mergeStateStatus": "CLEAN",
+          "isInMergeQueue": true,
+          "author": {
+            "__typename": "User",
+            "login": "me"
+          },
+          "lastCommit": {
+            "nodes": [
+              {
+                "commit": {
+                  "statusCheckRollup": {
+                    "state": "SUCCESS",
+                    "contexts": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "reviewRequests": {
+            "pageInfo": {
+              "hasNextPage": false,
+              "endCursor": null
+            },
+            "nodes": []
+          },
+          "reviews": {
+            "pageInfo": {
+              "hasNextPage": false,
+              "endCursor": null
+            },
+            "nodes": []
+          },
+          "comments": {
+            "pageInfo": {
+              "hasNextPage": false,
+              "endCursor": null
+            },
+            "nodes": []
+          },
+          "reviewThreads": {
+            "pageInfo": {
+              "hasNextPage": false,
+              "endCursor": null
+            },
+            "nodes": []
+          },
+          "commits": {
+            "pageInfo": {
+              "hasNextPage": false,
+              "endCursor": null
+            },
+            "nodes": []
+          },
+          "timelineItems": {
+            "pageInfo": {
+              "hasNextPage": false,
+              "endCursor": null
+            },
+            "nodes": []
+          },
+          "mergeQueueEntry": {
+            "position": 2,
+            "state": "AWAITING_CHECKS",
+            "headCommit": {
+              "statusCheckRollup": {
+                "state": "PENDING"
+              }
+            }
+          }
+        },
+        {
+          "id": "PR_queued_21",
+          "number": 21,
+          "title": "Not queued",
+          "url": "https://github.com/acme/web/pull/21",
+          "isDraft": false,
+          "createdAt": "2026-01-02T08:00:00Z",
+          "updatedAt": "2026-01-03T08:00:00Z",
+          "headRefOid": "abc1234def5678",
+          "baseRefName": "main",
+          "reviewDecision": null,
+          "mergeStateStatus": "CLEAN",
+          "isInMergeQueue": false,
+          "author": {
+            "__typename": "User",
+            "login": "me"
+          },
+          "lastCommit": {
+            "nodes": [
+              {
+                "commit": {
+                  "statusCheckRollup": {
+                    "state": "SUCCESS",
+                    "contexts": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "reviewRequests": {
+            "pageInfo": {
+              "hasNextPage": false,
+              "endCursor": null
+            },
+            "nodes": []
+          },
+          "reviews": {
+            "pageInfo": {
+              "hasNextPage": false,
+              "endCursor": null
+            },
+            "nodes": []
+          },
+          "comments": {
+            "pageInfo": {
+              "hasNextPage": false,
+              "endCursor": null
+            },
+            "nodes": []
+          },
+          "reviewThreads": {
+            "pageInfo": {
+              "hasNextPage": false,
+              "endCursor": null
+            },
+            "nodes": []
+          },
+          "commits": {
+            "pageInfo": {
+              "hasNextPage": false,
+              "endCursor": null
+            },
+            "nodes": []
+          },
+          "timelineItems": {
+            "pageInfo": {
+              "hasNextPage": false,
+              "endCursor": null
+            },
+            "nodes": []
+          },
+          "mergeQueueEntry": null
+        },
+        {
+          "id": "PR_queued_22",
+          "number": 22,
+          "title": "Queued, no head commit yet",
+          "url": "https://github.com/acme/web/pull/22",
+          "isDraft": false,
+          "createdAt": "2026-01-02T08:00:00Z",
+          "updatedAt": "2026-01-03T08:00:00Z",
+          "headRefOid": "abc1234def5678",
+          "baseRefName": "main",
+          "reviewDecision": null,
+          "mergeStateStatus": "CLEAN",
+          "isInMergeQueue": true,
+          "author": {
+            "__typename": "User",
+            "login": "me"
+          },
+          "lastCommit": {
+            "nodes": [
+              {
+                "commit": {
+                  "statusCheckRollup": {
+                    "state": "SUCCESS",
+                    "contexts": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "reviewRequests": {
+            "pageInfo": {
+              "hasNextPage": false,
+              "endCursor": null
+            },
+            "nodes": []
+          },
+          "reviews": {
+            "pageInfo": {
+              "hasNextPage": false,
+              "endCursor": null
+            },
+            "nodes": []
+          },
+          "comments": {
+            "pageInfo": {
+              "hasNextPage": false,
+              "endCursor": null
+            },
+            "nodes": []
+          },
+          "reviewThreads": {
+            "pageInfo": {
+              "hasNextPage": false,
+              "endCursor": null
+            },
+            "nodes": []
+          },
+          "commits": {
+            "pageInfo": {
+              "hasNextPage": false,
+              "endCursor": null
+            },
+            "nodes": []
+          },
+          "timelineItems": {
+            "pageInfo": {
+              "hasNextPage": false,
+              "endCursor": null
+            },
+            "nodes": []
+          },
+          "mergeQueueEntry": {
+            "position": 1,
+            "state": "QUEUED",
+            "headCommit": null
+          }
+        },
+        {
+          "id": "PR_queued_23",
+          "number": 23,
+          "title": "Queued, no rollup yet",
+          "url": "https://github.com/acme/web/pull/23",
+          "isDraft": false,
+          "createdAt": "2026-01-02T08:00:00Z",
+          "updatedAt": "2026-01-03T08:00:00Z",
+          "headRefOid": "abc1234def5678",
+          "baseRefName": "main",
+          "reviewDecision": null,
+          "mergeStateStatus": "CLEAN",
+          "isInMergeQueue": true,
+          "author": {
+            "__typename": "User",
+            "login": "me"
+          },
+          "lastCommit": {
+            "nodes": [
+              {
+                "commit": {
+                  "statusCheckRollup": {
+                    "state": "SUCCESS",
+                    "contexts": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "reviewRequests": {
+            "pageInfo": {
+              "hasNextPage": false,
+              "endCursor": null
+            },
+            "nodes": []
+          },
+          "reviews": {
+            "pageInfo": {
+              "hasNextPage": false,
+              "endCursor": null
+            },
+            "nodes": []
+          },
+          "comments": {
+            "pageInfo": {
+              "hasNextPage": false,
+              "endCursor": null
+            },
+            "nodes": []
+          },
+          "reviewThreads": {
+            "pageInfo": {
+              "hasNextPage": false,
+              "endCursor": null
+            },
+            "nodes": []
+          },
+          "commits": {
+            "pageInfo": {
+              "hasNextPage": false,
+              "endCursor": null
+            },
+            "nodes": []
+          },
+          "timelineItems": {
+            "pageInfo": {
+              "hasNextPage": false,
+              "endCursor": null
+            },
+            "nodes": []
+          },
+          "mergeQueueEntry": {
+            "position": 3,
+            "state": "QUEUED",
+            "headCommit": {
+              "statusCheckRollup": null
+            }
+          }
+        }
+      ]
+    }
+  }
+}

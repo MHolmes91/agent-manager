@@ -11,12 +11,12 @@ import (
 
 var rules = Rules{
 	Login: "me-login",
-	Teams: []string{"calm/web"},
+	Teams: []string{"acme/web"},
 	Bots:  []string{"bot-a", "bot-b"},
 }
 
 func TestIsBot_TypeBot(t *testing.T) {
-	if !rules.IsBot(domain.Author{Login: "codecov", Type: "Bot"}) {
+	if !rules.IsBot(domain.Author{Login: "bot-e", Type: "Bot"}) {
 		t.Error("Type Bot should be a bot")
 	}
 }
@@ -93,13 +93,13 @@ func TestCommentBy_BuildsComment(t *testing.T) {
 
 func TestBuilders_PRAndOptions(t *testing.T) {
 	at := time.Date(2026, 11, 13, 9, 0, 0, 0, time.UTC)
-	pr := domaintest.PR("calm/evexia-web", 7,
+	pr := domaintest.PR("acme/web", 7,
 		domaintest.Author("alice", "User"),
 		domaintest.Draft(),
 		domaintest.RequestUser("me-login"),
-		domaintest.RequestTeam("calm", "web"),
+		domaintest.RequestTeam("acme", "web"),
 		domaintest.ReviewBy("bob", "User", "APPROVED", at, "abc123", "looks good"),
-		domaintest.IssueCommentBy("codecov", "Bot", at),
+		domaintest.IssueCommentBy("bot-e", "Bot", at),
 		domaintest.CommitAt("abc123", at, 1),
 		domaintest.CommitAt("def456", at.Add(time.Minute), 2),
 		domaintest.ForcePushAt(at),
@@ -107,13 +107,13 @@ func TestBuilders_PRAndOptions(t *testing.T) {
 			domaintest.CommentBy("alice", "User", at),
 			domaintest.CommentBy("bob", "User", at.Add(time.Hour))),
 	)
-	if pr.Repo != "calm/evexia-web" || pr.Number != 7 || !pr.IsDraft {
+	if pr.Repo != "acme/web" || pr.Number != 7 || !pr.IsDraft {
 		t.Errorf("basic fields: %+v", pr)
 	}
 	if pr.Author != (domain.Author{Login: "alice", Type: "User"}) {
 		t.Errorf("Author = %+v", pr.Author)
 	}
-	wantReqs := []domain.Request{{User: "me-login"}, {TeamOrg: "calm", TeamSlug: "web"}}
+	wantReqs := []domain.Request{{User: "me-login"}, {TeamOrg: "acme", TeamSlug: "web"}}
 	if !reflect.DeepEqual(pr.Requests, wantReqs) {
 		t.Errorf("Requests = %+v", pr.Requests)
 	}

@@ -1,0 +1,62 @@
+query(
+  $id: ID!
+  $cursor: String
+  $requests: Boolean = false
+  $reviews: Boolean = false
+  $comments: Boolean = false
+  $threads: Boolean = false
+  $threadComments: Boolean = false
+  $commits: Boolean = false
+  $force: Boolean = false
+) {
+  node(id: $id) {
+    ... on PullRequest {
+      reviewRequests(first: 100, after: $cursor) @include(if: $requests) {
+        pageInfo { hasNextPage endCursor }
+        nodes {
+          requestedReviewer {
+            __typename
+            ... on User { login }
+            ... on Bot { login }
+            ... on Team { slug organization { login } }
+          }
+        }
+      }
+      reviews(first: 100, after: $cursor) @include(if: $reviews) {
+        pageInfo { hasNextPage endCursor }
+        nodes { author { __typename login } state submittedAt body commit { oid } comments(first: 1) { totalCount } }
+      }
+      comments(first: 100, after: $cursor) @include(if: $comments) {
+        pageInfo { hasNextPage endCursor }
+        nodes { author { __typename login } createdAt }
+      }
+      reviewThreads(first: 100, after: $cursor) @include(if: $threads) {
+        pageInfo { hasNextPage endCursor }
+        nodes {
+          id
+          isResolved
+          isOutdated
+          comments(first: 100) {
+            pageInfo { hasNextPage endCursor }
+            nodes { author { __typename login } createdAt }
+          }
+        }
+      }
+      commits(first: 100, after: $cursor) @include(if: $commits) {
+        pageInfo { hasNextPage endCursor }
+        nodes { commit { oid committedDate parents { totalCount } } }
+      }
+      timelineItems(first: 100, after: $cursor, itemTypes: [HEAD_REF_FORCE_PUSHED_EVENT]) @include(if: $force) {
+        pageInfo { hasNextPage endCursor }
+        nodes { ... on HeadRefForcePushedEvent { createdAt } }
+      }
+    }
+    ... on PullRequestReviewThread {
+      threadComments: comments(first: 100, after: $cursor) @include(if: $threadComments) {
+        pageInfo { hasNextPage endCursor }
+        nodes { author { __typename login } createdAt }
+      }
+    }
+  }
+  rateLimit { cost }
+}

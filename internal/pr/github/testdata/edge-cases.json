@@ -1,0 +1,209 @@
+{
+  "data": {
+    "repository": {
+      "defaultBranchRef": {
+        "name": "main"
+      },
+      "mergeCommitAllowed": true,
+      "mergeQueue": null,
+      "rebaseMergeAllowed": true,
+      "squashMergeAllowed": false,
+      "viewerDefaultMergeMethod": "MERGE"
+    },
+    "search": {
+      "nodes": [
+        {
+          "author": null,
+          "baseRefName": "main",
+          "comments": {
+            "nodes": [
+              {
+                "author": {
+                  "__typename": "User",
+                  "login": "user-1"
+                },
+                "createdAt": "2026-01-02T13:00:00Z"
+              },
+              {
+                "author": null,
+                "createdAt": "2026-01-02T14:00:00Z"
+              }
+            ],
+            "pageInfo": {
+              "endCursor": null,
+              "hasNextPage": false
+            }
+          },
+          "commits": {
+            "nodes": [
+              {
+                "commit": {
+                  "committedDate": "2026-01-02T09:00:00Z",
+                  "oid": "c-a",
+                  "parents": {
+                    "totalCount": 1
+                  }
+                }
+              },
+              {
+                "commit": {
+                  "committedDate": "2026-01-02T09:30:00Z",
+                  "oid": "c-m",
+                  "parents": {
+                    "totalCount": 2
+                  }
+                }
+              }
+            ],
+            "pageInfo": {
+              "endCursor": null,
+              "hasNextPage": false
+            }
+          },
+          "createdAt": "2026-01-02T10:00:00Z",
+          "headRefOid": "headoid7",
+          "id": "PR_ghost",
+          "isDraft": false,
+          "isInMergeQueue": false,
+          "lastCommit": {
+            "nodes": [
+              {
+                "commit": {
+                  "statusCheckRollup": null
+                }
+              }
+            ]
+          },
+          "mergeStateStatus": "UNKNOWN",
+          "number": 7,
+          "reviewDecision": null,
+          "reviewRequests": {
+            "nodes": [
+              {
+                "requestedReviewer": {
+                  "__typename": "Team",
+                  "organization": {
+                    "login": "acme"
+                  },
+                  "slug": "web"
+                }
+              },
+              {
+                "requestedReviewer": {
+                  "__typename": "User",
+                  "login": "user-1"
+                }
+              },
+              {
+                "requestedReviewer": {
+                  "__typename": "Bot",
+                  "login": "bot-d"
+                }
+              }
+            ],
+            "pageInfo": {
+              "endCursor": null,
+              "hasNextPage": false
+            }
+          },
+          "reviewThreads": {
+            "nodes": [
+              {
+                "comments": {
+                  "nodes": [
+                    {
+                      "author": {
+                        "__typename": "User",
+                        "login": "user-1"
+                      },
+                      "createdAt": "2026-01-02T15:00:00Z"
+                    },
+                    {
+                      "author": {
+                        "__typename": "User",
+                        "login": "user-2"
+                      },
+                      "createdAt": "2026-01-02T16:00:00Z"
+                    },
+                    {
+                      "author": null,
+                      "createdAt": "2026-01-02T17:00:00Z"
+                    }
+                  ],
+                  "pageInfo": {
+                    "endCursor": null,
+                    "hasNextPage": false
+                  }
+                },
+                "id": "T1",
+                "isOutdated": true,
+                "isResolved": false
+              }
+            ],
+            "pageInfo": {
+              "endCursor": null,
+              "hasNextPage": false
+            }
+          },
+          "reviews": {
+            "nodes": [
+              {
+                "author": null,
+                "body": "",
+                "commit": {
+                  "oid": "c-a"
+                },
+                "state": "COMMENTED",
+                "submittedAt": "2026-01-02T11:00:00Z"
+              },
+              {
+                "author": {
+                  "__typename": "Bot",
+                  "login": "bot-d"
+                },
+                "body": "",
+                "commit": {
+                  "oid": "c-b"
+                },
+                "state": "COMMENTED",
+                "submittedAt": "2026-01-02T12:00:00Z"
+              },
+              {
+                "author": {
+                  "__typename": "User",
+                  "login": "me-login"
+                },
+                "body": "",
+                "commit": null,
+                "state": "PENDING",
+                "submittedAt": null
+              }
+            ],
+            "pageInfo": {
+              "endCursor": null,
+              "hasNextPage": false
+            }
+          },
+          "timelineItems": {
+            "nodes": [
+              {
+                "createdAt": "2026-01-02T09:45:00Z"
+              }
+            ],
+            "pageInfo": {
+              "endCursor": null,
+              "hasNextPage": false
+            }
+          },
+          "title": "PR 7",
+          "updatedAt": "2026-01-03T10:00:00Z",
+          "url": "https://github.com/acme/widgets/pull/7"
+        }
+      ],
+      "pageInfo": {
+        "endCursor": "c1",
+        "hasNextPage": false
+      }
+    }
+  }
+}

@@ -90,6 +90,7 @@ type Check struct {
 	RunID      int64
 }
 
+// A cancelled job shows with the failures.
 var failedRun = map[string]bool{"FAILURE": true, "TIMED_OUT": true, "STARTUP_FAILURE": true, "CANCELLED": true}
 
 // QueueCI is the one reading of a queued PR's CI, shared by the row badge and the merge line:
