@@ -53,17 +53,21 @@ func TestBuildGroupsFollowStateOrder(t *testing.T) {
 }
 
 func TestBuildPromotesLinkedSessionToStarted(t *testing.T) {
-	items := []classify.Item{item(7, classify.NewTeam, 6)}
-	key := view.Key(items[0].PR)
-	for status, want := range map[string]string{
-		"working": "STARTED (1)",
-		"dead":    "NEW (team or no requests) (1)",
-	} {
-		sessions := map[string]view.SessionState{key: {ID: "s1", Status: status}}
-		got := names(view.Build(view.Options{Mode: view.Others}, items, sessions, updated))
-		if len(got) != 1 || got[0] != want {
-			t.Errorf("status %q: groups = %q, want [%q]", status, got, want)
-		}
+	dead, working, plain := item(7, classify.NewTeam, 6), item(8, classify.NewTeam, 6), item(9, classify.NewTeam, 6)
+	sessions := map[string]view.SessionState{
+		view.Key(dead.PR):    {ID: "s1", Status: "dead"},
+		view.Key(working.PR): {ID: "s2", Status: "working"},
+	}
+	rows := view.Build(view.Options{Mode: view.Others}, []classify.Item{dead, working, plain}, sessions, updated)
+	if got, want := strings.Join(names(rows), "|"), "STARTED (2)|NEW (team or no requests) (1)"; got != want {
+		t.Fatalf("groups = %q, want %q", got, want)
+	}
+	var ids []string
+	for _, s := range rows.Snapshot.Sessions {
+		ids = append(ids, s.ID)
+	}
+	if got, want := strings.Join(ids, "|"), "pr:acme/web#8|pr:acme/web#7|pr:acme/web#9"; got != want {
+		t.Errorf("row order = %q, want %q", got, want)
 	}
 }
 

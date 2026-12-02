@@ -176,8 +176,7 @@ func Build(opts Options, items []classify.Item, sessions map[string]SessionState
 	if opts.Mode == Others {
 		items = classify.PromoteStarted(items, func(pr domain.PR) (bool, bool) {
 			s, ok := sessions[Key(pr)]
-			live := ok && s.Status != "dead"
-			return live, live
+			return ok, ok && s.Status != "dead"
 		})
 	}
 	kept := make([]classify.Item, 0, len(items))
