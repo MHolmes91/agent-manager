@@ -16,7 +16,7 @@ type styles struct {
 	marker, tabOn, tabOff, header lipgloss.Style
 	name, meta, nameSel, metaSel  lipgloss.Style
 	errored, waiting, dim         lipgloss.Style
-	working, idle, subtle         lipgloss.Style
+	working, idle, subtle, accent lipgloss.Style
 }
 
 func fg(hex string) lipgloss.Style { return lipgloss.NewStyle().Foreground(lipgloss.Color(hex)) }
@@ -37,6 +37,7 @@ func newStyles(p Palette) styles {
 		working: fg(p.Working),
 		idle:    fg(p.Idle),
 		subtle:  fg(p.Subtle),
+		accent:  fg(p.Accent),
 	}
 }
 

@@ -160,7 +160,7 @@ func TestKeysMapToIntents(t *testing.T) {
 		{"enter", Open}, {"right", Open}, {"ctrl+r", Review}, {"r", Refresh}, {"q", Quit},
 		{"j", Redraw}, {"k", Redraw}, {"down", Redraw}, {"up", Redraw}, {"G", Redraw}, {"ctrl+d", Redraw},
 		{"ctrl+u", Redraw}, {"tab", Redraw}, {"1", Redraw}, {"2", Redraw},
-		{"esc", None}, {"x", None}, {"ctrl+c", None}, {"space", None}, {"/", None}, {"H", None},
+		{"esc", None}, {"ctrl+c", None}, {"z", None}, {"A", None},
 	} {
 		l := newList(fixture(), Options{})
 		if got := l.Key(c.key); got.Intent != c.want {
@@ -455,5 +455,157 @@ func TestSetDataKeepsItsOwnCopyOfTheWarnings(t *testing.T) {
 	d.Banner.Warnings[0] = "changed by the caller"
 	if after := strings.Join(frame(l, 80, 20), "\n"); after != before {
 		t.Fatalf("a caller's edit to its warnings changed the frame:\nbefore\n%s\nafter\n%s", before, after)
+	}
+}
+
+func TestKeysMapToTheNewIntents(t *testing.T) {
+	for _, c := range []struct {
+		key  string
+		want Intent
+		row  bool
+	}{
+		{"space", Send, true}, {" ", Send, true}, {"a", Approve, true}, {"C", RequestChanges, true},
+		{"R", ReRequest, true}, {"m", Merge, true}, {"f", RerunCI, true}, {"x", Close, true},
+		{"c", Checks, true}, {"o", Browser, true}, {"l", Link, true}, {"u", Unlink, true},
+		{"d", Handled, true}, {"H", Hide, true},
+		{"/", SearchStart, false}, {"n", NextMatch, false}, {"N", PrevMatch, false},
+		{"enter", Open, true}, {"ctrl+r", Review, true}, {"r", Refresh, false}, {"q", Quit, false},
+	} {
+		l := newList(fixture(), Options{})
+		press(l, "j")
+		got := l.Key(c.key)
+		if got.Intent != c.want {
+			t.Errorf("%q: intent %v, want %v", c.key, got.Intent, c.want)
+		}
+		if want := map[bool]string{true: "acme/web#3640", false: ""}[c.row]; got.Key != want {
+			t.Errorf("%q: key %q, want %q", c.key, got.Key, want)
+		}
+	}
+	empty := New(Options{}, testPalette)
+	for _, k := range []string{"space", "a", "C", "R", "m", "f", "x", "c", "o", "l", "u", "d", "H"} {
+		if got := empty.Key(k); got.Intent != None {
+			t.Errorf("%q on an empty list: intent %v, want none", k, got.Intent)
+		}
+	}
+	for _, k := range []string{"/", "n", "N"} {
+		if got := empty.Key(k); got.Intent == None {
+			t.Errorf("%q on an empty list: want its intent", k)
+		}
+	}
+}
+
+func TestNewIntentKeysDoNotGateByState(t *testing.T) {
+	d := concealedFixture()
+	d.Others[0].PR.IsDraft = true
+	l := newList(d, Options{})
+	l.SetStatus("busy")
+	for _, k := range []string{"a", "m", "R", "x", "f"} {
+		if got := l.Key(k); got.Intent == None || got.Key != "acme/web#3631" {
+			t.Errorf("%q: %+v, want its intent for the selected row", k, got)
+		}
+	}
+	if l.Status() != "" {
+		t.Errorf("status %q after a key, want it cleared", l.Status())
+	}
+}
+
+func hiddenFixture() Data {
+	d := fixture()
+	d.Hidden = map[string]bool{RowKey(pr(3655, "", "")): true, RowKey(pr(3701, "", "")): true}
+	return d
+}
+
+func TestHiddenRowsConcealedUntilHAndDimmedWhenShown(t *testing.T) {
+	for _, emoji := range []bool{true, false} {
+		l := newList(hiddenFixture(), Options{Emoji: emoji})
+		v := strings.Join(frame(l, 80, 40), "\n")
+		if strings.Contains(v, "#3655") || strings.Contains(v, "NEW (direct)") {
+			t.Errorf("emoji %v: hidden row shown before h:\n%s", emoji, v)
+		}
+		press(l, "h")
+		lines := l.Lines(80, 40)
+		var row Line
+		for _, line := range lines {
+			if strings.Contains(ansi.Strip(line.Text), "#3655") {
+				row = line
+			}
+		}
+		text := ansi.Strip(row.Text)
+		badge := map[bool]string{true: "➕🔕", false: "[+]H"}[emoji]
+		if !strings.HasSuffix(text, badge) {
+			t.Errorf("emoji %v: hidden row %q does not end with %q", emoji, text, badge)
+		}
+		if !strings.Contains(row.Text, hexSeq(testPalette.Dim)) || strings.Contains(row.Text, hexSeq(testPalette.Text)) {
+			t.Errorf("emoji %v: hidden row %q is not dim", emoji, row.Text)
+		}
+		for _, line := range lines {
+			if s := ansi.Strip(line.Text); strings.Contains(s, "#3640") && strings.Contains(s, "🔕") {
+				t.Errorf("a row that is not hidden carries the badge: %q", s)
+			}
+		}
+		press(l, "h")
+		if strings.Contains(strings.Join(frame(l, 80, 40), "\n"), "#3655") {
+			t.Errorf("emoji %v: h again did not conceal the hidden row", emoji)
+		}
+	}
+}
+
+func TestHiddenRowShownKeepsItsStateGroupAndSelectedLook(t *testing.T) {
+	l := newList(hiddenFixture(), Options{Emoji: true})
+	press(l, "h", "G")
+	if got := selectedNumber(t, l); got != 3670 {
+		t.Fatalf("G selected #%d, want #3670", got)
+	}
+	press(l, "k", "k")
+	if got := selectedNumber(t, l); got != 3655 {
+		t.Fatalf("k selected #%d, want the hidden row #3655", got)
+	}
+	var sel Line
+	for _, line := range l.Lines(80, 40) {
+		if line.Tone != "" {
+			sel = line
+		}
+	}
+	if !strings.Contains(sel.Text, hexSeq(testPalette.Bright)) || !strings.HasSuffix(ansi.Strip(sel.Text), "🔕") {
+		t.Errorf("selected hidden row %q: want the selected look and the badge", sel.Text)
+	}
+}
+
+func TestHiddenRowsExcludedFromTabCounts(t *testing.T) {
+	l := newList(hiddenFixture(), Options{Emoji: true})
+	want := "others' PRs (5)  my PRs (3)"
+	if got := frame(l, 80, 40)[0]; got != want {
+		t.Errorf("tab line %q, want %q", got, want)
+	}
+	press(l, "h")
+	if got := frame(l, 80, 40)[0]; got != want {
+		t.Errorf("tab line %q while shown, want %q", got, want)
+	}
+	if o, w := l.Counts(); o != 5 || w != 3 {
+		t.Errorf("Counts() = %d, %d, want 5, 3", o, w)
+	}
+}
+
+func TestHWithOnlyHiddenRowsToggles(t *testing.T) {
+	l := newList(hiddenFixture(), Options{})
+	if got := l.Key("h"); got.Intent != Redraw || l.Status() != "" {
+		t.Errorf("h with a hidden row: intent %v status %q, want a plain toggle", got.Intent, l.Status())
+	}
+	if !l.ShowHidden() {
+		t.Error("h did not show the hidden rows")
+	}
+	none := newList(fixture(), Options{})
+	none.Key("h")
+	if none.Status() != "nothing hidden" || none.ShowHidden() {
+		t.Errorf("h with nothing concealed: status %q shown %v", none.Status(), none.ShowHidden())
+	}
+}
+
+func TestSetDataDropsAHiddenMarkWhenTheDataSaysSo(t *testing.T) {
+	l := newList(hiddenFixture(), Options{})
+	d := fixture()
+	l.SetData(d)
+	if !strings.Contains(strings.Join(frame(l, 80, 40), "\n"), "#3655") {
+		t.Error("an unhidden row stayed concealed")
 	}
 }

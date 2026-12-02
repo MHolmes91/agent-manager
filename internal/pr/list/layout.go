@@ -17,9 +17,12 @@ const (
 	// minIconPane is the narrowest pane that shows the state icon column: below it the group
 	// header already says the state.
 	minIconPane = 40
+	// maxBusy is the widest a busy verb is shown before an ellipsis.
+	maxBusy = 10
 )
 
-type columns struct{ icon, repo, num, size, title, author, badges int }
+// floor is the narrowest the badges column may be squeezed to, which a busy verb is cut to.
+type columns struct{ icon, repo, num, size, title, author, badges, floor int }
 
 func sw(s string) int { return ansi.StringWidth(s) }
 
@@ -33,7 +36,15 @@ func layout(width int, rows []row, emoji bool, repos int, withSize bool) columns
 		pr := r.item.PR
 		c.num = max(c.num, 1+len(strconv.Itoa(pr.Number)))
 		c.author = max(c.author, min(maxAuthor, sw(OneLine(pr.Author.Login))))
-		c.badges = max(c.badges, sw(rowBadges(r, emoji)))
+		base := sw(rowBadges(r, emoji))
+		want, floor := base, base
+		if r.busy != "" {
+			checks := sw(rowChecks(r, emoji))
+			gap := min(checks, 1)
+			want = max(base, checks+gap+min(maxBusy, sw(r.busy)))
+			floor = max(base, checks+gap+1)
+		}
+		c.badges, c.floor = max(c.badges, want), max(c.floor, floor)
 		repoW = max(repoW, sw(OneLine(repoShort(pr.Repo))))
 		if withSize && width >= minSizePane {
 			c.size = max(c.size, sw(sizeText(r)))
@@ -47,6 +58,9 @@ func layout(width int, rows []row, emoji bool, repos int, withSize bool) columns
 	}
 
 	c.squeeze(width)
+	if over := -c.room(width); over > 0 && c.badges > c.floor {
+		c.badges = max(c.floor, c.badges-over)
+	}
 	return c
 }
 
@@ -110,6 +124,9 @@ func repoShort(repo string) string {
 	}
 	return repo
 }
+
+// busyVerb is a busy verb as a row shows it, "" when there is none.
+func busyVerb(s string) string { return strings.TrimSpace(OneLine(s)) }
 
 func fit(s string, w int) string {
 	if w <= 0 {

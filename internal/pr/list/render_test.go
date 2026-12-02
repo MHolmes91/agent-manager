@@ -5,6 +5,8 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"github.com/charmbracelet/x/ansi"
+
 	"github.com/YoanWai/agent-manager/internal/pr/classify"
 )
 
@@ -319,5 +321,54 @@ func TestScrollKeepsCursorVisibleAndTopStable(t *testing.T) {
 	l.SetData(manyRows(5))
 	if got := frame(l, 60, h); len(got) != 7 || !strings.Contains(got[1], "NEW") {
 		t.Errorf("a shrunk list left the window past its end:\n%s", strings.Join(got, "\n"))
+	}
+}
+
+func TestBusyMarkerReplacesTheSessionGlyph(t *testing.T) {
+	for _, c := range []struct {
+		emoji       bool
+		glyph, tail string
+	}{{true, "🔧", "❌🟢"}, {false, "w", "X+"}} {
+		d := busyOn(fixture(), 3631, "approving")
+		l := newList(d, Options{Emoji: c.emoji})
+		lines := l.Lines(80, 40)
+		var busy, other string
+		for _, line := range lines {
+			s := ansi.Strip(line.Text)
+			switch {
+			case strings.Contains(s, "#3631"):
+				busy = line.Text
+			case strings.Contains(s, "#3640"):
+				other = s
+			}
+		}
+		text := ansi.Strip(busy)
+		if !strings.HasSuffix(text, " approving "+c.tail) || strings.Contains(text, c.glyph) {
+			t.Errorf("emoji %v: busy row %q, want the verb in place of %q", c.emoji, text, c.glyph)
+		}
+		if !strings.Contains(busy, hexSeq(testPalette.Dim)+"mapproving") {
+			t.Errorf("emoji %v: busy verb %q is not dim", c.emoji, busy)
+		}
+		if strings.Contains(other, "approving") {
+			t.Errorf("emoji %v: the marker leaked to another row: %q", c.emoji, other)
+		}
+	}
+	l := newList(busyOn(fixture(), 3655, "closing"), Options{Emoji: true})
+	for _, text := range frame(l, 80, 40) {
+		if strings.Contains(text, "#3655") && !strings.HasSuffix(text, "closing") {
+			t.Errorf("a busy row without check badges: %q, want the bare verb at the end", text)
+		}
+		if strings.Contains(text, "#3655") && strings.Contains(text, "➕") {
+			t.Errorf("session glyph kept beside the verb: %q", text)
+		}
+	}
+}
+
+func TestBusyVerbIsMadeInert(t *testing.T) {
+	l := newList(busyOn(fixture(), 3631, "app\x1b[31mro\x07ving"), Options{Emoji: true})
+	for _, line := range l.Lines(80, 40) {
+		if strings.Contains(ansi.Strip(line.Text), "#3631") && !strings.Contains(ansi.Strip(line.Text), "approving") {
+			t.Errorf("verb not sanitised: %q", line.Text)
+		}
 	}
 }

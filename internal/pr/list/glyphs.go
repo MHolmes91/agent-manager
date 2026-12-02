@@ -32,6 +32,7 @@ const (
 	badgeChecksBad
 	badgeChecksRun
 	badgeQueue
+	badgeHidden
 )
 
 type glyph struct{ emoji, ascii string }
@@ -101,6 +102,7 @@ var badgeGlyphs = map[badgeKind]glyph{
 	badgeChecksBad: {"🔴", "F"},
 	badgeChecksRun: {"🟡", "~"},
 	badgeQueue:     {"📦", "Q"},
+	badgeHidden:    {"🔕", "H"},
 }
 
 func icon(state classify.State, emoji bool) string { return stateGlyphs[state].pick(emoji) }
@@ -171,6 +173,15 @@ func checkBadges(it classify.Item, emoji bool) string {
 	return out
 }
 
+// rowChecks is what follows the session glyph: the check badges, then the hidden mark.
+func rowChecks(r row, emoji bool) string {
+	out := checkBadges(r.item, emoji)
+	if r.hidden {
+		out += badge(badgeHidden, emoji)
+	}
+	return out
+}
+
 func rowBadges(r row, emoji bool) string {
-	return sessionIcon(r.session, emoji) + checkBadges(r.item, emoji)
+	return sessionIcon(r.session, emoji) + rowChecks(r, emoji)
 }

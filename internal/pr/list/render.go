@@ -42,10 +42,26 @@ func (l *List) Lines(width, height int) []Line {
 		out = append(out, b)
 		keys = append(keys, "")
 	}
-	bodyH := height - len(out)
+	status := l.statusLines(width, min(maxStatusLines, height-len(out)-1))
+	bodyH := height - len(out) - len(status)
 	l.bodyH = bodyH
 	defer func() { l.lineKeys = keys }()
 	if bodyH <= 0 {
+		return out
+	}
+	// finish pads so the status lines end the window.
+	finish := func() []Line {
+		if len(status) == 0 {
+			return out
+		}
+		for len(out) < height-len(status) {
+			out = append(out, Line{})
+			keys = append(keys, "")
+		}
+		for _, s := range status {
+			out = append(out, s)
+			keys = append(keys, "")
+		}
 		return out
 	}
 
@@ -53,7 +69,7 @@ func (l *List) Lines(width, height int) []Line {
 	if len(rows) == 0 {
 		out = append(out, Line{Text: paint(l.sty.dim, truncate(emptyView, width, "…"))})
 		keys = append(keys, "")
-		return out
+		return finish()
 	}
 	body, cursorAt := l.body(rows)
 	l.scroll(body, cursorAt, bodyH)
@@ -73,7 +89,7 @@ func (l *List) Lines(width, height int) []Line {
 		out = append(out, line)
 		keys = append(keys, rows[b.idx].key)
 	}
-	return out
+	return finish()
 }
 
 // body lists the header and row lines of the rows and the line the cursor row is on.
@@ -157,6 +173,9 @@ func (l *List) banners(width int) []Line {
 func (l *List) rowLine(r row, c columns, width int, selected bool) string {
 	pr := r.item.PR
 	name, meta := l.sty.name, l.sty.meta
+	if r.hidden {
+		name, meta = l.sty.dim, l.sty.dim
+	}
 	mark := " "
 	if selected {
 		name, meta = l.sty.nameSel, l.sty.metaSel
@@ -184,9 +203,27 @@ func (l *List) rowLine(r row, c columns, width int, selected bool) string {
 		rest = append(rest, paint(meta, fit(OneLine(pr.Author.Login), c.author)))
 	}
 	if c.badges > 0 {
-		rest = append(rest, paint(l.sty.session(r.session), sessionIcon(r.session, l.opts.Emoji))+
-			paint(meta, checkBadges(r.item, l.opts.Emoji)))
+		rest = append(rest, l.badgeCell(r, c.badges, meta))
 	}
 	b.WriteString(strings.Join(rest, " "))
 	return truncate(b.String(), width, "")
+}
+
+// badgeCell is the session glyph and the badges of a row; a busy verb takes the glyph's place,
+// cut to what the column leaves it.
+func (l *List) badgeCell(r row, w int, meta lipgloss.Style) string {
+	checks := rowChecks(r, l.opts.Emoji)
+	head := paint(l.sty.session(r.session), sessionIcon(r.session, l.opts.Emoji))
+	gap := ""
+	if r.busy != "" {
+		if checks != "" {
+			gap = " "
+		}
+		if room := min(w-sw(checks)-len(gap), maxBusy); room >= 1 {
+			head = paint(l.sty.dim, truncate(r.busy, room, "…"))
+		} else {
+			gap = ""
+		}
+	}
+	return head + gap + paint(meta, checks)
 }

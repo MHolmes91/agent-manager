@@ -28,7 +28,11 @@ type Data struct {
 	Others, Own []classify.Item
 	// Sessions is keyed by RowKey; a PR without an entry has no session.
 	Sessions map[string]SessionState
-	Banner   Banner
+	// Hidden marks the rows hidden with H, keyed by RowKey.
+	Hidden map[string]bool
+	// Busy is the verb of a write in flight on a row, keyed by RowKey, such as "approving".
+	Busy   map[string]string
+	Banner Banner
 }
 
 // Options.RepoCount of 0 means the number of distinct repos in the data.
@@ -46,9 +50,26 @@ const (
 	Review
 	Refresh
 	Quit
+	Send
+	Approve
+	RequestChanges
+	ReRequest
+	Merge
+	RerunCI
+	Close
+	Checks
+	Browser
+	Link
+	Unlink
+	Handled
+	Hide
+	SearchStart
+	NextMatch
+	PrevMatch
 )
 
-// Action.Key is the row key for Open and Review.
+// Action.Key is the row key of the selected row for every intent but Redraw, Refresh, Quit and
+// the search ones. The list does not gate by view or state: the root does.
 type Action struct {
 	Intent Intent
 	Key    string
@@ -62,6 +83,8 @@ type row struct {
 	item    classify.Item
 	session SessionState
 	key     string
+	hidden  bool
+	busy    string
 }
 
 type List struct {
@@ -78,6 +101,7 @@ type List struct {
 	showHidden bool
 	pendingG   bool
 	status     string
+	clock      string
 
 	// Geometry of the last Lines call, which Click and RowAt read.
 	lineKeys  []string
@@ -112,7 +136,7 @@ func (l *List) SetData(d Data) {
 		out := make([]row, len(items))
 		for i, it := range items {
 			k := RowKey(it.PR)
-			out[i] = row{item: it, session: d.Sessions[k], key: k}
+			out[i] = row{item: it, session: d.Sessions[k], key: k, hidden: d.Hidden[k], busy: busyVerb(d.Busy[k])}
 		}
 		return out
 	}
@@ -146,8 +170,10 @@ func (l *List) repoCount() int {
 
 // concealed rows are only shown while h is on.
 func concealed(r row) bool {
-	return r.item.State == classify.WaitingOnAuthor || r.item.State == classify.Handled
+	return r.hidden || r.item.State == classify.WaitingOnAuthor || r.item.State == classify.Handled
 }
+
+func (l *List) ShowHidden() bool { return l.showHidden }
 
 func (l *List) concealedCount(v View) int {
 	n := 0
@@ -266,10 +292,24 @@ func (l *List) Key(k string) Action {
 		return Action{Intent: Refresh}
 	case "q":
 		return Action{Intent: Quit}
+	case "/":
+		return Action{Intent: SearchStart}
+	case "n":
+		return Action{Intent: NextMatch}
+	case "N":
+		return Action{Intent: PrevMatch}
 	default:
+		if i, ok := rowIntents[k]; ok {
+			return l.open(i)
+		}
 		return Action{}
 	}
 	return Action{Intent: Redraw}
+}
+
+var rowIntents = map[string]Intent{
+	"space": Send, " ": Send, "a": Approve, "C": RequestChanges, "R": ReRequest, "m": Merge,
+	"f": RerunCI, "x": Close, "c": Checks, "o": Browser, "l": Link, "u": Unlink, "d": Handled, "H": Hide,
 }
 
 func (l *List) open(i Intent) Action {

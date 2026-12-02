@@ -126,6 +126,8 @@ func TestNarrowFramesAt29And35(t *testing.T) {
 			"▌#10000 Very lo… 🪦🤖📝❌📦🟡",
 			"⏱️🤖 AWAITING (bot) (1)",
 			" #10001 Very lo… 🪦🤖📝❌📦🟡",
+			"", "", "", "",
+			"queued in acme/web", // the selected row is queued
 		}},
 		{29, false, []string{
 			"others' PRs (2)  my PRs (3)",
@@ -133,6 +135,8 @@ func TestNarrowFramesAt29And35(t *testing.T) {
 			"▌web#10000    Very lo… xBDXQ~",
 			"[Wb] AWAITING (bot) (1)",
 			" other…#10001 Very lo… xBDXQ~",
+			"", "", "", "",
+			"queued in acme/web", // the selected row is queued
 		}},
 		{35, true, []string{
 			"others' PRs (2)  my PRs (3)",
@@ -140,6 +144,8 @@ func TestNarrowFramesAt29And35(t *testing.T) {
 			"▌web#10000    Very lo… 🪦🤖📝❌📦🟡",
 			"⏱️🤖 AWAITING (bot) (1)",
 			" other…#10001 Very lo… 🪦🤖📝❌📦🟡",
+			"", "", "", "",
+			"queued in acme/web", // the selected row is queued
 		}},
 		{35, false, []string{
 			"others' PRs (2)  my PRs (3)",
@@ -147,6 +153,8 @@ func TestNarrowFramesAt29And35(t *testing.T) {
 			"▌web#10000          Very lo… xBDXQ~",
 			"[Wb] AWAITING (bot) (1)",
 			" other-servi…#10001 Very lo… xBDXQ~",
+			"", "", "", "",
+			"queued in acme/web", // the selected row is queued
 		}},
 	} {
 		l := newList(d, Options{Emoji: c.emoji})
@@ -427,6 +435,8 @@ func TestTitleFragmentsAreLeftOut(t *testing.T) {
 			"▌#10000 🪦🤖📝❌📦🟡",
 			"⏱️🤖 AWAITING (bot)…",
 			" #10001 🪦🤖📝❌📦🟡",
+			"", "", "", "",
+			"queued in acme/web", // the selected row is queued
 		}},
 		{22, true, []string{
 			"others' PRs (2)  my P…",
@@ -434,6 +444,8 @@ func TestTitleFragmentsAreLeftOut(t *testing.T) {
 			"▌#10000 🪦🤖📝❌📦🟡",
 			"⏱️🤖 AWAITING (bot) (…",
 			" #10001 🪦🤖📝❌📦🟡",
+			"", "", "", "",
+			"queued in acme/web", // the selected row is queued
 		}},
 		{24, true, []string{
 			"others' PRs (2)  my PRs…",
@@ -441,6 +453,8 @@ func TestTitleFragmentsAreLeftOut(t *testing.T) {
 			"▌#10000 🪦🤖📝❌📦🟡",
 			"⏱️🤖 AWAITING (bot) (1)",
 			" #10001 🪦🤖📝❌📦🟡",
+			"", "", "", "",
+			"queued in acme/web", // the selected row is queued
 		}},
 		{20, false, []string{
 			"others' PRs (2)  my…",
@@ -448,6 +462,8 @@ func TestTitleFragmentsAreLeftOut(t *testing.T) {
 			"▌#10000 xBDXQ~",
 			"[Wb] AWAITING (bot)…",
 			" #10001 xBDXQ~",
+			"", "", "", "",
+			"queued in acme/web", // the selected row is queued
 		}},
 	} {
 		l := newList(d, Options{Emoji: c.emoji})
@@ -470,6 +486,73 @@ func TestOneLineMakesHostileTextInert(t *testing.T) {
 	for name, c := range cases {
 		if got := OneLine(c[0]); got != c[1] {
 			t.Errorf("%s: OneLine(%q) = %q, want %q", name, c[0], got, c[1])
+		}
+	}
+}
+
+func busyOn(d Data, n int, verb string) Data {
+	d.Busy = map[string]string{RowKey(pr(n, "", "")): verb}
+	return d
+}
+
+func TestNarrowRowsStillKeepNumberAndBadgesWithBusyMarker(t *testing.T) {
+	const verb = "re-requesting"
+	d := worstFixture()
+	d.Busy = map[string]string{}
+	for _, items := range [][]classify.Item{d.Others, d.Own} {
+		for _, it := range items {
+			d.Busy[RowKey(it.PR)] = verb
+		}
+	}
+	for _, w := range []int{20, 29, 35, 40, 47, 59, 70, 110} {
+		for _, emoji := range []bool{true, false} {
+			for _, view := range []string{"1", "2"} {
+				l := newList(d, Options{Emoji: emoji})
+				press(l, view)
+				lines := frame(l, w, 30)
+				label := fmt.Sprintf("width %d emoji %v view %s", w, emoji, view)
+				found := 0
+				for y, text := range lines {
+					if sw(text) > w {
+						t.Errorf("%s: line %d is %d cells: %q", label, y, sw(text), text)
+					}
+					key, ok := l.RowAt(y)
+					if !ok {
+						continue
+					}
+					found++
+					it := findItem(d, key)
+					if !strings.Contains(text, "#"+strconv.Itoa(it.PR.Number)) {
+						t.Errorf("%s: number missing: %q", label, text)
+					}
+					checks := checkBadges(it, emoji)
+					rest, ok := strings.CutSuffix(text, " "+checks)
+					if !ok {
+						t.Errorf("%s: badges %q are not the end of %q", label, checks, text)
+						continue
+					}
+					shown := rest[strings.LastIndex(rest, " ")+1:]
+					if !(shown == verb || (strings.HasSuffix(shown, "…") && strings.HasPrefix(verb, strings.TrimSuffix(shown, "…")))) {
+						t.Errorf("%s: %q before the badges is neither the verb nor a shortened verb: %q", label, shown, text)
+					}
+				}
+				if found == 0 {
+					t.Errorf("%s: no row lines", label)
+				}
+			}
+		}
+	}
+}
+
+func TestBusyVerbIsCappedAndLeavesTheTitleItsRoom(t *testing.T) {
+	d := busyOn(fixture(), 3631, strings.Repeat("v", 60))
+	l := newList(d, Options{Emoji: true})
+	for _, text := range frame(l, 80, 30) {
+		if strings.Contains(text, "#3631") && !strings.Contains(text, "vvvvvvvvv…") {
+			t.Errorf("a very long verb is not capped with an ellipsis: %q", text)
+		}
+		if strings.Contains(text, "#3631") && !strings.Contains(text, "Fix login") {
+			t.Errorf("the verb pushed the title out at width 80: %q", text)
 		}
 	}
 }
