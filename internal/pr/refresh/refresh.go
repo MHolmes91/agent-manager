@@ -1,0 +1,171 @@
+package refresh
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/YoanWai/agent-manager/internal/pr/classify"
+	"github.com/YoanWai/agent-manager/internal/pr/domain"
+	"github.com/YoanWai/agent-manager/internal/pr/exec"
+	"github.com/YoanWai/agent-manager/internal/pr/github"
+	"github.com/YoanWai/agent-manager/internal/pr/prconfig"
+)
+
+const (
+	fetchTimeout = 2 * time.Minute
+	// fullEvery bounds how long a change that moves none of the cheap list's fields can stay unseen.
+	fullEvery   = 15 * time.Minute
+	spendBudget = 1250
+	slowEvery   = 5 * time.Minute
+)
+
+type Result struct {
+	Others, Own []classify.Item
+	Warnings    []string
+	At          time.Time
+}
+
+type flight struct {
+	done chan struct{}
+	res  Result
+	err  error
+}
+
+type Poller struct {
+	rd  github.Reader
+	run exec.Runner
+	cfg prconfig.Config
+
+	mu       sync.Mutex
+	login    string
+	lastFull time.Time
+	inflight *flight
+}
+
+func NewPoller(r github.Reader, run exec.Runner, cfg prconfig.Config) *Poller {
+	return &Poller{rd: r, run: run, cfg: cfg, login: cfg.Login}
+}
+
+func (p *Poller) Interval() time.Duration {
+	if p.rd.Spent(time.Hour) > spendBudget {
+		return slowEvery
+	}
+	return time.Duration(p.cfg.RefreshMinutes) * time.Minute
+}
+
+// Refresh coalesces: a call made while a refresh runs waits for it and returns its result, even
+// when this call asked for a full read and the running one is not.
+func (p *Poller) Refresh(ctx context.Context, now time.Time, full bool) (Result, error) {
+	p.mu.Lock()
+	if f := p.inflight; f != nil {
+		p.mu.Unlock()
+		select {
+		case <-f.done:
+			return f.res, f.err
+		case <-ctx.Done():
+			return Result{}, ctx.Err()
+		}
+	}
+	f := &flight{done: make(chan struct{})}
+	p.inflight = f
+	full = full || p.lastFull.IsZero() || now.Sub(p.lastFull) >= fullEvery
+	p.mu.Unlock()
+
+	f.res, f.err = p.refresh(ctx, now, full)
+
+	p.mu.Lock()
+	if f.err == nil && full {
+		p.lastFull = now
+	}
+	p.inflight = nil
+	p.mu.Unlock()
+	close(f.done)
+	return f.res, f.err
+}
+
+type outcome struct {
+	res github.Result
+	err error
+}
+
+func (p *Poller) refresh(ctx context.Context, now time.Time, full bool) (Result, error) {
+	login, err := p.resolveLogin(ctx)
+	if err != nil {
+		return Result{}, err
+	}
+	fctx, cancel := context.WithTimeout(ctx, fetchTimeout)
+	defer cancel()
+
+	outs := make([]outcome, len(p.cfg.Repos))
+	var wg sync.WaitGroup
+	for i, repo := range p.cfg.Repos {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			read := p.rd.Update
+			if full {
+				read = p.rd.Fetch
+			}
+			res, err := read(fctx, repo.Name)
+			outs[i] = outcome{res, err}
+		}()
+	}
+	wg.Wait()
+
+	var prs []domain.PR
+	var warnings []string
+	var firstErr error
+	failed := 0
+	for i, o := range outs {
+		if o.err != nil {
+			failed++
+			err := fmt.Errorf("%s: %w", p.cfg.Repos[i].Name, o.err)
+			if firstErr == nil {
+				firstErr = err
+			}
+			warnings = append(warnings, err.Error())
+			continue
+		}
+		prs = append(prs, o.res.PRs...)
+		warnings = append(warnings, o.res.Warnings...)
+	}
+	if len(outs) > 0 && failed == len(outs) {
+		return Result{}, firstErr
+	}
+
+	rules := p.cfg.Rules()
+	rules.Login = login
+	return Result{
+		Others:   classify.Others(prs, rules),
+		Own:      classify.Own(prs, rules),
+		Warnings: warnings,
+		At:       now,
+	}, nil
+}
+
+func (p *Poller) resolveLogin(ctx context.Context) (string, error) {
+	p.mu.Lock()
+	login := p.login
+	p.mu.Unlock()
+	if login != "" {
+		return login, nil
+	}
+	lctx, cancel := context.WithTimeout(ctx, fetchTimeout)
+	defer cancel()
+	out, err := p.run.Run(lctx, "gh", "api", "user", "--jq", ".login")
+	if err != nil {
+		return "", fmt.Errorf("look up the GitHub login: %w", err)
+	}
+	login = strings.TrimSpace(string(out))
+	if login == "" {
+		return "", errors.New("look up the GitHub login: gh returned none")
+	}
+	p.mu.Lock()
+	p.login = login
+	p.mu.Unlock()
+	return login, nil
+}
