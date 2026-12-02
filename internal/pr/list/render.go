@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
-	"github.com/charmbracelet/x/ansi"
 
 	"github.com/YoanWai/agent-manager/internal/pr/classify"
 )
@@ -56,7 +55,7 @@ func (l *List) Lines(width, height int) []Line {
 
 	rows := l.visible(l.view)
 	if len(rows) == 0 {
-		out = append(out, Line{Text: paint(l.sty.dim, ansi.Truncate(emptyView, width, "…"))})
+		out = append(out, Line{Text: paint(l.sty.dim, truncate(emptyView, width, "…"))})
 		keys = append(keys, "")
 		return out
 	}
@@ -129,17 +128,17 @@ func (l *List) tabLine(width int) string {
 	a, aw := tab(Others, "others' PRs", others)
 	b, _ := tab(Own, "my PRs", own)
 	l.tabSplit = aw + 1
-	return ansi.Truncate(a+"  "+b, width, "…")
+	return truncate(a+"  "+b, width, "…")
 }
 
 func (l *List) headerLine(text string, width int) string {
-	return paint(l.sty.header, ansi.Truncate(text, width, "…"))
+	return paint(l.sty.header, truncate(text, width, "…"))
 }
 
 func (l *List) banners(width int) []Line {
 	var out []Line
 	add := func(text string, st lipgloss.Style) {
-		out = append(out, Line{Text: paint(st, ansi.Truncate(text, width, "…"))})
+		out = append(out, Line{Text: paint(st, truncate(text, width, "…"))})
 	}
 	b := l.banner
 	if b.Err != "" {
@@ -174,7 +173,7 @@ func (l *List) rowLine(r row, c columns, width int, selected bool) string {
 	}
 	label := "#" + strconv.Itoa(pr.Number)
 	if c.repo >= 0 {
-		label = ansi.Truncate(oneLine(repoShort(pr.Repo)), c.repo, "…") + label
+		label = truncate(oneLine(repoShort(pr.Repo)), c.repo, "…") + label
 	}
 	b.WriteString(paint(name, fit(label, max(c.repo, 0)+c.num)+" "))
 	if c.size > 0 {
@@ -193,5 +192,5 @@ func (l *List) rowLine(r row, c columns, width int, selected bool) string {
 			paint(meta, checkBadges(r.item, l.opts.Emoji)))
 	}
 	b.WriteString(strings.Join(rest, " "))
-	return ansi.Truncate(b.String(), width, "")
+	return truncate(b.String(), width, "")
 }

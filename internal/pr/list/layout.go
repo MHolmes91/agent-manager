@@ -51,8 +51,8 @@ func layout(width int, rows []row, emoji bool, repos int, withSize bool) columns
 }
 
 // squeeze drops columns until the title has minTitle cells: the size first, then the author, then
-// the repo prefix, then the state icon. The title then takes what remains, none when not even a
-// cell is left.
+// the repo prefix, then the state icon. The title then takes what remains, and is left out when
+// that is still under minTitle.
 func (c *columns) squeeze(width int) {
 	if c.room(width) < minTitle {
 		c.size = 0
@@ -74,7 +74,9 @@ func (c *columns) squeeze(width int) {
 	if c.room(width) < minTitle {
 		c.icon = 0
 	}
-	c.title = max(c.room(width), 0)
+	if c.title = c.room(width); c.title < minTitle {
+		c.title = 0
+	}
 }
 
 // prefix is the marker, state icon, repo, number and the gap after them.
@@ -113,8 +115,22 @@ func fit(s string, w int) string {
 	if w <= 0 {
 		return ""
 	}
-	s = ansi.Truncate(s, w, "…")
-	return s + strings.Repeat(" ", w-sw(s))
+	s = truncate(s, w, "…")
+	return s + strings.Repeat(" ", max(0, w-sw(s)))
+}
+
+// truncate cuts s to w cells as ansi.StringWidth, which the root's painter uses, measures them.
+// ansi.Truncate counts a grapheme with an ASCII base such as the keycap 1️⃣ as one cell where
+// StringWidth counts two, so the cut can come out a cell too wide; cut again until it fits.
+func truncate(s string, w int, tail string) string {
+	out := ansi.Truncate(s, w, tail)
+	for cut := w - 1; sw(out) > w && cut >= 0; cut-- {
+		out = ansi.Truncate(s, cut, tail)
+	}
+	if sw(out) > w {
+		return ""
+	}
+	return out
 }
 
 // formatSize is "+adds/-dels", a count above 9999 cut to thousands ("12k"); empty when both are 0.

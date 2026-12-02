@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/charmbracelet/x/ansi"
+
 	"github.com/YoanWai/agent-manager/internal/pr/classify"
 	"github.com/YoanWai/agent-manager/internal/pr/domain"
 )
@@ -169,9 +171,9 @@ func sizedFixture() Data {
 func TestNoLineExceedsWidth(t *testing.T) {
 	two := sizedFixture()
 	two.Others[1].PR.Repo = "acme/other-service"
-	for name, d := range map[string]Data{"standard": fixture(), "sized": sizedFixture(), "two repos": two, "worst": worstFixture(), "concealed": concealedFixture()} {
+	for name, d := range map[string]Data{"standard": fixture(), "sized": sizedFixture(), "two repos": two, "worst": worstFixture(), "concealed": concealedFixture(), "keycap": keycapFixture()} {
 		d.Banner = Banner{Err: "gh: could not reach api.github.com after three attempts\nstack", Stale: true, Warnings: []string{"a", "b", "c", "d", "e"}}
-		for _, w := range []int{20, 29, 40, 70, 110} {
+		for _, w := range []int{20, 25, 29, 40, 47, 50, 59, 70, 110} {
 			for _, emoji := range []bool{true, false} {
 				for _, keys := range [][]string{nil, {"2"}, {"h", "G"}} {
 					l := newList(d, Options{Emoji: emoji})
@@ -216,8 +218,8 @@ func TestDropOrderSizeAuthorRepoIcon(t *testing.T) {
 				t.Errorf("width %d: %s came back after being dropped at %d", w, name, gone[name])
 			}
 		}
-		if c.title > 0 && c.title < minTitle && (c.size > 0 || c.author > 0 || c.repo >= 0 || c.icon > 0) {
-			t.Errorf("width %d: title %d under the minimum while %+v is still shown", w, c.title, c)
+		if c.title != 0 && c.title < minTitle {
+			t.Errorf("width %d: title of %d cells, want it left out under %d", w, c.title, minTitle)
 		}
 	}
 	if !(gone["size"] > gone["author"] && gone["author"] > gone["repo"] && gone["repo"] > gone["icon"] && gone["icon"] > 0) {
@@ -364,6 +366,94 @@ func TestStateColumnAligned(t *testing.T) {
 			if len(cols) != 1 {
 				t.Errorf("w=%d emoji=%v: '#' starts at columns %v, want one column:\n%s", w, emoji, cols, strings.Join(lines, "\n"))
 			}
+		}
+	}
+}
+
+// keycapFixture holds graphemes with an ASCII base, which ansi.Truncate and ansi.StringWidth
+// measure differently, in titles, an author and a repo.
+func keycapFixture() Data {
+	d := worstFixture()
+	d.Others[0].PR.Title = "Step 1️⃣ done"
+	d.Others[1].PR.Title = "keycap 1️⃣ flag " + strings.Repeat("1️⃣ ", 30)
+	d.Others[2].PR.Author.Login = "dev1️⃣1️⃣1️⃣1️⃣1️⃣1️⃣1️⃣1️⃣"
+	d.Others[3].PR.Repo = "acme/repo1️⃣1️⃣1️⃣1️⃣1️⃣1️⃣"
+	d.Own[0].PR.Title = "Step 1️⃣ done"
+	return d
+}
+
+func TestKeycapTitleNeverPanicsOrOverflows(t *testing.T) {
+	for _, d := range []Data{keycapFixture(), {
+		Others: []classify.Item{item(classify.NewTeam, pr(1, "keycap 1️⃣ flag", "dev"))},
+		Banner: Banner{Err: "1️⃣ boom", Stale: true, Warnings: []string{"1️⃣ warn"}},
+	}} {
+		for w := 1; w <= 120; w++ {
+			for _, emoji := range []bool{true, false} {
+				for _, view := range []string{"1", "2"} {
+					l := newList(d, Options{Emoji: emoji})
+					press(l, view)
+					for _, line := range l.Lines(w, 40) {
+						if got := ansi.StringWidth(line.Text); got > w {
+							t.Fatalf("width %d emoji %v view %s: line is %d cells: %q", w, emoji, view, got, ansi.Strip(line.Text))
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestTruncateMeasuresLikeStringWidth(t *testing.T) {
+	for w := 0; w <= 12; w++ {
+		for _, tail := range []string{"", "…"} {
+			if got := truncate("keycap 1️⃣ flag 1️⃣ 1️⃣", w, tail); ansi.StringWidth(got) > w {
+				t.Errorf("truncate to %d cells (tail %q) = %q, %d cells", w, tail, got, ansi.StringWidth(got))
+			}
+		}
+	}
+}
+
+func TestTitleFragmentsAreLeftOut(t *testing.T) {
+	d := worstFixture()
+	d.Others = d.Others[:2]
+	for _, c := range []struct {
+		w     int
+		emoji bool
+		want  []string
+	}{
+		{20, true, []string{
+			"others' PRs (2)  my…",
+			"⏱️ AWAITING (human)…",
+			"▌#10000 🪦🤖📝❌📦🟡",
+			"⏱️🤖 AWAITING (bot)…",
+			" #10001 🪦🤖📝❌📦🟡",
+		}},
+		{22, true, []string{
+			"others' PRs (2)  my P…",
+			"⏱️ AWAITING (human) (…",
+			"▌#10000 🪦🤖📝❌📦🟡",
+			"⏱️🤖 AWAITING (bot) (…",
+			" #10001 🪦🤖📝❌📦🟡",
+		}},
+		{24, true, []string{
+			"others' PRs (2)  my PRs…",
+			"⏱️ AWAITING (human) (1)",
+			"▌#10000 🪦🤖📝❌📦🟡",
+			"⏱️🤖 AWAITING (bot) (1)",
+			" #10001 🪦🤖📝❌📦🟡",
+		}},
+		{20, false, []string{
+			"others' PRs (2)  my…",
+			"[W] AWAITING (human…",
+			"▌#10000 xBDXQ~",
+			"[Wb] AWAITING (bot)…",
+			" #10001 xBDXQ~",
+		}},
+	} {
+		l := newList(d, Options{Emoji: c.emoji})
+		got := frame(l, c.w, 10)
+		if strings.Join(got, "\n") != strings.Join(c.want, "\n") {
+			t.Errorf("width %d emoji %v:\n%s\nwant\n%s", c.w, c.emoji, strings.Join(got, "\n"), strings.Join(c.want, "\n"))
 		}
 	}
 }
