@@ -44,12 +44,26 @@ type Poller struct {
 	lastFull time.Time
 	inflight *flight
 
+	handled func(domain.PR) classify.Mark
+
 	// onWait is a test seam, called when a caller starts waiting on a running refresh.
 	onWait func()
 }
 
-func NewPoller(r github.Reader, run exec.Runner, cfg prconfig.Config) *Poller {
-	return &Poller{rd: r, run: run, cfg: cfg, login: cfg.Login}
+type Option func(*Poller)
+
+// WithHandled supplies the handled marks. The Poller calls f from its own goroutines, so f must be
+// safe for concurrent use: read an immutable snapshot such as prstate.Store.Handled returns.
+func WithHandled(f func(domain.PR) classify.Mark) Option {
+	return func(p *Poller) { p.handled = f }
+}
+
+func NewPoller(r github.Reader, run exec.Runner, cfg prconfig.Config, opts ...Option) *Poller {
+	p := &Poller{rd: r, run: run, cfg: cfg, login: cfg.Login}
+	for _, opt := range opts {
+		opt(p)
+	}
+	return p
 }
 
 func (p *Poller) Interval() time.Duration {
@@ -147,6 +161,7 @@ func (p *Poller) refresh(ctx context.Context, now time.Time, full bool) (Result,
 
 	rules := p.cfg.Rules()
 	rules.Login = login
+	rules.Handled = p.handled
 	return Result{
 		Others:   classify.Others(prs, rules),
 		Own:      classify.Own(prs, rules),

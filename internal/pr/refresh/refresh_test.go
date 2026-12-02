@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/YoanWai/agent-manager/internal/pr/classify"
 	"github.com/YoanWai/agent-manager/internal/pr/domain"
 	"github.com/YoanWai/agent-manager/internal/pr/exec"
 	"github.com/YoanWai/agent-manager/internal/pr/github"
@@ -415,4 +416,43 @@ func TestRefreshFailedFullRunStaysFull(t *testing.T) {
 	if f, u := rd.counts("acme/a"); f != 2 || u != 0 {
 		t.Fatalf("fetch=%d update=%d, want 2 and 0", f, u)
 	}
+}
+
+func TestRefreshUsesTheHandledLookup(t *testing.T) {
+	rd := newReader()
+	rd.prs["acme/a"] = []domain.PR{pr("acme/a", 1, "user-1"), pr("acme/a", 2, "user-2")}
+	marked := t0.Add(-time.Hour)
+	lookup := func(p domain.PR) classify.Mark {
+		if p.Number == 1 {
+			return classify.Mark{At: marked}
+		}
+		return classify.Mark{}
+	}
+	res, err := NewPoller(rd, &exec.Fake{}, config("acme/a"), WithHandled(lookup)).Refresh(context.Background(), t0, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	states := map[int]classify.State{}
+	for _, it := range res.Others {
+		states[it.PR.Number] = it.State
+	}
+	if states[1] != classify.Handled || states[2] == classify.Handled {
+		t.Fatalf("states = %v", states)
+	}
+
+	res, err = NewPoller(newReaderWith(rd.prs), &exec.Fake{}, config("acme/a")).Refresh(context.Background(), t0, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range res.Others {
+		if it.State == classify.Handled {
+			t.Fatalf("PR %d handled without a lookup", it.PR.Number)
+		}
+	}
+}
+
+func newReaderWith(prs map[string][]domain.PR) *fakeReader {
+	rd := newReader()
+	rd.prs = prs
+	return rd
 }
