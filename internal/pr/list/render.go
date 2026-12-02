@@ -49,8 +49,12 @@ func (l *List) Lines(width, height int) []Line {
 	if bodyH <= 0 {
 		return out
 	}
-	// finish pads so the status lines end the window.
+	// finish pads so the status lines end the window; with none reserved, the selected row's own
+	// status takes the lines a short body leaves free, if any.
 	finish := func() []Line {
+		if len(status) == 0 {
+			status = l.rowStatusLines(width, height-len(out))
+		}
 		if len(status) == 0 {
 			return out
 		}
@@ -196,34 +200,60 @@ func (l *List) rowLine(r row, c columns, width int, selected bool) string {
 		b.WriteString(paint(meta, strings.Repeat(" ", max(0, c.size-sw(s)))+s+" "))
 	}
 	var rest []string
+	busy := l.busyCell(r, c, width)
 	if c.title > 0 {
-		rest = append(rest, paint(name, fit(OneLine(pr.Title), c.title)))
+		rest = append(rest, paint(name, fit(OneLine(pr.Title), c.title-busy.take)))
 	}
 	if c.author > 0 {
 		rest = append(rest, paint(meta, fit(OneLine(pr.Author.Login), c.author)))
 	}
 	if c.badges > 0 {
-		rest = append(rest, l.badgeCell(r, c.badges, meta))
+		rest = append(rest, l.badgeCell(r, busy, meta))
 	}
 	b.WriteString(strings.Join(rest, " "))
 	return truncate(b.String(), width, "")
 }
 
-// badgeCell is the session glyph and the badges of a row; a busy verb takes the glyph's place,
-// cut to what the column leaves it.
-func (l *List) badgeCell(r row, w int, meta lipgloss.Style) string {
-	checks := rowChecks(r, l.opts.Emoji)
-	head := paint(l.sty.session(r.session), sessionIcon(r.session, l.opts.Emoji))
-	gap := ""
-	if r.busy != "" {
-		if checks != "" {
-			gap = " "
-		}
-		if room := min(w-sw(checks)-len(gap), maxBusy); room >= 1 {
-			head = paint(l.sty.dim, truncate(r.busy, room, "…"))
-		} else {
-			gap = ""
-		}
+// busyCell is how a busy row shows its verb. The columns are shared and never widen for it: the
+// row takes the cells it needs from its own title, down to minTitle, or from the cells a missing
+// title leaves free, and cuts the verb to what it got. The verb replaces the session glyph.
+type busyCell struct {
+	verb string
+	gap  string
+	take int
+}
+
+func (l *List) busyCell(r row, c columns, width int) busyCell {
+	if r.busy == "" {
+		return busyCell{}
 	}
-	return head + gap + paint(meta, checks)
+	checks := sw(rowChecks(r, l.opts.Emoji))
+	want := checks + min(checks, 1) + min(maxBusy, sw(r.busy))
+	spare := max(0, c.room(width))
+	if c.title > 0 {
+		spare = max(0, c.title-minTitle)
+	}
+	take := min(max(0, want-c.badges), spare)
+	cells := c.badges + take - checks
+	gap := 0
+	if checks > 0 && cells >= 2 {
+		gap = 1
+	}
+	room := min(cells-gap, maxBusy)
+	if room < 1 {
+		return busyCell{}
+	}
+	if c.title == 0 {
+		take = 0
+	}
+	return busyCell{verb: truncate(r.busy, room, "…"), gap: strings.Repeat(" ", gap), take: take}
+}
+
+// badgeCell is the session glyph and the badges of a row, the verb in the glyph's place when busy.
+func (l *List) badgeCell(r row, busy busyCell, meta lipgloss.Style) string {
+	head := paint(l.sty.session(r.session), sessionIcon(r.session, l.opts.Emoji))
+	if busy.verb != "" {
+		head = paint(l.sty.dim, busy.verb) + busy.gap
+	}
+	return head + paint(meta, rowChecks(r, l.opts.Emoji))
 }

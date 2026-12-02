@@ -14,12 +14,29 @@ func (l *List) SetStatus(text string) { l.status = OneLine(text) }
 // SetClock sets the face shown before the status line, "" hides it.
 func (l *List) SetClock(face string) { l.clock = strings.TrimSpace(OneLine(face)) }
 
-// statusLines is the status, or the selected row's own, behind the clock face, wrapped to the
-// width and cut to at most limit lines; the last one ends with an ellipsis when text was cut.
+// statusLines is the transient status and the clock face that Lines reserves room for, nil when
+// there is neither. The selected row's own status never reserves: see rowStatusLines.
 func (l *List) statusLines(width, limit int) []Line {
+	return l.wrapStatus(strings.TrimSpace(l.status), truncate(l.clock, width, "…"), width, limit)
+}
+
+// rowStatusLines is the selected row's own status, for the lines a short body leaves free. It
+// takes no room from the body, so selecting a row never moves the rows.
+func (l *List) rowStatusLines(width, limit int) []Line {
+	if l.status != "" || l.clock != "" {
+		return nil
+	}
+	r, ok := l.selectedRow()
+	if !ok {
+		return nil
+	}
+	return l.wrapStatus(strings.TrimSpace(OneLine(rowStatus(r.item))), "", width, limit)
+}
+
+// wrapStatus wraps text behind the face to the width and cuts it to at most limit lines; the
+// last one ends with an ellipsis when text was cut.
+func (l *List) wrapStatus(text, face string, width, limit int) []Line {
 	limit = min(limit, maxStatusLines)
-	text := strings.TrimSpace(l.Status())
-	face := truncate(l.clock, width, "…")
 	if limit < 1 || (text == "" && face == "") {
 		return nil
 	}

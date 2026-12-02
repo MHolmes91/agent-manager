@@ -526,11 +526,12 @@ func TestNarrowRowsStillKeepNumberAndBadgesWithBusyMarker(t *testing.T) {
 						t.Errorf("%s: number missing: %q", label, text)
 					}
 					checks := checkBadges(it, emoji)
-					rest, ok := strings.CutSuffix(text, " "+checks)
+					rest, ok := strings.CutSuffix(text, checks)
 					if !ok {
 						t.Errorf("%s: badges %q are not the end of %q", label, checks, text)
 						continue
 					}
+					rest = strings.TrimRight(rest, " ")
 					shown := rest[strings.LastIndex(rest, " ")+1:]
 					if !(shown == verb || (strings.HasSuffix(shown, "…") && strings.HasPrefix(verb, strings.TrimSuffix(shown, "…")))) {
 						t.Errorf("%s: %q before the badges is neither the verb nor a shortened verb: %q", label, shown, text)
@@ -553,6 +554,46 @@ func TestBusyVerbIsCappedAndLeavesTheTitleItsRoom(t *testing.T) {
 		}
 		if strings.Contains(text, "#3631") && !strings.Contains(text, "Fix login") {
 			t.Errorf("the verb pushed the title out at width 80: %q", text)
+		}
+	}
+}
+
+func TestRowsThatAreNotBusyRenderTheSameWithABusyRow(t *testing.T) {
+	for name, d := range map[string]Data{"worst": worstFixture(), "fixture": fixture()} {
+		for _, w := range []int{29, 35, 47, 60, 80} {
+			for _, emoji := range []bool{true, false} {
+				for _, view := range []string{"1", "2"} {
+					base := newList(d, Options{Emoji: emoji})
+					press(base, view)
+					want := base.Lines(w, 40)
+					var busyKey string
+					for y := range want {
+						if k, ok := base.RowAt(y); ok && y > 3 {
+							busyKey = k
+						}
+					}
+					busy := d
+					busy.Busy = map[string]string{busyKey: "re-requesting"}
+					l := newList(busy, Options{Emoji: emoji})
+					press(l, view)
+					got := l.Lines(w, 40)
+					label := fmt.Sprintf("%s width %d emoji %v view %s", name, w, emoji, view)
+					if len(got) != len(want) {
+						t.Fatalf("%s: %d lines, want %d", label, len(got), len(want))
+					}
+					for y := range want {
+						if k, _ := l.RowAt(y); k == busyKey && k != "" {
+							if got[y] == want[y] {
+								t.Errorf("%s: the busy row %q did not change", label, ansi.Strip(got[y].Text))
+							}
+							continue
+						}
+						if got[y] != want[y] {
+							t.Errorf("%s: line %d moved\n%q\nwas\n%q", label, y, got[y].Text, want[y].Text)
+						}
+					}
+				}
+			}
 		}
 	}
 }

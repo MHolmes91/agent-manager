@@ -114,6 +114,86 @@ func TestClickDoesNotMoveTheWindow(t *testing.T) {
 	}
 }
 
+func queuedRows(n int, queued ...int) Data {
+	d := manyRows(n)
+	for _, q := range queued {
+		p := &d.Others[q-100].PR
+		p.InMergeQueue, p.QueueState, p.QueuePosition = true, "AWAITING_CHECKS", 1
+	}
+	return d
+}
+
+func TestClickDoesNotMoveTheWindowWithAQueuedRow(t *testing.T) {
+	l := newList(queuedRows(40, 131, 132), Options{})
+	press(l, "G")
+	first := frame(l, 60, 10)
+	if got := l.Click(3, 2, clock); got.Intent != Redraw {
+		t.Fatalf("click: %+v", got)
+	}
+	if n := selectedNumber(t, l); n != 132 {
+		t.Fatalf("the click on line 2 selected #%d, want #132", n)
+	}
+	got := frame(l, 60, 10)
+	if unmarked(got) != unmarked(first) || len(got) != len(first) {
+		t.Errorf("a click on a queued row rescrolled the list:\n%s\nwas\n%s", strings.Join(got, "\n"), strings.Join(first, "\n"))
+	}
+}
+
+func TestClickOnTheBottomRowOfAQueuedRowKeepsTheGeometryAndDoubleClicks(t *testing.T) {
+	l := newList(queuedRows(40, 107), Options{})
+	first := frame(l, 60, 10)
+	top, bodyH := l.top[Others], l.bodyH
+	if _, ok := l.RowAt(9); !ok || !strings.Contains(first[9], "#107") {
+		t.Fatalf("setup: #107 is not on line 9:\n%s", strings.Join(first, "\n"))
+	}
+	if got := l.Click(3, 9, clock); got.Intent != Redraw {
+		t.Fatalf("click: %+v", got)
+	}
+	got := frame(l, 60, 10)
+	if l.top[Others] != top || l.bodyH != bodyH {
+		t.Errorf("selecting the queued row moved the window: top %d body %d, was %d and %d", l.top[Others], l.bodyH, top, bodyH)
+	}
+	if unmarked(got) != unmarked(first) || !strings.Contains(got[9], "#107") {
+		t.Errorf("the clicked row moved:\n%s\nwas\n%s", strings.Join(got, "\n"), strings.Join(first, "\n"))
+	}
+	if k, ok := l.RowAt(9); !ok || k != "acme/web#107" {
+		t.Errorf("line 9 maps to %q %v after the click", k, ok)
+	}
+	if got := l.Click(3, 9, clock.Add(100*time.Millisecond)); got.Intent != Open || got.Key != "acme/web#107" {
+		t.Errorf("second click: %+v, want open acme/web#107", got)
+	}
+}
+
+func TestKeyOntoAQueuedRowAtTheBottomKeepsTheGeometry(t *testing.T) {
+	l := newList(queuedRows(40, 107), Options{})
+	l.Lines(60, 10)
+	top, bodyH := l.top[Others], l.bodyH
+	for i := 0; i < 7; i++ {
+		l.Key("j")
+		l.Lines(60, 10)
+	}
+	if n := selectedNumber(t, l); n != 107 {
+		t.Fatalf("selected #%d, want #107", n)
+	}
+	got := frame(l, 60, 10)
+	if l.top[Others] != top || l.bodyH != bodyH || !strings.Contains(got[9], "#107") {
+		t.Errorf("moving onto the queued row moved the window: top %d body %d, was %d and %d:\n%s", l.top[Others], l.bodyH, top, bodyH, strings.Join(got, "\n"))
+	}
+}
+
+func TestRowStatusIsDrawnOnlyInFreeLines(t *testing.T) {
+	l := newList(queuedRows(3, 101), Options{})
+	press(l, "j")
+	got := frame(l, 60, 10)
+	if len(got) != 10 || got[9] != "queued #1 of acme/web: awaiting checks" || l.bodyH != 9 {
+		t.Errorf("short body: row status not on the last free line:\n%s", strings.Join(got, "\n"))
+	}
+	l = newList(queuedRows(40, 100), Options{})
+	if got := frame(l, 60, 10); len(got) != 10 || strings.Contains(strings.Join(got, "\n"), "queued") {
+		t.Errorf("full body: the row status took a body line:\n%s", strings.Join(got, "\n"))
+	}
+}
+
 func TestDoubleClickOpensWithinWindow(t *testing.T) {
 	l := newList(fixture(), Options{})
 	frame(l, 80, 30)
