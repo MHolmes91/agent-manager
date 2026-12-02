@@ -117,9 +117,9 @@ func (m *Model) prContentLines(width, height int) ([]contentLine, bool) {
 	if ok {
 		pr := item.PR
 		texts = []string{
-			lipgloss.NewStyle().Foreground(uitheme.ColorBright()).Bold(true).Render(pr.Title),
-			uitheme.SubtleStyle().Render(pr.URL),
-			uitheme.MutedStyle().Render("by ") + uitheme.ValueStyle().Render(pr.Author.Login),
+			lipgloss.NewStyle().Foreground(uitheme.ColorBright()).Bold(true).Render(list.OneLine(pr.Title)),
+			uitheme.SubtleStyle().Render(list.OneLine(pr.URL)),
+			uitheme.MutedStyle().Render("by ") + uitheme.ValueStyle().Render(list.OneLine(pr.Author.Login)),
 			uitheme.LabelStyle().Render(list.StateName(item.State)),
 		}
 	}

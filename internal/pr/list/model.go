@@ -208,7 +208,7 @@ func (l *List) Status() string {
 		return l.status
 	}
 	if r, ok := l.selectedRow(); ok {
-		return oneLine(rowStatus(r.item))
+		return OneLine(rowStatus(r.item))
 	}
 	return ""
 }

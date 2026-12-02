@@ -243,6 +243,17 @@ func TestPRViewOpenReviewAndRefreshAreInert(t *testing.T) {
 	}
 }
 
+func TestPRViewKeysFenceTheForeground(t *testing.T) {
+	m := prModel(t)
+	for _, msg := range []tea.KeyMsg{runeKey("j"), runeKey("x")} {
+		before := m.gens.foreground
+		m.handleKey(msg)
+		if m.gens.foreground <= before {
+			t.Errorf("%s did not take the foreground", msg)
+		}
+	}
+}
+
 func TestPRViewHelpSettingsMessagesQuitStillWork(t *testing.T) {
 	m := prModel(t)
 	m.services.cfg = config.Config{Tools: map[string]config.Tool{"claude": {Command: "cat"}}}
@@ -334,19 +345,40 @@ func TestPRViewContentColumnPressDoesNotFocusARealSession(t *testing.T) {
 }
 
 func TestPRViewRightClickIsSwallowed(t *testing.T) {
-	m := prModel(t)
-	before := realRailOf(m)
+	m := shotModel()
+	preparedView(m)
+	y0, _ := m.bodyYRange()
+	// A left press on a rail row arms the rail's click focus, which any
+	// press that reaches rail.Mouse clears: the spy on the real rail.
+	m = leftPress(m, 10, y0+1)
+	m.handleKey(runeKey("p"))
+	if !m.prActive() {
+		t.Fatal("p did not enter the PR view")
+	}
+	m.workspace.pr.list.SetData(prTestData())
+	preparedView(m)
+	rail := m.rail
 	start := prSelected(t, m)
 	y := prRowY(t, m, "#103")
-	for _, button := range []tea.MouseButton{tea.MouseButtonRight, tea.MouseButtonMiddle} {
-		m.handleMouse(tea.MouseMsg{X: 4, Y: y, Action: tea.MouseActionPress, Button: button})
-		m.handleMouse(tea.MouseMsg{X: 4, Y: y, Action: tea.MouseActionRelease, Button: button})
+	divider := m.dividerX()
+	for _, x := range []int{4, divider + 1, divider + 10} {
+		for _, button := range []tea.MouseButton{tea.MouseButtonRight, tea.MouseButtonMiddle} {
+			for _, action := range []tea.MouseAction{tea.MouseActionPress, tea.MouseActionRelease} {
+				if _, _, ok := m.prMouse(tea.MouseMsg{X: x, Y: y, Action: action, Button: button}); !ok {
+					t.Errorf("x %d button %v action %v fell through to the real rail", x, button, action)
+				}
+				m.handleMouse(tea.MouseMsg{X: x, Y: y, Action: action, Button: button})
+			}
+		}
+	}
+	if _, _, ok := m.prMouse(tea.MouseMsg{X: divider, Y: y, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft}); ok {
+		t.Error("a left press on the divider did not fall through to the drag")
+	}
+	if !reflect.DeepEqual(m.rail, rail) {
+		t.Fatal("a right or middle click reached the real rail")
 	}
 	if m.rail.MenuOpen() || prSelected(t, m) != start {
 		t.Fatalf("a right or middle click acted: menu %t, selected #%d", m.rail.MenuOpen(), prSelected(t, m))
-	}
-	if after := realRailOf(m); !reflect.DeepEqual(after, before) {
-		t.Fatal("a right click reached the real rail")
 	}
 }
 

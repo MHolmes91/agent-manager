@@ -457,3 +457,19 @@ func TestTitleFragmentsAreLeftOut(t *testing.T) {
 		}
 	}
 }
+
+func TestOneLineMakesHostileTextInert(t *testing.T) {
+	cases := map[string][2]string{
+		"ansi":    {"a\x1b[31mred\x1b[0m\x1b[2Jb", "aredb"},
+		"osc":     {"a\x1b]52;c;aGk=\x07b\x1b]8;;https://x\x1b\\c", "abc"},
+		"c1":      {"a\u009b31mb\u0085c", "a31mbc"},
+		"bidi":    {"a‮b⁦c⁩", "abc"},
+		"breaks":  {"a\nb\r\nc\td", "a b  c d"},
+		"control": {"a\x07b\x00c\x7fd", "abcd"},
+	}
+	for name, c := range cases {
+		if got := OneLine(c[0]); got != c[1] {
+			t.Errorf("%s: OneLine(%q) = %q, want %q", name, c[0], got, c[1])
+		}
+	}
+}

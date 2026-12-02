@@ -32,9 +32,9 @@ func layout(width int, rows []row, emoji bool, repos int, withSize bool) columns
 	for _, r := range rows {
 		pr := r.item.PR
 		c.num = max(c.num, 1+len(strconv.Itoa(pr.Number)))
-		c.author = max(c.author, min(maxAuthor, sw(oneLine(pr.Author.Login))))
+		c.author = max(c.author, min(maxAuthor, sw(OneLine(pr.Author.Login))))
 		c.badges = max(c.badges, sw(rowBadges(r, emoji)))
-		repoW = max(repoW, sw(oneLine(repoShort(pr.Repo))))
+		repoW = max(repoW, sw(OneLine(repoShort(pr.Repo))))
 		if withSize && width >= minSizePane {
 			c.size = max(c.size, sw(sizeText(r)))
 		}
@@ -158,7 +158,9 @@ func firstLine(s string) string {
 	return s
 }
 
-func oneLine(s string) string {
+// OneLine makes a string from GitHub inert on one line: no escape sequence, control character or
+// bidi override reaches the terminal, and line breaks and tabs become spaces.
+func OneLine(s string) string {
 	s = ansi.Strip(s)
 	return strings.Map(func(r rune) rune {
 		if r == '\n' || r == '\r' || r == '\t' {

@@ -138,7 +138,7 @@ func (l *List) banners(width int) []Line {
 	}
 	b := l.banner
 	if b.Err != "" {
-		add("error: "+oneLine(firstLine(b.Err)), l.sty.errored)
+		add("error: "+OneLine(firstLine(b.Err)), l.sty.errored)
 	}
 	if b.Stale {
 		add(staleBanner, l.sty.waiting)
@@ -148,7 +148,7 @@ func (l *List) banners(width int) []Line {
 			add(fmt.Sprintf("warning: %d more", len(b.Warnings)-maxWarnings), l.sty.waiting)
 			break
 		}
-		add("warning: "+oneLine(firstLine(w)), l.sty.waiting)
+		add("warning: "+OneLine(firstLine(w)), l.sty.waiting)
 	}
 	return out
 }
@@ -169,7 +169,7 @@ func (l *List) rowLine(r row, c columns, width int, selected bool) string {
 	}
 	label := "#" + strconv.Itoa(pr.Number)
 	if c.repo >= 0 {
-		label = truncate(oneLine(repoShort(pr.Repo)), c.repo, "…") + label
+		label = truncate(OneLine(repoShort(pr.Repo)), c.repo, "…") + label
 	}
 	b.WriteString(paint(name, fit(label, max(c.repo, 0)+c.num)+" "))
 	if c.size > 0 {
@@ -178,10 +178,10 @@ func (l *List) rowLine(r row, c columns, width int, selected bool) string {
 	}
 	var rest []string
 	if c.title > 0 {
-		rest = append(rest, paint(name, fit(oneLine(pr.Title), c.title)))
+		rest = append(rest, paint(name, fit(OneLine(pr.Title), c.title)))
 	}
 	if c.author > 0 {
-		rest = append(rest, paint(meta, fit(oneLine(pr.Author.Login), c.author)))
+		rest = append(rest, paint(meta, fit(OneLine(pr.Author.Login), c.author)))
 	}
 	if c.badges > 0 {
 		rest = append(rest, paint(l.sty.session(r.session), SessionIcon(r.session, l.opts.Emoji))+

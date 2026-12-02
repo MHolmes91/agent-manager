@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/YoanWai/agent-manager/internal/pr/classify"
 	"github.com/YoanWai/agent-manager/internal/pr/list"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
@@ -146,5 +147,25 @@ func TestPRViewFooterPairsAreClickable(t *testing.T) {
 	m = clickLabel(t, m, "back")
 	if m.workspace.pr.on {
 		t.Fatal("clicking back did not leave the PR view")
+	}
+}
+
+func TestPRViewDetailPaintsGitHubTextInert(t *testing.T) {
+	m := prModel(t)
+	hostile := prTestPR(101, "evil\x1b]52;c;aGk=\x07title\x1b[2J\rtail\u202e")
+	hostile.URL = "https://github.com/acme/web/pull/101\x1b]8;;https://bad\x07\r"
+	hostile.Author.Login = "some\x1b[31mone\u009b\r"
+	m.workspace.pr.list.SetData(list.Data{Others: []classify.Item{{PR: hostile, State: classify.AwaitingHuman}}})
+	frame := preparedView(m)
+	for _, bad := range []string{"\x1b]52", "\x1b[2J", "\x1b]8;;https://bad", "\x07", "\r", "\u202e", "\u009b", "\x1b[31mone"} {
+		if strings.Contains(frame, bad) {
+			t.Errorf("the frame carries %q from GitHub text", bad)
+		}
+	}
+	plain := ansi.Strip(frame)
+	for _, want := range []string{"eviltitle tail", "https://github.com/acme/web/pull/101", "by someone"} {
+		if !strings.Contains(plain, want) {
+			t.Errorf("the detail lost %q:\n%s", want, plain)
+		}
 	}
 }
