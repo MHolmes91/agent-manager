@@ -453,10 +453,13 @@ const prTestConfig = "login = \"me-login\"\n[repos.\"acme/web\"]\npath = \"/tmp/
 // prWire points the PR view at a config file and a poller over rd and run.
 func prWire(t *testing.T, path string, rd github.Reader, run exec.Runner) {
 	t.Helper()
-	oldPath, oldNew := prConfigPath, prNewPoller
+	oldPath, oldNew, oldTick := prConfigPath, prNewPoller, prTick
+	prTick = func(_ time.Duration, fn func(time.Time) tea.Msg) tea.Cmd {
+		return func() tea.Msg { return fn(time.Time{}) }
+	}
 	prConfigPath = func() string { return path }
 	prNewPoller = func(cfg prconfig.Config) *refresh.Poller { return refresh.NewPoller(rd, run, cfg) }
-	t.Cleanup(func() { prConfigPath, prNewPoller = oldPath, oldNew })
+	t.Cleanup(func() { prConfigPath, prNewPoller, prTick = oldPath, oldNew, oldTick })
 }
 
 // prMsgOf runs cmd and every command a batch holds, and returns the first
@@ -512,6 +515,32 @@ func prLive(t *testing.T, rd github.Reader, run exec.Runner, body string) *Model
 		_, _ = m.handleMsg(prMsgOf[prFetchMsg](t, cmd))
 	}
 	return m
+}
+
+// prRunAll runs cmd and every command a batch holds, in order, and returns
+// the messages; the wired tick answers at once, so a chain shows as a prTickMsg.
+func prRunAll(cmd tea.Cmd) []tea.Msg {
+	if cmd == nil {
+		return nil
+	}
+	msg := cmd()
+	if batch, ok := msg.(tea.BatchMsg); ok {
+		var out []tea.Msg
+		for _, sub := range batch {
+			out = append(out, prRunAll(sub)...)
+		}
+		return out
+	}
+	return []tea.Msg{msg}
+}
+
+func prTicks(msgs []tea.Msg) (n int) {
+	for _, msg := range msgs {
+		if _, ok := msg.(prTickMsg); ok {
+			n++
+		}
+	}
+	return n
 }
 
 func prFrameText(m *Model) string {
@@ -650,15 +679,74 @@ func TestPRNoReposShowsConfigPath(t *testing.T) {
 func TestPRTickRearmsOnlyWhileOn(t *testing.T) {
 	m := prLive(t, &prStubReader{res: prStubResult()}, &exec.Fake{}, prTestConfig)
 	gen := m.workspace.pr.gen
-	if _, cmd := m.handleMsg(prTickMsg{gen: gen}); cmd == nil {
-		t.Fatal("a tick while on did not re-arm")
+	_, cmd := m.handleMsg(prTickMsg{gen: gen})
+	if n := prTicks(prRunAll(cmd)); n != 1 {
+		t.Fatalf("a tick while on started %d chains, want 1", n)
 	}
 	m.handleKey(key("esc"))
-	if _, cmd := m.handleMsg(prTickMsg{gen: gen}); cmd != nil {
+	if _, cmd := m.handleMsg(prTickMsg{gen: gen}); prTicks(prRunAll(cmd)) != 0 {
 		t.Fatal("a tick after leaving re-armed")
 	}
-	if _, cmd := m.handleMsg(prTickMsg{gen: m.workspace.pr.gen}); cmd != nil {
+	if _, cmd := m.handleMsg(prTickMsg{gen: m.workspace.pr.gen}); prTicks(prRunAll(cmd)) != 0 {
 		t.Fatal("a tick of the current generation re-armed while off")
+	}
+}
+
+func TestPRTwoConfigAnswersOfOneGenerationStartOneChain(t *testing.T) {
+	prWire(t, prWriteConfig(t, prTestConfig), &prStubReader{res: prStubResult()}, &exec.Fake{})
+	m := shotModel()
+	m.selectSessionRow(t, "notes")
+	preparedView(m)
+	_, cmd := m.handleKey(runeKey("p"))
+	msg := prMsgOf[prConfigMsg](t, cmd)
+	var ticks int
+	for range 2 {
+		_, cmd := m.handleMsg(msg)
+		ticks += prTicks(prRunAll(cmd))
+	}
+	if ticks != 1 {
+		t.Fatalf("two config answers of one generation started %d tick chains, want 1", ticks)
+	}
+}
+
+func TestPRRefreshBeforeTheConfigAnswersStartsOneChain(t *testing.T) {
+	m := prLive(t, &prStubReader{res: prStubResult()}, &exec.Fake{}, "")
+	if !m.workspace.pr.cfgFailed {
+		t.Fatal("test setup: the config did not fail")
+	}
+	m.handleKey(key("esc"))
+	_, enter := m.handleKey(runeKey("p"))
+	if err := os.WriteFile(prConfigPath(), []byte(prTestConfig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, retry := m.handleKey(runeKey("r"))
+	if retry == nil {
+		t.Fatal("r returned no command while the config was failed")
+	}
+	var ticks int
+	for _, cmd := range []tea.Cmd{enter, retry} {
+		_, next := m.handleMsg(prMsgOf[prConfigMsg](t, cmd))
+		ticks += prTicks(prRunAll(next))
+	}
+	if ticks != 1 {
+		t.Fatalf("%d tick chains are live, want 1", ticks)
+	}
+}
+
+func TestPRDoubleRefreshOnAFailedConfigStartsOneChain(t *testing.T) {
+	m := prLive(t, &prStubReader{res: prStubResult()}, &exec.Fake{}, "")
+	if err := os.WriteFile(prConfigPath(), []byte(prTestConfig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, first := m.handleKey(runeKey("r"))
+	_, second := m.handleKey(runeKey("r"))
+	var ticks int
+	for _, cmd := range []tea.Cmd{first, second} {
+		_, next := m.handleMsg(prMsgOf[prConfigMsg](t, cmd))
+		ticks += prTicks(prRunAll(next))
+	}
+	if ticks != 1 {
+		t.Fatalf("%d tick chains are live, want 1", ticks)
 	}
 }
 

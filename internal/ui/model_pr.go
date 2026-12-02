@@ -34,6 +34,9 @@ type prState struct {
 	poller    *refresh.Poller
 	cfg       prconfig.Config
 	cfgFailed bool
+	// ticking is set while this generation's tick chain is live; it keeps a
+	// second config answer of the same generation from starting another.
+	ticking bool
 	// others and own are the last good rows, re-sent under an error banner
 	// because SetData replaces the rows with whatever it is given.
 	others, own []classify.Item
@@ -58,6 +61,7 @@ const prFetchTimeout = 2 * time.Minute
 var (
 	prNow        = time.Now
 	prConfigPath = prconfig.DefaultPath
+	prTick       = tea.Tick
 	prNewPoller  = func(cfg prconfig.Config) *refresh.Poller {
 		run := exec.OS{}
 		return refresh.NewPoller(github.NewReader(run), run, cfg)
@@ -81,6 +85,7 @@ func (m *Model) prEnter() tea.Cmd {
 	}
 	m.workspace.pr.on = true
 	m.workspace.pr.gen++
+	m.workspace.pr.ticking = false
 	m.workspace.pr.savedFrame = m.layout.displayedRail
 	m.mouse.pressed = clickTarget{}
 	m.takeForeground()
@@ -90,6 +95,7 @@ func (m *Model) prEnter() tea.Cmd {
 func (m *Model) prLeave() {
 	m.workspace.pr.on = false
 	m.workspace.pr.gen++
+	m.workspace.pr.ticking = false
 	m.layout.displayedRail = m.workspace.pr.savedFrame
 	m.workspace.pr.savedFrame = uirail.Frame{}
 	m.mouse.pressed = clickTarget{}
@@ -149,9 +155,12 @@ func (m *Model) prConfigCmd() tea.Cmd {
 }
 
 // prRefreshCmd forces a full read, or loads the config again when the last
-// load failed and there is no poller to read with.
+// load failed and there is no poller to read with. The new load takes a new
+// generation so an answer still in flight cannot start a second tick chain.
 func (m *Model) prRefreshCmd() tea.Cmd {
 	if m.workspace.pr.poller == nil && m.workspace.pr.cfgFailed {
+		m.workspace.pr.gen++
+		m.workspace.pr.ticking = false
 		return m.prConfigCmd()
 	}
 	return m.prFetchCmd(true)
@@ -172,14 +181,14 @@ func (m *Model) prFetchCmd(full bool) tea.Cmd {
 
 func (m *Model) prTickCmd() tea.Cmd {
 	gen := m.workspace.pr.gen
-	return tea.Tick(m.workspace.pr.poller.Interval(), func(time.Time) tea.Msg { return prTickMsg{gen: gen} })
+	return prTick(m.workspace.pr.poller.Interval(), func(time.Time) tea.Msg { return prTickMsg{gen: gen} })
 }
 
 func (m *Model) routePRMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 	pr := &m.workspace.pr
 	switch msg := msg.(type) {
 	case prConfigMsg:
-		if msg.gen != pr.gen || !pr.on {
+		if msg.gen != pr.gen || !pr.on || pr.ticking {
 			return m, nil, true
 		}
 		return m, m.prConfigLoaded(msg), true
@@ -211,6 +220,7 @@ func (m *Model) prConfigLoaded(msg prConfigMsg) tea.Cmd {
 		pr.poller, pr.cfg = prNewPoller(msg.cfg), msg.cfg
 	}
 	pr.list.SetOptions(m.prOptions())
+	pr.ticking = true
 	return tea.Batch(m.prFetchCmd(false), m.prTickCmd())
 }
 
