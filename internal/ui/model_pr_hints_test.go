@@ -482,7 +482,7 @@ func TestFooterRowKeysFollowPrrRules(t *testing.T) {
 			"space start  o open  l link  c checks  d handled  H hide"},
 		{"archived session", landed, row(func(s *prRowState) { s.Session, s.HasSession = list.SessionArchived, true }),
 			"↵ attach  space restore+revive+send  ctrl+r review  o open  l link  u unlink  a approve  C request changes  m merge  x close  c checks  d handled  H hide"},
-		{"today, no session", prKeySpecs(), row(func(*prRowState) {}), "o open  l link  d handled  H hide"},
+		{"today, no session", prKeySpecs(), row(func(*prRowState) {}), "space start  o open  l link  d handled  H hide"},
 		{"today, idle session, handled, hidden", prKeySpecs(), row(func(s *prRowState) {
 			s.Session, s.HasSession, s.Handled, s.Hidden = list.SessionIdle, true, true, true
 		}), "↵ focus  space send  ctrl+r review  o open  l link  u unlink  d unhandle  H unhide"},

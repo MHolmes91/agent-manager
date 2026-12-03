@@ -114,10 +114,10 @@ func prKeySpecs() []prKeySpec {
 		{Key: "enter", Label: "focus", Row: true, Actions: []string{keybind.Open, keybind.Attach}, Also: []string{"enter", "right"},
 			Show: linked, Run: prRunOpen, LabelFor: prEnterLabel, Refuse: prNoSessionRefuse,
 			Help: "focus the session linked to this PR (attach when it is archived)"},
-		{Key: "space", Label: "send", Row: true, Also: []string{"space"}, Show: linked, Run: prRunSpace, LabelFor: prSpaceLabel,
-			Help: "send this PR's prompt to its session, reviving or restoring it first when needed (enter sends, esc cancels)"},
+		{Key: "space", Label: "send", Row: true, Also: []string{"space"}, Show: row, Run: prRunSpace, LabelFor: prSpaceLabel,
+			Help: "start a session for this PR in the New Session form, or send its prompt to its session, reviving or restoring it first when needed (enter sends, esc cancels)"},
 		{Key: "ctrl+r", Label: "review", Row: true, Actions: []string{keybind.Review}, Also: []string{"ctrl+r"},
-			Show: linked, Run: prRunReview, Refuse: prNoCheckout, Help: "review this PR's diff in the session that has it checked out"},
+			Show: linked, Run: prRunReview, Refuse: prNoSessionRefuse, Help: "review this PR's diff in the session that has it checked out"},
 		{Key: "o", Label: "open", Row: true, Show: row, Run: prRunBrowser, Help: "open in browser"},
 		{Key: "l", Label: "link", Row: true, Show: row, Run: prRunLink, Help: "link to an existing session"},
 		{Key: "u", Label: "unlink", Row: true, Show: linked, Run: prRunUnlink, Refuse: prNoLink, Help: "unlink the session"},
@@ -188,16 +188,7 @@ func prKeySpecs() []prKeySpec {
 	return append(specs, prTypingSpecs()...)
 }
 
-// prNoCheckout names how to get a session for a row that has none.
-func prNoCheckout(s prRowState) string {
-	if !s.Row {
-		return ""
-	}
-	n := strconv.Itoa(s.Item.PR.Number)
-	return "no session has " + list.OneLine(s.Item.PR.Repo) + "#" + n + " checked out; run gh pr checkout " + n + " in a session"
-}
-
-// prNoSessionRefuse is what enter says on a row with no session.
+// prNoSessionRefuse is what enter and ctrl+r say on a row with no session.
 func prNoSessionRefuse(s prRowState) string {
 	if !s.Row {
 		return ""

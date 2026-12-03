@@ -1,0 +1,196 @@
+package ui
+
+import (
+	"fmt"
+	"os"
+	"slices"
+	"time"
+
+	"github.com/YoanWai/agent-manager/internal/pr/action"
+	"github.com/YoanWai/agent-manager/internal/pr/domain"
+	"github.com/YoanWai/agent-manager/internal/pr/link"
+	"github.com/YoanWai/agent-manager/internal/pr/list"
+	"github.com/YoanWai/agent-manager/internal/store"
+	"github.com/YoanWai/agent-manager/internal/ui/spawn"
+	tea "github.com/charmbracelet/bubbletea"
+)
+
+const (
+	prSpawnWatchEvery = 500 * time.Millisecond
+	prRescanEvery     = 2 * time.Second
+	prRescanMax       = 5
+	prSpawnDropped    = "the PR view changed: no session was started"
+)
+
+// prSpawnRequest is what the New Session form is prefilled with.
+type prSpawnRequest struct{ name, dir, group, prompt string }
+
+// prSpawnReadyMsg answers the clone check of a space press.
+type prSpawnReadyMsg struct {
+	gen, seq  uint64
+	key, repo string
+	req       prSpawnRequest
+	cloneOK   bool
+}
+
+// prSpawnTickMsg carries the visit and the chain it belongs to, so a tick of
+// an abandoned chain never runs beside the one that replaced it.
+type prSpawnTickMsg struct{ gen, chain uint64 }
+
+// prSpawnWatch follows the form this view opened for a row. There is no
+// completion hook for a session the form creates, so a tick chain sees the
+// form close, and when it closed on a new session named tag, re-scans the
+// heads a bounded number of times so the adoption is persisted. chain only
+// ever grows: ending the watch keeps it.
+type prSpawnWatch struct {
+	active, closed bool
+	key, tag       string
+	known          map[string]bool
+	scans          int
+	chain          uint64
+}
+
+func (w *prSpawnWatch) end() { *w = prSpawnWatch{chain: w.chain} }
+
+func prNoClone(repo string) string {
+	return `no local clone: set repos."` + repo + `".path`
+}
+
+// prComposerCuts is whether the form's prompt box would keep less of text
+// than a box with no limit, which is how it measures the limit itself, and
+// the limit it holds.
+func prComposerCuts(text string) (bool, int) {
+	capped, free := promptField(), promptField()
+	free.Input.CharLimit = 0
+	capped.Input.SetValue(text)
+	free.Input.SetValue(text)
+	return capped.Input.Value() != free.Input.Value(), capped.Input.CharLimit
+}
+
+// prStartSession is space on a row with no session: it checks the row can
+// be started, then the clone, and only then opens agent-manager's New
+// Session form prefilled, which is the confirmation.
+func (m *Model) prStartSession(s prRowState) tea.Cmd {
+	pr := &m.workspace.pr
+	item := s.Item
+	plan, prompt, err := m.prSpacePlan(item, s.View == list.Own, link.Resolution{})
+	if err != nil {
+		m.prSay(prSpaceError(err))
+		return nil
+	}
+	repo, _ := pr.cfg.RepoByName(item.PR.Repo)
+	if repo.Path == "" {
+		m.prSay(prNoClone(item.PR.Repo))
+		return nil
+	}
+	if cut, limit := prComposerCuts(prompt); cut {
+		m.prSay(fmt.Sprintf("prompt over %d characters: shorten the PR prompt in the prr config", limit))
+		return nil
+	}
+	spawnStep, ok := prSpawnStep(plan)
+	if !ok {
+		m.prSay(prNoSession)
+		return nil
+	}
+	pr.spawnSeq++
+	msg := prSpawnReadyMsg{
+		gen: pr.gen, seq: pr.spawnSeq, key: list.RowKey(item.PR), repo: item.PR.Repo,
+		req: prSpawnRequest{name: spawnStep.Name, dir: repo.Path, group: spawnStep.Group, prompt: spawnStep.Prompt},
+	}
+	return func() tea.Msg {
+		info, err := os.Stat(msg.req.dir)
+		msg.cloneOK = err == nil && info.IsDir()
+		return msg
+	}
+}
+
+func prSpawnStep(plan action.Plan) (action.Step, bool) {
+	i := slices.IndexFunc(plan.Steps, func(s action.Step) bool { return s.Kind == action.Spawn })
+	if i < 0 {
+		return action.Step{}, false
+	}
+	return plan.Steps[i], true
+}
+
+// prSpawnReady opens the form once the clone is known to be there and the
+// view is as the press left it.
+func (m *Model) prSpawnReady(msg prSpawnReadyMsg) tea.Cmd {
+	pr := &m.workspace.pr
+	if msg.gen != pr.gen || !pr.on || msg.seq != pr.spawnSeq {
+		return nil
+	}
+	if !msg.cloneOK {
+		m.prSay(prNoClone(msg.repo))
+		return nil
+	}
+	if !m.prActive() || len(m.surfaces) > 0 || pr.resolved[msg.key].SessionID != "" || !m.prHasRow(msg.key) {
+		m.reportWarn(prSpawnDropped)
+		return nil
+	}
+	open := m.openForm()
+	f := m.form()
+	if f == nil {
+		return open
+	}
+	cmds := []tea.Cmd{open}
+	// The repo's group only when the picker offers it: a group that is not
+	// there stays the form's own default, and nothing is created for it.
+	at := slices.IndexFunc(f.Picker.Groups, func(g spawn.GroupOption) bool { return g.SessionID == "" && g.Path == msg.req.group })
+	if at > 0 && at != f.GroupIndex {
+		cmds = append(cmds, m.moveGroupCursor(at-f.GroupIndex))
+	}
+	f.SetName(msg.req.name)
+	f.TakePath(msg.req.dir)
+	f.SetWorktree(true)
+	m.formPromptFor().Input.SetValue(msg.req.prompt)
+	cmds = append(cmds, m.formWorktreeProbeCmd(false))
+
+	known := map[string]bool{}
+	for _, sess := range m.workspace.sessions {
+		known[sess.ID] = true
+	}
+	w := &pr.spawnWatch
+	*w = prSpawnWatch{active: true, key: msg.key, tag: msg.req.name, known: known, chain: w.chain + 1}
+	return tea.Batch(append(cmds, m.prSpawnTickCmd(prSpawnWatchEvery))...)
+}
+
+func (m *Model) prHasRow(key string) bool {
+	return slices.ContainsFunc(m.prAllPRs(), func(p domain.PR) bool { return list.RowKey(p) == key })
+}
+
+func (m *Model) prSpawnTickCmd(d time.Duration) tea.Cmd {
+	gen, chain := m.workspace.pr.gen, m.workspace.pr.spawnWatch.chain
+	return prTick(d, func(time.Time) tea.Msg { return prSpawnTickMsg{gen: gen, chain: chain} })
+}
+
+// prSpawnTicked waits while the form is open. When it has closed on the
+// session it was opened for, it scans the heads now and again every two
+// seconds, five scans in all; when it closed without one nothing is left.
+func (m *Model) prSpawnTicked(msg prSpawnTickMsg) tea.Cmd {
+	pr := &m.workspace.pr
+	w := &pr.spawnWatch
+	if msg.gen != pr.gen || !pr.on || !w.active || msg.chain != w.chain {
+		return nil
+	}
+	if m.effects.Quitting {
+		w.end()
+		return nil
+	}
+	if !w.closed {
+		if m.form() != nil {
+			return m.prSpawnTickCmd(prSpawnWatchEvery)
+		}
+		if !slices.ContainsFunc(m.workspace.sessions, func(s store.Session) bool { return s.Name == w.tag && !w.known[s.ID] }) {
+			w.end()
+			return nil
+		}
+		w.closed = true
+	}
+	w.scans++
+	scan := m.prHeadsCmd()
+	if w.scans >= prRescanMax {
+		w.end()
+		return scan
+	}
+	return tea.Batch(scan, m.prSpawnTickCmd(prRescanEvery))
+}

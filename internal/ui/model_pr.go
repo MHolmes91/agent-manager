@@ -85,6 +85,10 @@ type prState struct {
 	awaitingSend map[string]*prAwait
 	sending      bool
 	sendChain    uint64
+	// spawnSeq numbers the space presses that start a session, so only the
+	// latest clone check opens a form; spawnWatch follows that form.
+	spawnSeq   uint64
+	spawnWatch prSpawnWatch
 	// refKey names the keys and layout refs was built for, so the footer
 	// reference is built again only when a binding or the table changes.
 	refKey string
@@ -254,6 +258,10 @@ func (m *Model) routePRMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		return m, m.prDiffArrived(msg), true
 	case prSendTickMsg:
 		return m, m.prSendTicked(msg), true
+	case prSpawnReadyMsg:
+		return m, m.prSpawnReady(msg), true
+	case prSpawnTickMsg:
+		return m, m.prSpawnTicked(msg), true
 	case prTickMsg:
 		if msg.gen != pr.gen || !pr.on {
 			return m, nil, true

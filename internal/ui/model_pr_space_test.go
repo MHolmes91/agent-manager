@@ -468,9 +468,9 @@ func TestSpaceHintAndKeyAgreeWithTheRow(t *testing.T) {
 	if !space.works(state) || space.label(state) != "send" {
 		t.Fatalf("space: works %t, label %q", space.works(state), space.label(state))
 	}
-	none := prModel(t)
-	if space.works(none.prRowState()) {
-		t.Fatal("space is offered on a row with no session, which the form of a later change handles")
+	none := prModel(t).prRowState()
+	if !space.works(none) || space.label(none) != "start" {
+		t.Fatalf("space on a row with no session: works %t, label %q", space.works(none), space.label(none))
 	}
 }
 

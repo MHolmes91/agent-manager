@@ -66,7 +66,7 @@ func (m *Model) prSpacePlan(item classify.Item, mine bool, res link.Resolution) 
 	if err != nil {
 		return action.Plan{}, "", err
 	}
-	plan := action.PlanFor(res, link.Tag(item.PR), "", prompt)
+	plan := action.PlanFor(res, link.Tag(item.PR), pr.cfg.RepoGroup(item.PR.Repo), prompt)
 	forSend := !slices.ContainsFunc(plan.Steps, func(s action.Step) bool { return s.Kind == action.Spawn })
 	if err := action.ValidatePrompt(prompt, forSend); err != nil {
 		return action.Plan{}, "", fmt.Errorf("prompt for %s: %w", item.PR.Repo, err)
@@ -83,11 +83,15 @@ func prSessionName(s store.Session) string {
 
 func prAtRest(s store.Session) bool { return s.Status == status.Idle || s.Status == status.Finished }
 
-// prRunSpace is space on a row that has a session: it asks, and enter
-// delivers the prompt, bringing the session back first when it needs it.
+// prRunSpace is space. On a row with no session it starts one through the
+// New Session form; on a row that has one it asks, and enter delivers the
+// prompt, bringing the session back first when it needs it.
 func prRunSpace(m *Model, s prRowState) (tea.Cmd, bool) {
 	pr := &m.workspace.pr
 	res := pr.resolved[list.RowKey(s.Item.PR)]
+	if res.SessionID == "" {
+		return m.prStartSession(s), true
+	}
 	sess, ok := m.sessionByID(res.SessionID)
 	if !ok {
 		m.prSay(prNoSession)

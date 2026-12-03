@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/YoanWai/agent-manager/internal/pr/domain"
@@ -98,19 +99,37 @@ func (m *Model) prSessionFor(pr domain.PR) (store.Session, bool) {
 	return sess, true
 }
 
-// prSelectedSession is the session that has the selected PR checked out, or
-// the hint that names how to get one.
-func (m *Model) prSelectedSession() (store.Session, domain.PR, bool) {
+// prCheckedOut is whether the last scan found sess at the head of pr.
+func (m *Model) prCheckedOut(p domain.PR, id string) bool {
+	return p.HeadOID != "" && slices.ContainsFunc(m.workspace.pr.heads, func(h link.Head) bool {
+		return h.SessionID == id && h.SHA == p.HeadOID && strings.EqualFold(h.Repo, p.Repo)
+	})
+}
+
+// prReviewSession is the session to review the selected PR in, or the
+// refusal that says how to get one, with the scan that would show a checkout
+// made since the last one.
+func (m *Model) prReviewSession() (store.Session, domain.PR, tea.Cmd, bool) {
 	item, _, ok := m.workspace.pr.list.Selected()
 	if !ok {
-		return store.Session{}, domain.PR{}, false
+		return store.Session{}, domain.PR{}, nil, false
 	}
-	sess, ok := m.prSessionFor(item.PR)
-	if !ok {
-		n := strconv.Itoa(item.PR.Number)
-		m.reportErr("no session has " + list.OneLine(item.PR.Repo) + "#" + n + " checked out; run gh pr checkout " + n + " in a session")
+	res := m.workspace.pr.resolved[list.RowKey(item.PR)]
+	if res.SessionID == "" {
+		m.prSay(prNoSession)
+		return store.Session{}, item.PR, nil, false
 	}
-	return sess, item.PR, ok
+	sess, live := m.prSessionFor(item.PR)
+	if live && m.prCheckedOut(item.PR, sess.ID) {
+		return sess, item.PR, nil, true
+	}
+	n := strconv.Itoa(item.PR.Number)
+	name := res.Name
+	if name == "" {
+		name = res.SessionID
+	}
+	m.prSay("#" + n + " is not checked out in " + list.OneLine(name) + " yet: ask the agent to run gh pr checkout " + n + " --detach")
+	return store.Session{}, item.PR, m.prHeadsCmd(), false
 }
 
 // prOpen is enter: it leaves the view before it moves the real rail, because
@@ -178,9 +197,9 @@ func (m *Model) prReviewCmd() tea.Cmd {
 		m.reportWarn("a PR diff is already being prepared")
 		return nil
 	}
-	sess, p, ok := m.prSelectedSession()
+	sess, p, scan, ok := m.prReviewSession()
 	if !ok {
-		return nil
+		return scan
 	}
 	pr.reviewing = pr.gen
 	m.reportDone("preparing the diff for " + list.OneLine(p.Repo) + "#" + strconv.Itoa(p.Number))
