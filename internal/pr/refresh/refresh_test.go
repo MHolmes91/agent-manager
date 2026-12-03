@@ -33,8 +33,9 @@ type fakeReader struct {
 	info       map[string]github.RepoInfo
 	unreadable map[string][]int
 	// refs are the targeted reads asked for, and readPRs answers them.
-	refs    [][]github.Ref
-	readPRs func([]github.Ref) ([]domain.PR, []string, error)
+	refs      [][]github.Ref
+	readPRs   func([]github.Ref) ([]domain.PR, []string, error)
+	checkAsks []string
 }
 
 func newReader() *fakeReader {
@@ -520,6 +521,13 @@ func TestReclassifyKeepsTheLastGoodRead(t *testing.T) {
 
 func (f *fakeReader) OpenInBrowser(context.Context, string, int) error { return nil }
 
+func (f *fakeReader) Checks(_ context.Context, repo, id string) (github.CheckSet, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.checkAsks = append(f.checkAsks, repo+" "+id)
+	return github.CheckSet{Head: "h-" + id}, nil
+}
+
 func (f *fakeReader) FetchPRs(_ context.Context, refs []github.Ref) ([]domain.PR, []string, error) {
 	f.mu.Lock()
 	f.refs = append(f.refs, refs)
@@ -774,5 +782,29 @@ func TestRereadWaitsForARunningRefreshAndIsNotItsResult(t *testing.T) {
 	}
 	if len(rd.refs) != 1 {
 		t.Fatalf("targeted reads = %d, want 1", len(rd.refs))
+	}
+}
+
+func TestChecksReadsThroughThePollersReader(t *testing.T) {
+	rd := newReader()
+	p := NewPoller(rd, &exec.Fake{}, config("acme/a"))
+	set, err := p.Checks(context.Background(), "acme/a", "PR_1")
+	if err != nil || set.Head != "h-PR_1" || len(rd.checkAsks) != 1 || rd.checkAsks[0] != "acme/a PR_1" {
+		t.Fatalf("set %+v err %v asks %v", set, err, rd.checkAsks)
+	}
+}
+
+func TestChecksEveryStretchesBy5OnlyAbove1250Points(t *testing.T) {
+	rd := newReader()
+	p := NewPoller(rd, &exec.Fake{}, config("acme/a"))
+	for _, spent := range []int{0, 1250} {
+		rd.spent = spent
+		if got := p.ChecksEvery(15 * time.Second); got != 15*time.Second {
+			t.Errorf("%d points: %v, want 15s", spent, got)
+		}
+	}
+	rd.spent = 1251
+	if got := p.ChecksEvery(15 * time.Second); got != 75*time.Second {
+		t.Errorf("1251 points: %v, want 75s", got)
 	}
 }

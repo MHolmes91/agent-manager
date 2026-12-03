@@ -1,0 +1,25 @@
+query($id: ID!) {
+  node(id: $id) {
+    ... on PullRequest {
+      headRefOid
+      commits(last: 1) {
+        nodes {
+          commit {
+            oid
+            statusCheckRollup {
+              contexts(first: 100) {
+                pageInfo { hasNextPage }
+                nodes {
+                  __typename
+                  ... on CheckRun { databaseId name status conclusion startedAt completedAt detailsUrl url checkSuite { workflowRun { databaseId url workflow { name } } } }
+                  ... on StatusContext { context state targetUrl createdAt }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  rateLimit { cost resetAt }
+}

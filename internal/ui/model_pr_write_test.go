@@ -37,6 +37,10 @@ type prWriteReader struct {
 	read func(refs []github.Ref) ([]domain.PR, []string, error)
 	// onRead runs as a targeted read starts.
 	onRead func()
+	// checks answers a checks read; asks records each one as repo and node id.
+	checks func(repo, id string) (github.CheckSet, error)
+	asks   []string
+	spent  int
 }
 
 func (r *prWriteReader) Fetch(context.Context, string) (github.Result, error) {
@@ -46,8 +50,23 @@ func (r *prWriteReader) Fetch(context.Context, string) (github.Result, error) {
 func (r *prWriteReader) Update(ctx context.Context, repo string) (github.Result, error) {
 	return r.Fetch(ctx, repo)
 }
-func (r *prWriteReader) Spent(time.Duration) int                          { return 0 }
+func (r *prWriteReader) Spent(time.Duration) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.spent
+}
 func (r *prWriteReader) OpenInBrowser(context.Context, string, int) error { return nil }
+
+func (r *prWriteReader) Checks(_ context.Context, repo, id string) (github.CheckSet, error) {
+	r.mu.Lock()
+	r.asks = append(r.asks, repo+" "+id)
+	read := r.checks
+	r.mu.Unlock()
+	if read == nil {
+		return github.CheckSet{}, errors.New("no checks scripted")
+	}
+	return read(repo, id)
+}
 
 func (r *prWriteReader) FetchPRs(_ context.Context, refs []github.Ref) ([]domain.PR, []string, error) {
 	r.mu.Lock()

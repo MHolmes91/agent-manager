@@ -67,7 +67,7 @@ func prefix(repo string, n int) string { return fmt.Sprintf("%s#%d: ", repo, n) 
 func (r *reader) graphql(ctx context.Context, args ...string) (json.RawMessage, []gqlError, error) {
 	out, err := r.run.Run(ctx, "gh", append([]string{"api", "graphql"}, args...)...)
 	if err != nil {
-		return nil, nil, mapError(err)
+		return nil, nil, mapError(scrub(err))
 	}
 	var env struct {
 		Data   json.RawMessage `json:"data"`

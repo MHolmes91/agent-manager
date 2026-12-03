@@ -2144,6 +2144,7 @@ var mouseOpeners = map[string]func(t *testing.T, m *Model){
 	},
 	"onboarding.Surface":       func(t *testing.T, m *Model) { m.openSetup(true) },
 	"settings.Surface":         func(t *testing.T, m *Model) { m.applyCmd(t, m.openSettings()) },
+	"prChecksSurface":          prOpenChecksForMouse,
 	"dialogs.GroupFormSurface": func(t *testing.T, m *Model) { m.openGroupForm() },
 	"connections.Surface":      func(t *testing.T, m *Model) { m.openConnectionDialog(remote.Connection{}) },
 	"quick.Surface":            func(t *testing.T, m *Model) { m.applyCmd(t, m.openQuickMode()) },

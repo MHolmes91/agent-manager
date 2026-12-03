@@ -394,6 +394,10 @@ func (r *prStubReader) Spent(time.Duration) int { return 0 }
 
 func (r *prStubReader) OpenInBrowser(context.Context, string, int) error { return nil }
 
+func (r *prStubReader) Checks(context.Context, string, string) (github.CheckSet, error) {
+	return github.CheckSet{}, nil
+}
+
 func (r *prStubReader) FetchPRs(context.Context, []github.Ref) ([]domain.PR, []string, error) {
 	return nil, nil, nil
 }

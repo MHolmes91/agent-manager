@@ -16,6 +16,7 @@ var prDesignedKeys = map[string]bool{
 	"esc": true, "P": true, "?": true, "s": true, "M": true, "q": true, "ctrl+c": true, "ctrl+]": true,
 	"o": true, "l": true, "u": true, "d": true, "H": true,
 	"a": true, "C": true, "R": true, "m": true, "f": true, "x": true,
+	"c": true,
 }
 
 // prSweepKeys is every key type Bubble Tea names and every printable ASCII

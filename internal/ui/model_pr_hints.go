@@ -140,7 +140,7 @@ func prKeySpecs() []prKeySpec {
 			Help: "Re-run CI: re-run the failed GitHub Actions runs of the head commit (y confirms)"},
 		{Key: "x", Label: "close", Row: true, Write: true, Show: func(s prRowState) bool { return s.Row && s.Open && !s.Busy },
 			Run: prRunWriteKey("x"), Refuse: prWriteRefuse("x"), Help: "close this PR (y confirms; it can be reopened)"},
-		{Key: "c", Label: "checks", Row: true, Show: row,
+		{Key: "c", Label: "checks", Row: true, Show: row, Run: prRunChecks,
 			Help: "CI checks popup: x closes; re-run: enter job, f failed, r all; open: o job page, O workflow run"},
 		{Key: "d", Label: "handled", Row: true, Show: row, Run: prRunHandled, LabelFor: func(s prRowState) string {
 			if s.Handled {

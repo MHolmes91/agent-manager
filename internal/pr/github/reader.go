@@ -92,6 +92,9 @@ type Reader interface {
 	Spent(window time.Duration) int
 	// OpenInBrowser opens the PR's page with gh pr view --web.
 	OpenInBrowser(ctx context.Context, repo string, n int) error
+	// Checks reads the head commit's checks of the PR with this node id: one query, one GraphQL
+	// point, at most maxChecks checks with a warning when there are more.
+	Checks(ctx context.Context, repo, id string) (CheckSet, error)
 }
 
 func NewReader(r exec.Runner) Reader {
@@ -154,7 +157,7 @@ func (r *reader) OpenInBrowser(ctx context.Context, repo string, n int) error {
 func validRepo(repo string) bool {
 	owner, name, ok := strings.Cut(repo, "/")
 	part := func(s string) bool {
-		if s == "" || s[0] == '-' {
+		if s == "" || s[0] == '-' || s == "." || s == ".." {
 			return false
 		}
 		for _, c := range s {

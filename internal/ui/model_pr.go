@@ -103,6 +103,9 @@ type prState struct {
 	// latest clone check opens a form; spawnWatch follows that form.
 	spawnSeq   uint64
 	spawnWatch prSpawnWatch
+	// checksSeq numbers the checks popups, so a read or tick of an earlier
+	// one is never taken for the open one's.
+	checksSeq uint64
 	// refKey names the keys and layout refs was built for, so the footer
 	// reference is built again only when a binding or the table changes.
 	refKey string
@@ -172,6 +175,7 @@ func (m *Model) prEnter() tea.Cmd {
 }
 
 func (m *Model) prLeave() {
+	m.prChecksDrop()
 	m.prAbandonSends("left the PR view")
 	m.workspace.pr.on = false
 	m.workspace.pr.gen++
@@ -245,9 +249,21 @@ func (m *Model) prTickCmd() tea.Cmd {
 	return prTick(m.workspace.pr.poller.Interval(), func(time.Time) tea.Msg { return prTickMsg{gen: gen} })
 }
 
+// routePRMsg is prRoute, then the checks popup following whatever the message
+// did to the row it is pinned to.
 func (m *Model) routePRMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
+	model, cmd, ok := m.prRoute(msg)
+	if !ok {
+		return model, cmd, false
+	}
+	return model, tea.Batch(cmd, m.prChecksFollow()), true
+}
+
+func (m *Model) prRoute(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 	pr := &m.workspace.pr
 	switch msg := msg.(type) {
+	case prChecksReadMsg, prChecksPollMsg, prChecksRereadMsg, prChecksWroteMsg:
+		return m, m.prChecksRoute(msg), true
 	case prConfigMsg:
 		return m, m.prConfigArrived(msg), true
 	case prClockMsg:

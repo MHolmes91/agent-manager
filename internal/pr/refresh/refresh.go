@@ -23,6 +23,8 @@ const (
 	fullEvery   = 15 * time.Minute
 	spendBudget = 1250
 	slowEvery   = 5 * time.Minute
+	// checksSlowdown is how much longer the checks popup waits between polls under the throttle.
+	checksSlowdown = 5
 )
 
 type Result struct {
@@ -93,6 +95,21 @@ func (p *Poller) Interval() time.Duration {
 		return slowEvery
 	}
 	return time.Duration(p.cfg.RefreshMinutes) * time.Minute
+}
+
+// ChecksEvery is d for the checks popup's poll: five times as long while the hour's GraphQL spend
+// is over the budget, so the popup slows with the list.
+func (p *Poller) ChecksEvery(d time.Duration) time.Duration {
+	if p.rd.Spent(time.Hour) > spendBudget {
+		return d * checksSlowdown
+	}
+	return d
+}
+
+// Checks reads one PR's checks through the poller's reader, so their point cost counts toward the
+// spend that slows polling.
+func (p *Poller) Checks(ctx context.Context, repo, id string) (github.CheckSet, error) {
+	return p.rd.Checks(ctx, repo, id)
 }
 
 // Refresh coalesces: a call made while a refresh runs waits for it and returns its result, even
