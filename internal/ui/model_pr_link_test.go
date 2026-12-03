@@ -168,7 +168,7 @@ func prFetchWith(t *testing.T, m *Model) tea.Cmd {
 	prReadHeads = func(context.Context, []link.Dir) []link.Head { return nil }
 	t.Cleanup(func() { prReadHeads = old })
 	data := prTestData()
-	_, cmd := m.handleMsg(prFetchMsg{gen: m.workspace.pr.gen, res: refresh.Result{Others: data.Others, Own: data.Own}})
+	_, cmd := m.handleMsg(prFetchMsg{gen: m.workspace.pr.gen, poller: m.workspace.pr.poller, res: refresh.Result{Others: data.Others, Own: data.Own}})
 	return cmd
 }
 
@@ -364,7 +364,7 @@ func TestPRCorruptStateWarnsOnceAndStartsEmpty(t *testing.T) {
 	msg.gen, msg.seq = m.workspace.pr.gen, m.workspace.pr.cfgSeq
 	m.handleMsg(msg)
 	data := prTestData()
-	m.handleMsg(prFetchMsg{gen: m.workspace.pr.gen, res: refresh.Result{Others: data.Others, Own: data.Own}})
+	m.handleMsg(prFetchMsg{gen: m.workspace.pr.gen, poller: m.workspace.pr.poller, res: refresh.Result{Others: data.Others, Own: data.Own}})
 	if text := prFrameText(m); !strings.Contains(text, "links.json") {
 		t.Fatalf("no warning in the view:\n%s", text)
 	}

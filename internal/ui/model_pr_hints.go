@@ -257,7 +257,7 @@ func (m *Model) prRowState() prRowState {
 	l := m.workspace.pr.list
 	s := prRowState{
 		View: l.View(), ShowHidden: l.ShowHidden(), Searching: l.Searching(), Query: l.Query(), Concealed: l.ConcealedCount(list.Others) + l.ConcealedCount(list.Own), Rows: l.Visible(),
-		ReadOnly: m.workspace.pr.cfg.ReadOnly, FullLayout: m.prefs.fullLayout,
+		ReadOnly: m.prReadOnly(), FullLayout: m.prefs.fullLayout,
 	}
 	if glyph, label := m.messagesAlert(); glyph != "" {
 		s.Messages, s.Unread = label, label != messagesReadLabel

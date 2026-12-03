@@ -194,7 +194,7 @@ func prHintModel(t *testing.T, c prHintCase) *Model {
 		res = refresh.Result{Others: other, Own: items}
 	}
 	gen := m.workspace.pr.gen
-	m.handleMsg(prFetchMsg{gen: gen, res: res})
+	m.handleMsg(prFetchMsg{gen: gen, poller: m.workspace.pr.poller, res: res})
 	if c.session != "" {
 		m.workspace.sessions[prSessionIndex(t, m, prLinkedID)].Status = c.session
 		m.handleMsg(prHeadsMsg{gen: gen, heads: []link.Head{{SessionID: prLinkedID, Repo: "acme/web", SHA: prTestSHA}}})

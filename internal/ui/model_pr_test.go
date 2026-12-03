@@ -577,7 +577,7 @@ func TestPRFetchResultAfterLeavingIsDropped(t *testing.T) {
 	gen := m.workspace.pr.gen
 	m.handleKey(key("esc"))
 	m.handleMsg(prFetchMsg{gen: gen})
-	m.handleMsg(prFetchMsg{gen: m.workspace.pr.gen, err: errors.New("late")})
+	m.handleMsg(prFetchMsg{gen: m.workspace.pr.gen, poller: m.workspace.pr.poller, err: errors.New("late")})
 	if strings.Contains(prFrameText(m), "late") {
 		t.Fatal("a result after leaving reached the list")
 	}

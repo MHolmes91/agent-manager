@@ -376,6 +376,11 @@ func TestSpaceOnAnArchivedSessionRestoresRevivesThenSends(t *testing.T) {
 				if len(revives) != 1 || revives[0].Target.Action != uilifecycle.Revive {
 					t.Fatalf("after the restore: %+v", revives)
 				}
+				// The restored pane exists while its agent is dead: a revive
+				// that refuses a live pane would skip it and never send.
+				if !revives[0].AllowLive {
+					t.Fatal("the revive after a restore refuses a session whose pane exists")
+				}
 				prFinishLifecycle(m)
 				prLinkedSession(t, m).Status = status.Starting
 				prSendTick(m)

@@ -283,3 +283,64 @@ func TestConcurrentSetLinkIsSafeUnderRace(t *testing.T) {
 		t.Fatalf("links=%d handled=%d", len(again.Links()), len(again.Handled()))
 	}
 }
+
+func TestAnUnreadableFileOpensNoStoreAndKeepsTheFile(t *testing.T) {
+	for _, name := range []string{"links.json", "handled.json", "hidden.json"} {
+		t.Run(name, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "pr")
+			if err := os.MkdirAll(filepath.Join(dir, name), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			s, err := Open(dir)
+			if s != nil || err == nil || !strings.Contains(err.Error(), name) {
+				t.Fatalf("Open over an unreadable %s = %v, %v; want no store and an error naming it", name, s, err)
+			}
+			if info, serr := os.Stat(filepath.Join(dir, name)); serr != nil || !info.IsDir() {
+				t.Fatalf("the unreadable %s was moved or replaced: %v", name, serr)
+			}
+		})
+	}
+}
+
+func TestAPermissionDeniedFileOpensNoStore(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("mode 000 does not deny a read here")
+	}
+	dir := filepath.Join(t.TempDir(), "pr")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "links.json")
+	if err := os.WriteFile(path, []byte(`{"acme/web#12":"s1"}`), 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(path, 0o600) })
+	if s, err := Open(dir); s != nil || err == nil {
+		t.Fatalf("Open over an unreadable links.json = %v, %v", s, err)
+	}
+}
+
+func TestAMixedTypeFileLeavesNoPartialEntries(t *testing.T) {
+	for _, c := range []struct{ name, body string }{
+		{"links.json", `{"acme/web#1":"s1","acme/web#2":5}`},
+		{"hidden.json", `["acme/web#1",5]`},
+		{"handled.json", `{"acme/web#1":"2026-01-02T10:00:00Z","acme/web#2":5}`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "pr")
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, c.name), []byte(c.body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			s, err := Open(dir)
+			if s == nil || err == nil {
+				t.Fatalf("Open = %v, %v; want a store and the parse error", s, err)
+			}
+			if len(s.Links()) != 0 || len(s.Hidden()) != 0 || len(s.Handled()) != 0 {
+				t.Fatalf("a rejected %s left entries: links %v, hidden %v, handled %v", c.name, s.Links(), s.Hidden(), s.Handled())
+			}
+		})
+	}
+}

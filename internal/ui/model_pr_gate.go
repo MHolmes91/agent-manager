@@ -107,7 +107,7 @@ func (m *Model) prWriteEnvFor(p domain.PR) prWriteEnv {
 func (m *Model) prStateOfRow(view list.View, item classify.Item) prRowState {
 	return prRowState{
 		View: view, Row: true, Item: item, Draft: item.PR.IsDraft, Open: prIsOpen(item.PR.State),
-		ReadOnly: m.workspace.pr.cfg.ReadOnly, Env: m.prWriteEnvFor(item.PR),
+		ReadOnly: m.prReadOnly(), Env: m.prWriteEnvFor(item.PR),
 	}
 }
 
@@ -236,7 +236,7 @@ func (m *Model) prWriteCard(w prWrite, run func(prWrite) tea.Cmd) prConfirm {
 // read_only it sends nothing and says nothing, whatever refreshed the card.
 func (st *prWriteCardState) start(w prWrite) tea.Cmd {
 	pr := &st.m.workspace.pr
-	if pr.cfg.ReadOnly {
+	if st.m.prReadOnly() {
 		return nil
 	}
 	if st.gen != pr.gen || !pr.on {
@@ -334,7 +334,7 @@ func (st *prWriteCardState) rerun(c *prConfirm) tea.Cmd {
 func (st *prWriteCardState) refresh(c *prConfirm) (bool, string) {
 	pr := &st.m.workspace.pr
 	switch {
-	case st.gen != pr.gen || !pr.on || pr.cfg.ReadOnly:
+	case st.gen != pr.gen || !pr.on || st.m.prReadOnly():
 		return true, ""
 	case pr.banner.Stale:
 		return true, prStaleCancel

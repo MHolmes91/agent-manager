@@ -36,7 +36,7 @@ func prLinkedModel(t *testing.T) *Model {
 	m := prModel(t)
 	data := prTestData()
 	data.Others[0].PR.HeadOID = prTestSHA
-	m.handleMsg(prFetchMsg{gen: m.workspace.pr.gen, res: refresh.Result{Others: data.Others, Own: data.Own}})
+	m.handleMsg(prFetchMsg{gen: m.workspace.pr.gen, poller: m.workspace.pr.poller, res: refresh.Result{Others: data.Others, Own: data.Own}})
 	m.handleMsg(prHeadsMsg{gen: m.workspace.pr.gen, heads: []link.Head{{SessionID: prLinkedID, Repo: "acme/web", SHA: prTestSHA}}})
 	preparedView(m)
 	if got := prSelected(t, m); got != 101 {
@@ -104,7 +104,7 @@ func TestPROpenRevealsASessionAFoldHides(t *testing.T) {
 	m.handleKey(prToggleKey(m))
 	data := prTestData()
 	data.Others[0].PR.HeadOID = prTestSHA
-	m.handleMsg(prFetchMsg{gen: m.workspace.pr.gen, res: refresh.Result{Others: data.Others, Own: data.Own}})
+	m.handleMsg(prFetchMsg{gen: m.workspace.pr.gen, poller: m.workspace.pr.poller, res: refresh.Result{Others: data.Others, Own: data.Own}})
 	m.handleMsg(prHeadsMsg{gen: m.workspace.pr.gen, heads: []link.Head{{SessionID: prLinkedID, Repo: "acme/web", SHA: prTestSHA}}})
 	m.handleKey(key("enter"))
 	if got := railSelectedSession(m).ID; got != prLinkedID || m.workspace.pr.on {
@@ -355,7 +355,7 @@ func TestPRSessionStateShowsInTheRow(t *testing.T) {
 	m.prefs.glyphMode = presentation.GlyphModeBasic
 	data := prTestData()
 	data.Others[0].PR.HeadOID = prTestSHA
-	m.handleMsg(prFetchMsg{gen: m.workspace.pr.gen, res: refresh.Result{Others: data.Others, Own: data.Own}})
+	m.handleMsg(prFetchMsg{gen: m.workspace.pr.gen, poller: m.workspace.pr.poller, res: refresh.Result{Others: data.Others, Own: data.Own}})
 	if line := prRowLine(t, m, "#101"); !strings.Contains(line, "someone [+]") {
 		t.Fatalf("an unlinked row: %q", line)
 	}
@@ -364,7 +364,7 @@ func TestPRSessionStateShowsInTheRow(t *testing.T) {
 		t.Fatalf("a working session adds no w: %q", line)
 	}
 	// A fetch recomputes the states from the cached heads.
-	m.handleMsg(prFetchMsg{gen: m.workspace.pr.gen, res: refresh.Result{Others: data.Others, Own: data.Own}})
+	m.handleMsg(prFetchMsg{gen: m.workspace.pr.gen, poller: m.workspace.pr.poller, res: refresh.Result{Others: data.Others, Own: data.Own}})
 	if line := prRowLine(t, m, "#101"); !strings.Contains(line, "someone w") {
 		t.Fatalf("a fetch dropped the session state: %q", line)
 	}
@@ -430,7 +430,7 @@ func TestPRHeadsResultForAStaleGenerationIsDropped(t *testing.T) {
 	old := m.workspace.pr.gen
 	m.handleKey(key("esc"))
 	m.handleKey(prToggleKey(m))
-	m.handleMsg(prFetchMsg{gen: m.workspace.pr.gen, res: refresh.Result{Others: data.Others, Own: data.Own}})
+	m.handleMsg(prFetchMsg{gen: m.workspace.pr.gen, poller: m.workspace.pr.poller, res: refresh.Result{Others: data.Others, Own: data.Own}})
 	stale := prHeadsMsg{gen: old, heads: []link.Head{{SessionID: prLinkedID, Repo: "acme/web", SHA: prTestSHA}}}
 	if _, cmd := m.handleMsg(stale); cmd != nil {
 		t.Fatal("a stale heads result started work")

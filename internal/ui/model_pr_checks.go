@@ -333,7 +333,7 @@ func (s *prChecksSurface) dropCard(say string) {
 func (s *prChecksSurface) cardRefresh(*prConfirm) (bool, string) {
 	pr := &s.m.workspace.pr
 	switch {
-	case !s.live() || pr.cfg.ReadOnly:
+	case !s.live() || s.m.prReadOnly():
 		return true, ""
 	case pr.banner.Stale:
 		return true, prStaleCancel
@@ -405,7 +405,7 @@ func (s *prChecksSurface) Key(h uisurface.Host, msg tea.KeyMsg) (bool, tea.Cmd) 
 	g := s.pendingG
 	s.pendingG = false
 	pr := &m.workspace.pr
-	readOnly := pr.cfg.ReadOnly
+	readOnly := m.prReadOnly()
 	if pr.busy[s.key] == "" {
 		pr.list.SetStatus("")
 	}
@@ -560,7 +560,7 @@ func (s *prChecksSurface) start(p prChecksPlan) tea.Cmd {
 	m := s.m
 	pr := &m.workspace.pr
 	switch {
-	case pr.cfg.ReadOnly:
+	case m.prReadOnly():
 		return nil
 	case !s.live():
 		m.reportWarn("the PR view changed: nothing was sent")

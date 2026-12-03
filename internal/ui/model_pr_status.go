@@ -190,7 +190,7 @@ func (m *Model) prFetchCmd(full bool, fb prFeedback) tea.Cmd {
 		ctx, cancel := context.WithTimeout(context.Background(), prFetchTimeout)
 		defer cancel()
 		res, err := p.Refresh(ctx, now, full)
-		return prFetchMsg{gen: gen, res: res, err: err, clock: clock, user: user}
+		return prFetchMsg{gen: gen, poller: p, res: res, err: err, clock: clock, user: user}
 	})
 }
 

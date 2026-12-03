@@ -37,7 +37,8 @@ type Store struct {
 
 // Open reads the three files under dir, creating dir with mode 0700 when missing. A missing file is
 // empty. A file that does not parse is renamed to <name>.bad, replacing an older one, and starts
-// empty; Open then returns the Store together with an error naming each such file.
+// empty; Open then returns the Store together with an error naming each such file. A file that
+// cannot be read at all returns no Store, since a write would replace what it holds.
 func Open(dir string) (*Store, error) {
 	if dir == "" {
 		return nil, errors.New("pr state: no directory")
@@ -45,23 +46,27 @@ func Open(dir string) (*Store, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("pr state: %w", err)
 	}
-	s := &Store{dir: dir}
+	var links map[string]string
+	var handled map[string]handledEntry
+	var hidden []string
 	var errs []error
-	load := func(name string, into any) {
-		if err := readInto(filepath.Join(dir, name), into); err != nil {
+	for _, err := range []error{
+		readInto(filepath.Join(dir, linksFile), &links),
+		readInto(filepath.Join(dir, handledFile), &handled),
+		readInto(filepath.Join(dir, hiddenFile), &hidden),
+	} {
+		var unread *readError
+		if errors.As(err, &unread) {
+			return nil, err
+		}
+		if err != nil {
 			errs = append(errs, err)
 		}
 	}
-	load(linksFile, &s.links)
-	var handled map[string]handledEntry
-	load(handledFile, &handled)
-	s.handled = make(map[string]classify.Mark, len(handled))
+	s := &Store{dir: dir, links: links, handled: make(map[string]classify.Mark, len(handled)), hidden: make(map[string]bool, len(hidden))}
 	for k, e := range handled {
 		s.handled[k] = classify.Mark(e)
 	}
-	var hidden []string
-	load(hiddenFile, &hidden)
-	s.hidden = make(map[string]bool, len(hidden))
 	for _, k := range hidden {
 		s.hidden[k] = true
 	}
@@ -71,16 +76,26 @@ func Open(dir string) (*Store, error) {
 	return s, errors.Join(errs...)
 }
 
-func readInto(path string, into any) error {
+// readError is a file that exists but cannot be read.
+type readError struct{ err error }
+
+func (e *readError) Error() string { return "pr state: " + e.err.Error() }
+func (e *readError) Unwrap() error { return e.err }
+
+// readInto decodes into a fresh value and keeps it only when the whole file
+// parses, so a rejected file leaves nothing behind.
+func readInto[T any](path string, into *T) error {
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("read %s: %w", path, err)
+		return &readError{err: err}
 	}
-	err = json.Unmarshal(raw, into)
+	var v T
+	err = json.Unmarshal(raw, &v)
 	if err == nil {
+		*into = v
 		return nil
 	}
 	if mv := os.Rename(path, path+".bad"); mv != nil {

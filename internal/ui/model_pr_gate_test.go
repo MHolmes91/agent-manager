@@ -68,7 +68,7 @@ func prWriteModelWith(t *testing.T, mod func(*refresh.Result)) *Model {
 	if mod != nil {
 		mod(&res)
 	}
-	m.handleMsg(prFetchMsg{gen: m.workspace.pr.gen, res: res})
+	m.handleMsg(prFetchMsg{gen: m.workspace.pr.gen, poller: m.workspace.pr.poller, res: res})
 	preparedView(m)
 	return m
 }
@@ -77,7 +77,7 @@ func prWriteModel(t *testing.T) *Model { return prWriteModelWith(t, nil) }
 
 // prFetchAgain answers the view with a read of res, as a refresh does.
 func prFetchAgain(m *Model, res refresh.Result) {
-	m.handleMsg(prFetchMsg{gen: m.workspace.pr.gen, res: res})
+	m.handleMsg(prFetchMsg{gen: m.workspace.pr.gen, poller: m.workspace.pr.poller, res: res})
 	preparedView(m)
 }
 
@@ -577,7 +577,7 @@ func TestRefreshCancelsAStaleCard(t *testing.T) {
 		want string
 	}{
 		{"a failed read", func(m *Model) {
-			m.handleMsg(prFetchMsg{gen: m.workspace.pr.gen, err: errPRTest})
+			m.handleMsg(prFetchMsg{gen: m.workspace.pr.gen, poller: m.workspace.pr.poller, err: errPRTest})
 		}, "confirm cancelled: data is stale"},
 		{"the row can no longer be read", func(m *Model) {
 			res := prWriteResult()

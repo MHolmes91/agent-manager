@@ -661,7 +661,7 @@ func TestHeadMoveReopens(t *testing.T) {
 	}
 	rig.answers = []chAnswer{chOK(github.CheckSet{Head: newHead, Checks: chDone().Checks})}
 	reads := rig.reads()
-	_, cmd := rig.m.handleMsg(prFetchMsg{gen: rig.m.workspace.pr.gen, res: moved})
+	_, cmd := rig.m.handleMsg(prFetchMsg{gen: rig.m.workspace.pr.gen, poller: rig.m.workspace.pr.poller, res: moved})
 	if text := chText(rig.m); !strings.Contains(text, "head moved: reopening") || strings.Contains(text, "e2e") || !strings.Contains(text, "at fedcba9") {
 		t.Errorf("after the list moved the head:\n%s", text)
 	}
@@ -702,7 +702,7 @@ func TestAMovedHeadCancelsTheCardAndNothingIsSent(t *testing.T) {
 			moved.Others[i].PR.HeadOID = "fedcba9876543210"
 		}
 	}
-	_, cmd := rig.m.handleMsg(prFetchMsg{gen: rig.m.workspace.pr.gen, res: moved})
+	_, cmd := rig.m.handleMsg(prFetchMsg{gen: rig.m.workspace.pr.gen, poller: rig.m.workspace.pr.poller, res: moved})
 	if len(rig.m.surfaces) != 1 || rig.say() != "confirm cancelled: PR changed" {
 		t.Fatalf("stack %d, said %q", len(rig.m.surfaces), rig.say())
 	}
@@ -738,7 +738,7 @@ func chWithout(res refresh.Result, n int) refresh.Result {
 func TestPRLeavingTheListStopsPollingAndRefusesWrites(t *testing.T) {
 	rig := newChRig(t, chOK(chRunning()), chOK(chDone()))
 	rig.open()
-	_, cmd := rig.m.handleMsg(prFetchMsg{gen: rig.m.workspace.pr.gen, res: chWithout(prWriteResult(), 101)})
+	_, cmd := rig.m.handleMsg(prFetchMsg{gen: rig.m.workspace.pr.gen, poller: rig.m.workspace.pr.poller, res: chWithout(prWriteResult(), 101)})
 	rig.run(cmd)
 	if !strings.Contains(chText(rig.m), "PR left the list") {
 		t.Fatalf("no notice:\n%s", chText(rig.m))
@@ -756,7 +756,7 @@ func TestPRLeavingTheListStopsPollingAndRefusesWrites(t *testing.T) {
 	if len(rig.fake.Calls) != 1 {
 		t.Errorf("o is a read and should still open the page: %v", rig.fake.Calls)
 	}
-	_, cmd = rig.m.handleMsg(prFetchMsg{gen: rig.m.workspace.pr.gen, res: prWriteResult()})
+	_, cmd = rig.m.handleMsg(prFetchMsg{gen: rig.m.workspace.pr.gen, poller: rig.m.workspace.pr.poller, res: prWriteResult()})
 	rig.run(cmd)
 	if strings.Contains(chText(rig.m), "PR left the list") || rig.reads() != reads+1 {
 		t.Errorf("the PR came back: reads %d\n%s", rig.reads()-reads, chText(rig.m))
@@ -767,7 +767,7 @@ func TestPRLeavingTheListCancelsAnOpenCard(t *testing.T) {
 	rig := newChRig(t, chOK(chMixed()))
 	rig.open()
 	rig.key("f")
-	_, cmd := rig.m.handleMsg(prFetchMsg{gen: rig.m.workspace.pr.gen, res: chWithout(prWriteResult(), 101)})
+	_, cmd := rig.m.handleMsg(prFetchMsg{gen: rig.m.workspace.pr.gen, poller: rig.m.workspace.pr.poller, res: chWithout(prWriteResult(), 101)})
 	rig.run(cmd)
 	if len(rig.m.surfaces) != 1 || rig.say() != "confirm cancelled: PR changed" {
 		t.Errorf("stack %d, said %q", len(rig.m.surfaces), rig.say())

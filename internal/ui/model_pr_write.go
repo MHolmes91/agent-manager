@@ -41,6 +41,7 @@ func prTargetOf(p domain.PR) prTarget {
 // lands. clock is the read an open card asked for.
 type prRereadMsg struct {
 	gen    uint64
+	poller *refresh.Poller
 	res    refresh.Result
 	err    error
 	target prTarget
@@ -103,7 +104,7 @@ func (m *Model) prWriteKey(key string) tea.Cmd {
 // write under read_only, whatever opened its card.
 func (m *Model) prRunWrite(w prWrite) tea.Cmd {
 	pr := &m.workspace.pr
-	if pr.cfg.ReadOnly || pr.busy[w.RowKey] != "" {
+	if m.prReadOnly() || pr.busy[w.RowKey] != "" {
 		return nil
 	}
 	busy, done := prWriteTexts(w)
@@ -256,7 +257,7 @@ func (m *Model) prRereadCmd(t prTarget, strict, clock bool) tea.Cmd {
 		ctx, cancel := context.WithTimeout(context.Background(), prFetchTimeout)
 		defer cancel()
 		res, err := p.Reread(ctx, now, []github.Ref{t.ref})
-		return prRereadMsg{gen: gen, res: res, err: err, target: t, strict: strict, clock: clock}
+		return prRereadMsg{gen: gen, poller: p, res: res, err: err, target: t, strict: strict, clock: clock}
 	})
 }
 
@@ -270,6 +271,9 @@ func (m *Model) prRereadAnswered(msg prRereadMsg) tea.Cmd {
 	}
 	if msg.clock {
 		m.prClockStop()
+	}
+	if msg.poller != pr.poller {
+		return nil
 	}
 	if msg.err != nil {
 		why := prRereadWhy(msg.err)

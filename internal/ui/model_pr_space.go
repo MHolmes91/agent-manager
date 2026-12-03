@@ -352,7 +352,7 @@ func (m *Model) prNextStep(sess store.Session, e *prAwait) tea.Cmd {
 		if sess.Status == status.Dead {
 			e.phase = prPhaseRevive
 			m.prSendSay("reviving "+e.name+"...", false)
-			cmd := m.queueLifecycle(uilifecycle.Target{Action: uilifecycle.Revive, Sessions: []store.Session{sess}}, false, "")
+			cmd := m.queueLifecycle(uilifecycle.Target{Action: uilifecycle.Revive, Sessions: []store.Session{sess}}, true, "")
 			return tea.Batch(cmd, m.nextEffectCmd())
 		}
 	}

@@ -47,7 +47,7 @@ func prFormModel(t *testing.T, mod func(*prconfig.Config)) *Model {
 	pr := &m.workspace.pr
 	pr.cfg, pr.store = cfg, &prFakeStore{}
 	data := prTestData()
-	m.handleMsg(prFetchMsg{gen: pr.gen, res: refresh.Result{Others: data.Others, Own: data.Own}})
+	m.handleMsg(prFetchMsg{gen: pr.gen, poller: pr.poller, res: refresh.Result{Others: data.Others, Own: data.Own}})
 	preparedView(m)
 	return m
 }
@@ -787,7 +787,7 @@ func prTombstoned(t *testing.T, extra ...classify.Item) *Model {
 	pr.links = map[string]string{"acme/web#101": ""}
 	if len(extra) > 0 {
 		data := prTestData()
-		m.handleMsg(prFetchMsg{gen: pr.gen, res: refresh.Result{Others: append(data.Others, extra...), Own: data.Own}})
+		m.handleMsg(prFetchMsg{gen: pr.gen, poller: pr.poller, res: refresh.Result{Others: append(data.Others, extra...), Own: data.Own}})
 	}
 	m.prSetData()
 	preparedView(m)

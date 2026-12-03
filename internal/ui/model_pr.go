@@ -113,7 +113,10 @@ type prState struct {
 }
 
 type prFetchMsg struct {
-	gen         uint64
+	gen uint64
+	// poller is the one that read: a reload replaces it, and a read of the
+	// one it replaced is dropped.
+	poller      *refresh.Poller
 	res         refresh.Result
 	err         error
 	clock, user bool
@@ -151,6 +154,13 @@ var (
 // that focuses one under the PR view paints the real rail again.
 func (m *Model) prActive() bool {
 	return m.workspace.pr.on && m.base == baseList && !m.focused()
+}
+
+// prReadOnly is read_only, and also a config that did not load: the zeroed
+// config a failed load leaves must never turn the writes back on.
+func (m *Model) prReadOnly() bool {
+	pr := &m.workspace.pr
+	return pr.cfg.ReadOnly || pr.cfgFailed
 }
 
 func (m *Model) prCanEnter() bool {
@@ -363,6 +373,11 @@ func prFirstLine(s string) string {
 // check a PR out between two polls whether or not the read succeeded.
 func (m *Model) prFetched(msg prFetchMsg) tea.Cmd {
 	pr := &m.workspace.pr
+	if msg.poller != pr.poller {
+		msg.user = false
+		m.prReadAnswered(msg)
+		return nil
+	}
 	m.prReadAnswered(msg)
 	if msg.err != nil {
 		pr.banner = list.Banner{Err: prFirstLine(msg.err.Error()), Stale: len(pr.others)+len(pr.own) > 0}

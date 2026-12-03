@@ -37,7 +37,7 @@ func newPrPendingRig(t *testing.T, approveErr error) *prPendingRig {
 		data.Others[i].PR.HeadOID = prTestSHA
 	}
 	pr := &m.workspace.pr
-	m.handleMsg(prFetchMsg{gen: pr.gen, res: refresh.Result{Others: data.Others, Own: data.Own}})
+	m.handleMsg(prFetchMsg{gen: pr.gen, poller: pr.poller, res: refresh.Result{Others: data.Others, Own: data.Own}})
 	m.handleMsg(prHeadsMsg{gen: pr.gen, heads: []link.Head{{SessionID: prLinkedID, Repo: "acme/web", SHA: prTestSHA}}})
 	preparedView(m)
 	prWireReview(t, m, &prFakeReview{})
@@ -73,8 +73,12 @@ func TestRDoesNotDropAPendingReviewOrWriteResult(t *testing.T) {
 			if cmd == nil {
 				t.Fatal("r started nothing")
 			}
+			_, read := m.handleMsg(prMsgOf[prConfigMsg](t, cmd))
 			if m.workspace.pr.gen != rig.gen {
-				t.Fatalf("r moved the generation from %d to %d", rig.gen, m.workspace.pr.gen)
+				t.Fatalf("r or its reload moved the generation from %d to %d", rig.gen, m.workspace.pr.gen)
+			}
+			if n := prTicks(prRunAll(read)); n != 0 {
+				t.Fatalf("the reload started a second tick chain (%d ticks)", n)
 			}
 			m.handleMsg(rig.write)
 			if got := prStatus(m); got != c.want {
@@ -91,10 +95,12 @@ func TestRDoesNotDropAPendingReviewOrWriteResult(t *testing.T) {
 func TestACurrentGenTickStillRearmsAfterR(t *testing.T) {
 	m := prLive(t, &prStubReader{res: prStubResult()}, &exec.Fake{}, prTestConfig)
 	gen := m.workspace.pr.gen
-	if _, cmd := m.handleKey(runeKey("r")); cmd == nil {
+	_, cmd := m.handleKey(runeKey("r"))
+	if cmd == nil {
 		t.Fatal("r started nothing")
 	}
-	_, cmd := m.handleMsg(prTickMsg{gen: gen})
+	m.handleMsg(prMsgOf[prConfigMsg](t, cmd))
+	_, cmd = m.handleMsg(prTickMsg{gen: gen})
 	if cmd == nil || prTicks(prRunAll(cmd)) != 1 {
 		t.Fatalf("a tick of the visit's generation after r did not read and re-arm (cmd %t)", cmd != nil)
 	}

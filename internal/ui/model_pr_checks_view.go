@@ -163,7 +163,7 @@ func prChecksWidth(cols int) int {
 func (s *prChecksSurface) hints() [][2]string {
 	pr := &s.m.workspace.pr
 	out := [][2]string{{"x", "close"}}
-	if !pr.cfg.ReadOnly && pr.busy[s.key] == "" {
+	if !s.m.prReadOnly() && pr.busy[s.key] == "" {
 		out = append(out, [2]string{"enter", "Re-run job"}, [2]string{"f", "Re-run failed"}, [2]string{"r", "Re-run all"})
 	}
 	return append(out, [2]string{"o", "job"}, [2]string{"O", "run"}, [2]string{"j/k", "move"})
