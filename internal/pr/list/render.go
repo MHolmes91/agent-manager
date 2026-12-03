@@ -71,7 +71,11 @@ func (l *List) Lines(width, height int) []Line {
 
 	rows := l.visible(l.view)
 	if len(rows) == 0 {
-		out = append(out, Line{Text: paint(l.sty.dim, truncate(emptyView, width, "…"))})
+		text := emptyView
+		if l.query != "" {
+			text = "no PRs match /" + l.query
+		}
+		out = append(out, Line{Text: paint(l.sty.dim, truncate(text, width, "…"))})
 		keys = append(keys, "")
 		return finish()
 	}

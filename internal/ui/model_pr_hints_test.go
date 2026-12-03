@@ -1,10 +1,12 @@
 package ui
 
 import (
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/YoanWai/agent-manager/internal/keybind"
 	"github.com/YoanWai/agent-manager/internal/pr/classify"
@@ -36,6 +38,9 @@ type prHintCase struct {
 	handled    bool
 	pending    bool
 	empty      bool
+	// query applies the search "pr", which every row of the fixture
+	// matches; typing leaves it being typed.
+	query, typing bool
 }
 
 type prHintValue struct {
@@ -98,6 +103,45 @@ func prHintMatrix() []prNamedCase {
 		if nc.c.empty {
 			nc.c = prHintCase{view: nc.c.view, readOnly: nc.c.readOnly, pending: nc.c.pending, empty: true}
 		}
+		if !seen[nc.c] {
+			seen[nc.c] = true
+			kept = append(kept, nc)
+		}
+	}
+	return append(kept, prSearchCases()...)
+}
+
+// prSearchCases are the search states, a search applied and a search being
+// typed, over the axes that change which keys the rows and the screen
+// offer. A search does not reach the other axes, so they stay out of the
+// product.
+func prSearchCases() []prNamedCase {
+	var out []prNamedCase
+	for _, search := range []struct {
+		name  string
+		query bool
+	}{{"query", true}, {"typing", false}} {
+		for _, view := range []list.View{list.Others, list.Own} {
+			for _, session := range []string{"", status.Working} {
+				for _, conceal := range []bool{false, true} {
+					for _, readOnly := range []bool{false, true} {
+						for _, empty := range []bool{false, true} {
+							c := prHintCase{view: view, session: session, conceal: conceal, readOnly: readOnly, empty: empty,
+								query: search.query, typing: !search.query}
+							if empty {
+								c = prHintCase{view: view, readOnly: readOnly, empty: true, query: c.query, typing: c.typing}
+							}
+							name := fmt.Sprintf("%s/view %d/%q/conceal %t/read_only %t/empty %t", search.name, view, session, conceal, readOnly, empty)
+							out = append(out, prNamedCase{name: name, c: c})
+						}
+					}
+				}
+			}
+		}
+	}
+	seen := map[prHintCase]bool{}
+	kept := out[:0]
+	for _, nc := range out {
 		if !seen[nc.c] {
 			seen[nc.c] = true
 			kept = append(kept, nc)
@@ -171,6 +215,15 @@ func prHintModel(t *testing.T, c prHintCase) *Model {
 	if item, _, ok := l.Selected(); !c.empty && (!ok || item.PR.Number != 301) {
 		t.Fatalf("test setup: #301 is not selected in %+v", c)
 	}
+	if c.query || c.typing {
+		l.Key("/")
+		for _, r := range "pr" {
+			l.Key(string(r))
+		}
+		if c.query {
+			l.Key("enter")
+		}
+	}
 	l.SetStatus("")
 	return m
 }
@@ -184,6 +237,8 @@ type prSeen struct {
 	selected             int
 	shown                bool
 	status               string
+	searching            bool
+	query                string
 	rail                 realRail
 }
 
@@ -192,6 +247,7 @@ func prObserve(m *Model) prSeen {
 		surfaces: len(m.surfaces), err: m.errBar.text, rail: realRailOf(m)}
 	if l := m.workspace.pr.list; l != nil {
 		seen.view, seen.shown, seen.status = l.View(), l.ShowHidden(), l.Status()
+		seen.searching, seen.query = l.Searching(), l.Query()
 		if item, _, ok := l.Selected(); ok {
 			seen.selected = item.PR.Number
 		}
@@ -272,6 +328,10 @@ func TestPRKeyHintParity(t *testing.T) {
 				t.Errorf("%s: the hint %s %q did nothing when pressed", nc.name, spec.Key, spec.label(state))
 			}
 		}
+		if nc.c.typing {
+			prParityTyping(t, nc, m, sweep)
+			continue
+		}
 		help := ansi.Strip(strings.Join(m.prHelpLines(200), "\n"))
 		for _, msg := range sweep {
 			// The root presses each rune of a typed run in turn, and the
@@ -310,6 +370,35 @@ func TestPRKeyHintParity(t *testing.T) {
 				t.Errorf("%s: %q works but is in neither the footer nor the help", nc.name, name)
 			}
 			m = prHintModel(t, nc.c)
+		}
+	}
+}
+
+// prParityTyping is the sweep while a search is typed: no key reaches
+// anything but the query, and the keys that change it are text, backspace,
+// enter and esc.
+func prParityTyping(t *testing.T, nc prNamedCase, m *Model, sweep []tea.KeyMsg) {
+	t.Helper()
+	for _, msg := range sweep {
+		if msg.Type == tea.KeyRunes && len(msg.Runes) > 1 && !msg.Paste {
+			continue
+		}
+		name := keybind.Normalize(msg.String())
+		if name == "ctrl+c" {
+			continue
+		}
+		fresh := prHintModel(t, nc.c)
+		before := prObserve(fresh)
+		_, cmd := fresh.handleKey(msg)
+		after := prObserve(fresh)
+		changed := after.searching != before.searching || after.query != before.query
+		after.searching, after.query, after.selected, after.status = before.searching, before.query, before.selected, before.status
+		if cmd != nil || !reflect.DeepEqual(after, before) {
+			t.Errorf("%s: %q (alt %t) while typing did more than edit the query (cmd %t)", nc.name, name, msg.Alt, cmd != nil)
+		}
+		editor := name == "enter" || name == "esc" || name == "backspace" || name == "space" || (!msg.Alt && utf8.RuneCountInString(name) == 1) || msg.Paste
+		if changed && !editor {
+			t.Errorf("%s: %q (alt %t) changed the query", nc.name, name, msg.Alt)
 		}
 	}
 }
@@ -416,8 +505,32 @@ func TestFooterRowKeysFollowPrrRules(t *testing.T) {
 		}
 	}
 	if got := prFooterString(m.prTiersFor(prKeySpecs(), prRowState{Rows: 2, Concealed: 1})[1]); got !=
-		"esc/P back  r refresh  tab view  h show hidden (1)  ↑/k ↓/j navigate  ? help  s settings  q quit  ctrl+] resize" {
+		"esc/P back  r refresh  tab view  / search  h show hidden (1)  ↑/k ↓/j navigate  ? help  s settings  q quit  ctrl+] resize" {
 		t.Errorf("today's screen keys: %q", got)
+	}
+}
+
+func TestFooterOfASearchFollowsPrr(t *testing.T) {
+	m := prModel(t)
+	specs := prKeySpecs()
+	for _, tc := range []struct {
+		name   string
+		state  prRowState
+		footer string
+	}{
+		{"typing", prRowState{Searching: true, Query: "x", Rows: 2, Row: true, Open: true, HasSession: true}, "enter apply  esc clear"},
+		{"typing, empty", prRowState{Searching: true}, "enter apply  esc clear"},
+		{"applied", prRowState{Query: "x", Rows: 2}, "esc/P back  r refresh  tab view  / search  n/N next/prev  ↑/k ↓/j navigate  ? help  s settings  q quit  ctrl+] resize"},
+		{"applied, one match", prRowState{Query: "x", Rows: 1}, "esc/P back  r refresh  tab view  / search  ? help  s settings  q quit  ctrl+] resize"},
+	} {
+		tiers := m.prTiersFor(specs, tc.state)
+		if got := prFooterString(tiers[len(tiers)-1]); got != tc.footer || (tc.state.Searching && len(tiers) != 1) {
+			t.Errorf("%s: %d tiers, last %q, want %q", tc.name, len(tiers), got, tc.footer)
+		}
+	}
+	typing := m.prTiersFor(specs, prRowState{Searching: true})[0]
+	if len(typing.ActionPairs) != 2 || typing.ActionPairs[0] || typing.ActionPairs[1] {
+		t.Errorf("the typing pairs are clickable: %v", typing.ActionPairs)
 	}
 }
 
@@ -528,10 +641,11 @@ func TestHintsAreSanitisedAndWidthSafe(t *testing.T) {
 func TestPRKeySpecsAreWellFormed(t *testing.T) {
 	seen := map[string]bool{}
 	for _, spec := range prKeySpecs() {
-		if seen[spec.Key] || spec.Show == nil || spec.Help == "" || spec.Label == "" {
-			t.Errorf("%q: duplicate %t, show %t, help %q, label %q", spec.Key, seen[spec.Key], spec.Show != nil, spec.Help, spec.Label)
+		id := fmt.Sprint(spec.Typing, spec.Key)
+		if seen[id] || spec.Show == nil || spec.Help == "" || spec.Label == "" {
+			t.Errorf("%q: duplicate %t, show %t, help %q, label %q", spec.Key, seen[id], spec.Show != nil, spec.Help, spec.Label)
 		}
-		seen[spec.Key] = true
+		seen[id] = true
 	}
 	m := prModel(t)
 	for _, tier := range m.prTiers() {

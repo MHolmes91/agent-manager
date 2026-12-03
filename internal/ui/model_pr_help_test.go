@@ -40,6 +40,9 @@ func TestHelpSurfaceListsEveryKeySpec(t *testing.T) {
 	}
 	state := m.prRowState()
 	for _, spec := range prKeySpecs() {
+		if spec.Typing {
+			continue
+		}
 		key := m.prHelpKey(spec)
 		line := ""
 		for _, l := range strings.Split(help, "\n") {

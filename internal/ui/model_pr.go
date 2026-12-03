@@ -16,6 +16,7 @@ import (
 	"github.com/YoanWai/agent-manager/internal/pr/list"
 	"github.com/YoanWai/agent-manager/internal/pr/prconfig"
 	"github.com/YoanWai/agent-manager/internal/pr/refresh"
+	uiframe "github.com/YoanWai/agent-manager/internal/ui/frame"
 	"github.com/YoanWai/agent-manager/internal/ui/presentation"
 	uirail "github.com/YoanWai/agent-manager/internal/ui/rail"
 	uitheme "github.com/YoanWai/agent-manager/internal/ui/theme"
@@ -173,6 +174,9 @@ func (m *Model) prKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 	}
 	m.takeForeground()
 	l := m.workspace.pr.list
+	if l.Searching() {
+		return m.prTyping(msg, name), true
+	}
 	prev := l.Transient()
 	l.SetStatus("")
 	spec, ok := prSpecFor(prSpecs(), name, action)
@@ -352,7 +356,7 @@ func (m *Model) prMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd, bool) {
 func (m *Model) prOptions() list.Options {
 	return list.Options{
 		Emoji:     m.prefs.glyphMode.Effective() == presentation.GlyphModeAdvanced,
-		RepoCount: len(m.workspace.pr.cfg.Repos),
+		RepoCount: len(m.workspace.pr.cfg.Repos), CursorMarker: uiframe.CursorMarker,
 	}
 }
 

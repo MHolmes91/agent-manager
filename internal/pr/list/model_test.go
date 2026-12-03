@@ -468,7 +468,7 @@ func TestKeysMapToTheNewIntents(t *testing.T) {
 		{"R", ReRequest, true}, {"m", Merge, true}, {"f", RerunCI, true}, {"x", Close, true},
 		{"c", Checks, true}, {"o", Browser, true}, {"l", Link, true}, {"u", Unlink, true},
 		{"d", Handled, true}, {"H", Hide, true},
-		{"/", SearchStart, false}, {"n", NextMatch, false}, {"N", PrevMatch, false},
+		{"/", Redraw, false}, {"n", None, false}, {"N", None, false},
 		{"enter", Open, true}, {"ctrl+r", Review, true}, {"r", Refresh, false}, {"q", Quit, false},
 	} {
 		l := newList(fixture(), Options{})
@@ -487,10 +487,8 @@ func TestKeysMapToTheNewIntents(t *testing.T) {
 			t.Errorf("%q on an empty list: intent %v, want none", k, got.Intent)
 		}
 	}
-	for _, k := range []string{"/", "n", "N"} {
-		if got := empty.Key(k); got.Intent == None {
-			t.Errorf("%q on an empty list: want its intent", k)
-		}
+	if got := empty.Key("/"); got.Intent != Redraw || !empty.Searching() {
+		t.Errorf("/ on an empty list: %+v, searching %t, want search mode", got, empty.Searching())
 	}
 }
 

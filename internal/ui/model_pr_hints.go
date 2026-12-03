@@ -37,8 +37,12 @@ type prKeySpec struct {
 	FooterKey func(m *Model) string
 	// Alert paints the pair as the screen tier's alert.
 	Alert func(s prRowState) bool
-	// Gesture is a pair a click does not press: the rows and the wheel do.
+	// Gesture is a pair a click does not press: the rows and the wheel do,
+	// and the keyboard alone does while a search is being typed.
 	Gesture bool
+	// Typing keys work only while a search is typed, and every other key
+	// only outside it: typed text is never a command.
+	Typing bool
 	// HelpOnly keys work without a footer pair, as in prr.
 	HelpOnly bool
 	// Refuse is what a key says when the state does not offer it, empty
@@ -64,6 +68,8 @@ type prRowState struct {
 	ReadOnly   bool
 
 	ShowHidden bool
+	// Searching is a query being typed; Query is the one applied or typed.
+	Searching bool
 	// Concealed counts both views, since h shows and hides both at once.
 	Concealed  int
 	Rows       int
@@ -87,7 +93,7 @@ func (s prKeySpec) label(st prRowState) string {
 }
 
 func (s prKeySpec) works(st prRowState) bool {
-	return s.Run != nil && s.Show(st) && !(s.Write && st.ReadOnly)
+	return s.Run != nil && s.Typing == st.Searching && s.Show(st) && !(s.Write && st.ReadOnly)
 }
 
 func prKeySpecs() []prKeySpec {
@@ -98,7 +104,7 @@ func prKeySpecs() []prKeySpec {
 	listKey := func(m *Model, s prRowState) (tea.Cmd, bool) {
 		return nil, m.workspace.pr.list.Key(s.Key).Intent == list.Redraw
 	}
-	return []prKeySpec{
+	specs := []prKeySpec{
 		{Key: "enter", Label: "focus", Row: true, Actions: []string{keybind.Open, keybind.Attach}, Also: []string{"enter", "right"},
 			Show: linked, Run: prRunOpen, Refuse: prNoCheckout, Help: "focus the session that has this PR checked out"},
 		{Key: "space", Label: "send", Row: true, Also: []string{"space"}, Show: row, LabelFor: prSpaceLabel,
@@ -138,14 +144,14 @@ func prKeySpecs() []prKeySpec {
 			LabelFor: func(s prRowState) string { return s.Messages }, Alert: func(s prRowState) bool { return s.Unread },
 			Run: func(m *Model, _ prRowState) (tea.Cmd, bool) { m.openNotices(""); return nil, true }, Help: "messages"},
 		{Key: "esc", Label: "back", Actions: []string{keybind.PRView}, Also: []string{"esc"}, Show: always, FooterKey: (*Model).prBackKey,
-			Run: func(m *Model, _ prRowState) (tea.Cmd, bool) { m.prLeave(); return nil, true }, Help: "back to the session list"},
+			Run: prRunBack, Help: "back to the session list (esc clears an applied search first)"},
 		{Key: "r", Label: "refresh", Show: always, Run: func(m *Model, _ prRowState) (tea.Cmd, bool) { return m.prRefresh(), true },
 			Help: "refresh now: read the config again, then every PR"},
 		{Key: "tab", Label: "view", Also: []string{"tab", "1", "2"}, HelpKey: "tab 1 2", Show: always, Run: listKey,
 			Help: "switch view: 1 others' PRs, 2 my PRs"},
-		{Key: "/", Label: "search", Show: always, Help: "search"},
-		{Key: "n/N", Label: "next/prev", Also: []string{"n", "N"}, Show: func(s prRowState) bool { return s.Query != "" },
-			Help: "next, previous match"},
+		{Key: "/", Label: "search", Show: always, Run: listKey, Help: "search: type to filter, enter applies, esc clears"},
+		{Key: "n/N", Label: "next/prev", Also: []string{"n", "N"}, Show: func(s prRowState) bool { return s.Query != "" && s.Rows > 1 },
+			Run: listKey, Help: "next, previous match"},
 		{Key: "h", Label: "show hidden", Show: func(s prRowState) bool { return s.ShowHidden || s.Concealed > 0 }, Run: listKey,
 			Refuse: func(prRowState) string { return "nothing hidden" },
 			LabelFor: func(s prRowState) string {
@@ -172,6 +178,7 @@ func prKeySpecs() []prKeySpec {
 		{Key: "ctrl+]", Label: "resize", Actions: []string{keybind.Resize}, Show: func(s prRowState) bool { return !s.FullLayout },
 			Run: func(m *Model, _ prRowState) (tea.Cmd, bool) { _, cmd := m.enterResizeMode(); return cmd, true }, Help: "resize the split"},
 	}
+	return append(specs, prTypingSpecs()...)
 }
 
 // prNoCheckout names how to get a session for a row that has none.
@@ -224,7 +231,7 @@ func prRunMove(m *Model, s prRowState) (tea.Cmd, bool) {
 func (m *Model) prRowState() prRowState {
 	l := m.workspace.pr.list
 	s := prRowState{
-		View: l.View(), ShowHidden: l.ShowHidden(), Concealed: l.ConcealedCount(list.Others) + l.ConcealedCount(list.Own), Rows: l.Visible(),
+		View: l.View(), ShowHidden: l.ShowHidden(), Searching: l.Searching(), Query: l.Query(), Concealed: l.ConcealedCount(list.Others) + l.ConcealedCount(list.Own), Rows: l.Visible(),
 		ReadOnly: m.workspace.pr.cfg.ReadOnly, FullLayout: m.prefs.fullLayout,
 	}
 	if glyph, label := m.messagesAlert(); glyph != "" {
@@ -301,6 +308,9 @@ func (m *Model) prHelpKey(spec prKeySpec) string {
 func (m *Model) prTiersFor(specs []prKeySpec, s prRowState) []legendSection {
 	rows := legendSection{Title: "PR"}
 	view := legendSection{Title: "View", Quiet: true}
+	if s.Searching {
+		view = legendSection{Title: prSearchTitle}
+	}
 	for _, spec := range specs {
 		if spec.HelpOnly || !spec.works(s) {
 			continue
@@ -317,6 +327,9 @@ func (m *Model) prTiersFor(specs []prKeySpec, s prRowState) []legendSection {
 			view.Pairs = append(view.Pairs, pair)
 			view.ActionPairs = append(view.ActionPairs, !spec.Gesture)
 		}
+	}
+	if s.Searching {
+		return []legendSection{view}
 	}
 	return []legendSection{rows, view}
 }
@@ -377,6 +390,7 @@ func (m *Model) prLegendRefs() [][]legendSection {
 	for _, states := range screens {
 		pr.refs = append(pr.refs, []legendSection{rows, m.prUnionTier(specs, states, 1)})
 	}
+	pr.refs = append(pr.refs, []legendSection{m.prTypingTier(specs)})
 	pr.refKey = key.String()
 	return pr.refs
 }

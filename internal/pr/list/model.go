@@ -39,6 +39,8 @@ type Data struct {
 type Options struct {
 	Emoji     bool
 	RepoCount int
+	// CursorMarker is painted right after the search caret, where the root finds the cell an IME opens at.
+	CursorMarker string
 }
 
 type Intent int
@@ -63,13 +65,10 @@ const (
 	Unlink
 	Handled
 	Hide
-	SearchStart
-	NextMatch
-	PrevMatch
 )
 
-// Action.Key is the row key of the selected row for every intent but Redraw, Refresh, Quit and
-// the search ones. The list does not gate by view or state: the root does.
+// Action.Key is the row key of the selected row for every intent but Redraw, Refresh and Quit.
+// The list does not gate by view or state: the root does.
 type Action struct {
 	Intent Intent
 	Key    string
@@ -100,8 +99,12 @@ type List struct {
 	top        [2]int
 	showHidden bool
 	pendingG   bool
-	status     string
-	clock      string
+	// searching is typing into the query; a query outlives it until esc.
+	searching bool
+	query     string
+	needle    string
+	status    string
+	clock     string
 
 	// Geometry of the last Lines call, which Click and RowAt read.
 	lineKeys  []string
@@ -203,7 +206,7 @@ func (l *List) concealedCount(v View) int {
 func (l *List) visible(v View) []row {
 	var shown []row
 	for _, r := range l.rows[v] {
-		if l.showHidden || !concealed(r) {
+		if (l.showHidden || !concealed(r)) && l.matches(r) {
 			shown = append(shown, r)
 		}
 	}
@@ -266,6 +269,9 @@ func clamp(i, n int) int {
 func (l *List) Key(k string) Action {
 	g := l.pendingG
 	l.pendingG, l.status = false, ""
+	if l.searching {
+		return l.searchKey(k)
+	}
 	n := len(l.visible(l.view))
 	cur := &l.cursor[l.view]
 	switch k {
@@ -306,11 +312,21 @@ func (l *List) Key(k string) Action {
 	case "q":
 		return Action{Intent: Quit}
 	case "/":
-		return Action{Intent: SearchStart}
-	case "n":
-		return Action{Intent: NextMatch}
-	case "N":
-		return Action{Intent: PrevMatch}
+		l.startSearch()
+	case "n", "N":
+		if l.query == "" {
+			return Action{}
+		}
+		if k == "N" {
+			l.step(-1)
+		} else {
+			l.step(1)
+		}
+	case "esc":
+		if l.query == "" {
+			return Action{}
+		}
+		l.clearQuery()
 	default:
 		if i, ok := rowIntents[k]; ok {
 			return l.open(i)

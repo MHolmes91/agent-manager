@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/YoanWai/agent-manager/internal/keybind"
@@ -114,6 +115,7 @@ func (m *Model) prHelpLines(width int) []string {
 	state := m.prRowState()
 	styles := uihelp.CurrentStyles()
 	column := 0
+	specs = slices.DeleteFunc(slices.Clone(specs), func(s prKeySpec) bool { return s.Typing })
 	for _, spec := range specs {
 		column = max(column, ansi.StringWidth(list.OneLine(m.prHelpKey(spec))))
 	}
