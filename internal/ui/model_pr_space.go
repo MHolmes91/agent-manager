@@ -8,10 +8,12 @@ import (
 
 	"github.com/YoanWai/agent-manager/internal/pr/action"
 	"github.com/YoanWai/agent-manager/internal/pr/classify"
+	"github.com/YoanWai/agent-manager/internal/pr/domain"
 	"github.com/YoanWai/agent-manager/internal/pr/link"
 	"github.com/YoanWai/agent-manager/internal/pr/list"
 	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/store"
+	uieffects "github.com/YoanWai/agent-manager/internal/ui/effects"
 	uiquicksend "github.com/YoanWai/agent-manager/internal/ui/quick/send"
 	uilifecycle "github.com/YoanWai/agent-manager/internal/ui/session/lifecycle"
 	tea "github.com/charmbracelet/bubbletea"
@@ -43,6 +45,12 @@ type prAwait struct {
 	phase        prPhase
 	steps        []action.Step
 	left         int
+	// key is the row the prompt is for. jobID is the lane job that carries
+	// the send; priorSame is whether the session already showed this very
+	// prompt when it was queued, which then proves nothing about the send.
+	key       string
+	jobID     uint64
+	priorSame bool
 }
 
 // prSendTickMsg carries the visit and the chain it belongs to, so a tick of
@@ -97,7 +105,7 @@ func prRunSpace(m *Model, s prRowState) (tea.Cmd, bool) {
 	gen := pr.gen
 	return m.prOpenConfirm(prConfirm{
 		Kind: ConfirmEnter, Text: plan.Confirm, Preview: strings.Split(prompt, "\n"),
-		Run: func() tea.Cmd { return m.prRunPlan(gen, plan, prompt) },
+		Run: func() tea.Cmd { return m.prRunPlan(gen, list.RowKey(s.Item.PR), plan, prompt) },
 	}), true
 }
 
@@ -110,7 +118,7 @@ func prSpaceError(err error) string {
 
 // prRunPlan runs the plan's first step now and leaves the rest to the tick
 // chain, which moves on as each step finishes and sends once, at rest.
-func (m *Model) prRunPlan(gen uint64, plan action.Plan, prompt string) tea.Cmd {
+func (m *Model) prRunPlan(gen uint64, key string, plan action.Plan, prompt string) tea.Cmd {
 	pr := &m.workspace.pr
 	if gen != pr.gen || !pr.on || len(plan.Steps) == 0 {
 		m.reportWarn("the PR view changed: nothing was sent")
@@ -127,7 +135,7 @@ func (m *Model) prRunPlan(gen uint64, plan action.Plan, prompt string) tea.Cmd {
 		m.prSay("already sending to " + name)
 		return nil
 	}
-	e := &prAwait{name: name, prompt: prompt, steps: plan.Steps[1:], left: prSendTicks}
+	e := &prAwait{name: name, prompt: prompt, steps: plan.Steps[1:], left: prSendTicks, key: key}
 	switch first.Kind {
 	case action.Send:
 		if sess.Status == status.Waiting {
@@ -158,10 +166,47 @@ func (m *Model) prDeliver(sess store.Session, e *prAwait) tea.Cmd {
 // prQueueSend hands the prompt to the lane. The entry stays until the row
 // shows the prompt, which is when it is said to be sent.
 func (m *Model) prQueueSend(sess store.Session, e *prAwait) tea.Cmd {
-	e.phase = prPhaseSent
+	// The row as it is now, not as the caller saw it: a revive changes the
+	// launch the send is checked against.
+	if cur, ok := m.sessionByID(sess.ID); ok {
+		sess = cur
+	}
+	e.phase, e.priorSame = prPhaseSent, sess.LastPrompt == e.prompt
 	m.enqueueEffect(uiquicksend.SendRequest{Session: sess, Text: e.prompt}, 0, false)
+	e.jobID = m.prSendJob(sess.ID, e.prompt)
 	m.prSendSay("sending to "+e.name+"...", false)
 	return m.nextEffectCmd()
+}
+
+// prSendJob is the lane job that carries the send just queued, 0 when the
+// queue refused it.
+func (m *Model) prSendJob(id, prompt string) uint64 {
+	var found uint64
+	for _, lane := range m.effects.Lanes() {
+		for _, job := range append([]*uieffects.Job{lane.Active}, lane.Pending...) {
+			if job == nil {
+				continue
+			}
+			if req, ok := job.Request.(uiquicksend.SendRequest); ok && req.Session.ID == id && req.Text == prompt {
+				found = max(found, job.ID)
+			}
+		}
+	}
+	return found
+}
+
+func (m *Model) prOnLane(jobID uint64) bool {
+	for _, lane := range m.effects.Lanes() {
+		if lane.Active != nil && lane.Active.ID == jobID {
+			return true
+		}
+		for _, job := range lane.Pending {
+			if job.ID == jobID {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // prAwaitSend records the entry and starts the chain when none is running.
@@ -241,10 +286,25 @@ func (m *Model) prAdvanceSend(id string, e *prAwait) tea.Cmd {
 		}
 		return nil
 	}
+	if e.phase != prPhaseSent {
+		if why := m.prLinkLost(e, id); why != "" {
+			delete(pr.awaitingSend, id)
+			m.prSendSay("not sent to "+e.name+": "+why, true)
+			return nil
+		}
+	}
 	pending := m.ledger.lifecycle.Pending[id] != ""
 	switch e.phase {
 	case prPhaseSent:
-		if sess.LastPrompt == e.prompt {
+		switch {
+		case e.jobID == 0:
+			delete(pr.awaitingSend, id)
+			m.prSendSay("not sent to "+e.name, true)
+		case m.prOnLane(e.jobID):
+		case e.priorSame:
+			delete(pr.awaitingSend, id)
+			m.prSendSay("could not confirm that "+e.name+" got the prompt", true)
+		case sess.LastPrompt == e.prompt:
 			delete(pr.awaitingSend, id)
 			m.prSendSay("sent to "+e.name, false)
 		}
@@ -264,6 +324,19 @@ func (m *Model) prAdvanceSend(id string, e *prAwait) tea.Cmd {
 		}
 	}
 	return nil
+}
+
+// prLinkLost says why a prompt no longer belongs to the session it waits
+// for: the PR left the list, or its link now names another session or none.
+func (m *Model) prLinkLost(e *prAwait, id string) string {
+	pr := &m.workspace.pr
+	if !slices.ContainsFunc(m.prAllPRs(), func(p domain.PR) bool { return list.RowKey(p) == e.key }) {
+		return "the PR left the list"
+	}
+	if pr.resolved[e.key].SessionID != id {
+		return "the link changed"
+	}
+	return ""
 }
 
 // prNextStep starts the plan's next step for a session whose last one has

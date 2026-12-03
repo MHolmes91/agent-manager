@@ -3,6 +3,7 @@ package ui
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/YoanWai/agent-manager/internal/pr/action"
 	"github.com/YoanWai/agent-manager/internal/pr/prconfig"
@@ -194,11 +195,15 @@ func TestEnterInTheCardSendsThroughTheLaneAndSaysSent(t *testing.T) {
 		t.Fatalf("status %q", prStatus(m))
 	}
 	prLinkedSession(t, m).LastPrompt = prompt
+	if prSendTick(m); strings.HasPrefix(prStatus(m), "sent to") {
+		t.Fatal("sent to was said while the request was still on the lane")
+	}
+	m.effects.Main.Active, m.effects.Main.Pending = nil, nil
 	prSendTick(m)
 	if prStatus(m) != "sent to add-rate-limiting" || len(m.workspace.pr.awaitingSend) != 0 {
 		t.Fatalf("status %q, waiting %v", prStatus(m), m.workspace.pr.awaitingSend)
 	}
-	if prSendTick(m); len(prEffectsOf[uiquicksend.SendRequest](m)) != 1 {
+	if prSendTick(m); prHasEffect[uiquicksend.SendRequest](m) {
 		t.Fatal("the prompt was sent twice")
 	}
 }
@@ -470,3 +475,83 @@ func TestSpaceHintAndKeyAgreeWithTheRow(t *testing.T) {
 }
 
 var prSpaceKey = tea.KeyMsg{Type: tea.KeySpace, Runes: []rune{' '}}
+
+func TestSentIsNotSaidForAnEarlierIdenticalPrompt(t *testing.T) {
+	m := prSpaceModel(t, func(s *store.Session) { s.Status = status.Idle })
+	prLinkedSession(t, m).LastPrompt = prSpacePrompt(t, m)
+	m.handleKey(prSpaceKey)
+	m.handleKey(key("enter"))
+	if !prHasEffect[uiquicksend.SendRequest](m) {
+		t.Fatal("test setup: nothing queued")
+	}
+	prSendTick(m)
+	if got := prStatus(m); got != "sending to add-rate-limiting..." {
+		t.Fatalf("with the request still queued the status is %q", got)
+	}
+	m.effects.Main.Active, m.effects.Main.Pending = nil, nil
+	prSendTick(m)
+	if got := prStatus(m) + m.errBar.text; strings.Contains(got, "sent to") || !strings.Contains(m.errBar.text, "could not confirm that add-rate-limiting got the prompt") {
+		t.Fatalf("an unprovable send said %q / %q", prStatus(m), m.errBar.text)
+	}
+	if len(m.workspace.pr.awaitingSend) != 0 {
+		t.Fatal("the entry stayed")
+	}
+}
+
+func prDeadSendWaiting(t *testing.T) *Model {
+	t.Helper()
+	m := prSpaceModel(t, func(s *store.Session) { s.Status = status.Dead })
+	m.handleKey(prSpaceKey)
+	m.handleKey(key("enter"))
+	if len(m.workspace.pr.awaitingSend) != 1 {
+		t.Fatal("test setup: nothing waits")
+	}
+	return m
+}
+
+func prReviveDone(t *testing.T, m *Model) {
+	t.Helper()
+	prFinishLifecycle(m)
+	prLinkedSession(t, m).Status = status.Idle
+}
+
+func TestAwaitingSendIsDroppedWhenTheLinkChanges(t *testing.T) {
+	for _, tc := range []struct{ name, to string }{{"unlinked", ""}, {"relinked", "ui-polish"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := prDeadSendWaiting(t)
+			m.workspace.pr.links = map[string]string{"acme/web#101": tc.to}
+			m.prSetData()
+			prReviveDone(t, m)
+			prSendTick(m)
+			if prHasEffect[uiquicksend.SendRequest](m) {
+				t.Fatal("the prompt went to a session the PR is no longer linked to")
+			}
+			if len(m.workspace.pr.awaitingSend) != 0 || !strings.Contains(m.errBar.text, "not sent to add-rate-limiting: the link changed") {
+				t.Fatalf("waiting %v, notice %q", m.workspace.pr.awaitingSend, m.errBar.text)
+			}
+		})
+	}
+}
+
+func TestAwaitingSendIsDroppedWhenTheRowLeavesTheList(t *testing.T) {
+	m := prDeadSendWaiting(t)
+	m.workspace.pr.others = m.workspace.pr.others[1:]
+	m.prSetData()
+	prReviveDone(t, m)
+	prSendTick(m)
+	if prHasEffect[uiquicksend.SendRequest](m) || len(m.workspace.pr.awaitingSend) != 0 || !strings.Contains(m.errBar.text, "the PR left the list") {
+		t.Fatalf("waiting %v, notice %q", m.workspace.pr.awaitingSend, m.errBar.text)
+	}
+}
+
+func TestSendCarriesTheSessionAsItIsAfterTheRevive(t *testing.T) {
+	m := prDeadSendWaiting(t)
+	prReviveDone(t, m)
+	launched := time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC)
+	prLinkedSession(t, m).AgentLaunchedAt = launched
+	prSendTick(m)
+	sends := prEffectsOf[uiquicksend.SendRequest](m)
+	if len(sends) != 1 || !sends[0].Session.AgentLaunchedAt.Equal(launched) {
+		t.Fatalf("sends %+v", sends)
+	}
+}
