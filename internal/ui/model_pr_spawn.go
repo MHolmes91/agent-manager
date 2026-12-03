@@ -176,21 +176,45 @@ func (m *Model) prSpawnTicked(msg prSpawnTickMsg) tea.Cmd {
 		w.end()
 		return nil
 	}
+	var linked tea.Cmd
 	if !w.closed {
 		if m.form() != nil {
 			return m.prSpawnTickCmd(prSpawnWatchEvery)
 		}
-		if !slices.ContainsFunc(m.workspace.sessions, func(s store.Session) bool { return s.Name == w.tag && !w.known[s.ID] }) {
+		i := slices.IndexFunc(m.workspace.sessions, func(s store.Session) bool { return s.Name == w.tag && !w.known[s.ID] })
+		if i < 0 {
 			w.end()
 			return nil
 		}
 		w.closed = true
+		linked = m.prLinkStarted(w.key, m.workspace.sessions[i].ID)
 	}
 	w.scans++
 	scan := m.prHeadsCmd()
 	if w.scans >= prRescanMax {
 		w.end()
-		return scan
+		return tea.Batch(linked, scan)
 	}
-	return tea.Batch(scan, m.prSpawnTickCmd(prRescanEvery))
+	return tea.Batch(linked, scan, m.prSpawnTickCmd(prRescanEvery))
+}
+
+// prLinkStarted links the session the form made to the row it was opened
+// for, as prr does after its spawn: a name match alone never would after u
+// left a tombstone, or when two listed PRs share the tag. A link the row has
+// since been given to another session is left alone, in the view's last
+// resolve and again against the store when the write runs.
+func (m *Model) prLinkStarted(key, id string) tea.Cmd {
+	pr := &m.workspace.pr
+	if pr.store == nil || pr.links[key] == id {
+		return nil
+	}
+	if cur := pr.resolved[key].SessionID; cur != "" && cur != id {
+		return nil
+	}
+	return m.prMarkCmd("", "", false, func(st prLinkStore) error {
+		if cur := st.Links()[key]; cur != "" && cur != id {
+			return nil
+		}
+		return st.SetLink(key, id)
+	})
 }

@@ -5,10 +5,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/YoanWai/agent-manager/internal/pr/classify"
 	"github.com/YoanWai/agent-manager/internal/pr/link"
 	"github.com/YoanWai/agent-manager/internal/pr/prconfig"
 	"github.com/YoanWai/agent-manager/internal/pr/refresh"
@@ -384,6 +386,8 @@ func prRescanStep(t *testing.T, m *Model, cmd tea.Cmd) tea.Cmd {
 			}
 		case prSpawnTickMsg:
 			tick = func() tea.Msg { return msg }
+		case prMarkMsg:
+			m.handleMsg(msg)
 		case prHeadsMsg:
 			_, follow := m.handleMsg(msg)
 			if follow != nil {
@@ -639,7 +643,10 @@ func TestNoSessionHasCheckedOutErrorIsGone(t *testing.T) {
 		t.Run("ctrl+r, "+name, func(t *testing.T) {
 			m := prSpaceModel(t, nil)
 			mod(m)
-			m.handleKey(prCtrlR)
+			prReviewScan(t, nil)
+			if _, cmd := m.handleKey(prCtrlR); cmd != nil {
+				m.handleMsg(cmd())
+			}
 			gone(t, name, say(m))
 			if m.workspace.pr.reviewing != 0 {
 				t.Fatal("the review ran")
@@ -666,20 +673,95 @@ func TestNoSessionHasCheckedOutErrorIsGone(t *testing.T) {
 	})
 }
 
-func TestReviewWithoutACheckoutSaysHowToGetOne(t *testing.T) {
+// prReviewScan stubs the heads read the review press runs, answering with
+// heads, and counts the reads.
+func prReviewScan(t *testing.T, heads []link.Head) *int {
+	t.Helper()
+	reads := 0
+	old := prReadHeads
+	prReadHeads = func(context.Context, []link.Dir) []link.Head { reads++; return heads }
+	t.Cleanup(func() { prReadHeads = old })
+	return &reads
+}
+
+const prNotCheckedOutText = "#101 is not checked out in add-rate-limiting yet: ask the agent to run gh pr checkout 101 --detach"
+
+func TestReviewWithoutACheckoutSaysHowToGetOneOnlyWhenAFreshScanSaysSo(t *testing.T) {
 	m := prSpaceModel(t, nil)
 	m.workspace.pr.heads = nil
 	m.prSetData()
+	reads := prReviewScan(t, nil)
 	_, cmd := m.handleKey(prCtrlR)
-	want := "#101 is not checked out in add-rate-limiting yet: ask the agent to run gh pr checkout 101 --detach"
-	if prStatus(m) != want {
-		t.Fatalf("status %q, want %q", prStatus(m), want)
+	if cmd == nil || prStatus(m) == prNotCheckedOutText {
+		t.Fatalf("ctrl+r refused from a cache that has no answer: cmd %t, status %q", cmd != nil, prStatus(m))
 	}
-	if cmd == nil {
-		t.Fatal("the refusal did not scan the heads again, so a checkout made since stays unseen")
+	if *reads != 0 {
+		t.Fatal("the scan ran on the update path")
+	}
+	m.handleMsg(cmd())
+	if prStatus(m) != prNotCheckedOutText || *reads != 1 {
+		t.Fatalf("status %q after %d reads, want the refusal after one fresh read", prStatus(m), *reads)
 	}
 	if m.errBar.text != "" || m.workspace.pr.reviewing != 0 || len(m.surfaces) != 0 || !m.prActive() {
 		t.Fatalf("notice %q, reviewing %d, %d surfaces", m.errBar.text, m.workspace.pr.reviewing, len(m.surfaces))
+	}
+}
+
+func TestReviewAfterACheckoutTheCacheDoesNotShowRunsTheReviewOnce(t *testing.T) {
+	m := prSpaceModel(t, nil)
+	f := &prFakeReview{}
+	prWireReview(t, m, f)
+	m.workspace.pr.heads = nil
+	m.prSetData()
+	prReviewScan(t, []link.Head{{SessionID: prLinkedID, Repo: "acme/web", SHA: prTestSHA}})
+	_, scan := m.handleKey(prCtrlR)
+	if scan == nil {
+		t.Fatal("ctrl+r returned no scan")
+	}
+	if _, again := m.handleKey(prCtrlR); again != nil {
+		t.Fatal("a second press while the scan runs started more work")
+	}
+	_, review := m.handleMsg(scan())
+	if review == nil || strings.Contains(prStatus(m), "not checked out") {
+		t.Fatalf("the fresh scan did not start the review: cmd %t, status %q", review != nil, prStatus(m))
+	}
+	msg := prMsgOf[prDiffMsg](t, review)
+	if msg.err != nil || !reflect.DeepEqual(f.calls(), []int{101}) {
+		t.Fatalf("review err %v, reviewed %v", msg.err, f.calls())
+	}
+	m.handleMsg(msg)
+	if m.workspace.pr.on || m.base != baseReview {
+		t.Fatal("the diff did not open")
+	}
+}
+
+func TestReviewScanThatFailsDoesNotClaimTheCheckoutIsMissing(t *testing.T) {
+	m := prSpaceModel(t, nil)
+	m.workspace.pr.heads = nil
+	m.prSetData()
+	old := prHeadsTimeout
+	prHeadsTimeout = time.Nanosecond
+	t.Cleanup(func() { prHeadsTimeout = old })
+	oldRead := prReadHeads
+	prReadHeads = func(ctx context.Context, _ []link.Dir) []link.Head { <-ctx.Done(); return nil }
+	t.Cleanup(func() { prReadHeads = oldRead })
+	_, cmd := m.handleKey(prCtrlR)
+	m.handleMsg(cmd())
+	if strings.Contains(prStatus(m), "not checked out") || !strings.Contains(prStatus(m), "could not") || m.workspace.pr.reviewing != 0 {
+		t.Fatalf("status %q, reviewing %d", prStatus(m), m.workspace.pr.reviewing)
+	}
+}
+
+func TestReviewScanAnswerAfterTheViewChangedIsDropped(t *testing.T) {
+	m := prSpaceModel(t, nil)
+	m.workspace.pr.heads = nil
+	m.prSetData()
+	prReviewScan(t, []link.Head{{SessionID: prLinkedID, Repo: "acme/web", SHA: prTestSHA}})
+	_, cmd := m.handleKey(prCtrlR)
+	msg := cmd()
+	m.prLeave()
+	if _, next := m.handleMsg(msg); next != nil || m.workspace.pr.reviewing == m.workspace.pr.gen {
+		t.Fatalf("an answer of a left view ran work (%t)", next != nil)
 	}
 }
 
@@ -691,5 +773,115 @@ func TestSpaceOnARowWithNoSessionIsHintedAndOnALinkedRowStillSends(t *testing.T)
 	m = prSpaceModel(t, nil)
 	if footer := ansi.Strip(m.footer().Text); !strings.Contains(footer, "space send") {
 		t.Fatalf("the footer of a linked row lacks space send:\n%s", footer)
+	}
+}
+
+// prTombstoned is prFormModel with #101's link unlinked by u, so neither the
+// name nor a checkout may link it again.
+func prTombstoned(t *testing.T, extra ...classify.Item) *Model {
+	t.Helper()
+	m := prFormModel(t, nil)
+	pr := &m.workspace.pr
+	st := pr.store.(*prFakeStore)
+	st.links = map[string]string{"acme/web#101": ""}
+	pr.links = map[string]string{"acme/web#101": ""}
+	if len(extra) > 0 {
+		data := prTestData()
+		m.handleMsg(prFetchMsg{gen: pr.gen, res: refresh.Result{Others: append(data.Others, extra...), Own: data.Own}})
+	}
+	m.prSetData()
+	preparedView(m)
+	return m
+}
+
+// prFinishStart closes the form on a session named tag and runs the watch
+// to its end.
+func prFinishStart(t *testing.T, m *Model, tag string) store.Session {
+	t.Helper()
+	prSpawnTicks(t)
+	oldHeads := prReadHeads
+	prReadHeads = func(context.Context, []link.Dir) []link.Head { return nil }
+	t.Cleanup(func() { prReadHeads = oldHeads })
+	sess := prAddStarted(m, tag)
+	m.closeForm()
+	next := prSpawnWatchTick(t, m)
+	for range prRescanMax + 2 {
+		if next == nil {
+			break
+		}
+		next = prRescanStep(t, m, next)
+	}
+	return sess
+}
+
+func TestSessionStartedAfterUnlinkIsLinkedExplicitly(t *testing.T) {
+	m := prTombstoned(t)
+	pr := &m.workspace.pr
+	prOpenFormFor(t, m)
+	sess := prFinishStart(t, m, "pr-web-101")
+	st := pr.store.(*prFakeStore)
+	if len(st.sets) != 1 || st.sets[0] != [2]string{"acme/web#101", sess.ID} {
+		t.Fatalf("link writes %v, want the new session for #101", st.sets)
+	}
+	if res := pr.resolved["acme/web#101"]; res.SessionID != sess.ID || res.Source != link.SourceExplicit {
+		t.Fatalf("resolved %+v, want the new session, explicit", res)
+	}
+	m.handleKey(prSpaceKey)
+	if m.form() != nil {
+		t.Fatal("space on the started row opened a second form")
+	}
+	prCard(t, m)
+}
+
+func TestSessionStartedForASharedTagIsLinkedToTheRowItWasStartedFor(t *testing.T) {
+	other := prTestPR(101, "Same number, other repo")
+	other.Repo = "other/web"
+	m := prTombstoned(t, classify.Item{PR: other, State: classify.NewDirect})
+	pr := &m.workspace.pr
+	prOpenFormFor(t, m)
+	sess := prFinishStart(t, m, "pr-web-101")
+	if res := pr.resolved["acme/web#101"]; res.SessionID != sess.ID {
+		t.Fatalf("the row it was started for resolved %+v", res)
+	}
+	if res := pr.resolved["other/web#101"]; res.SessionID != "" {
+		t.Fatalf("the other PR with the same tag took the session: %+v", res)
+	}
+	if st := pr.store.(*prFakeStore); len(st.sets) != 1 || st.sets[0][0] != "acme/web#101" {
+		t.Fatalf("link writes %v", st.sets)
+	}
+}
+
+func TestSessionStartedIsNotLinkedOverALinkMadeMeanwhile(t *testing.T) {
+	m := prTombstoned(t)
+	pr := &m.workspace.pr
+	prOpenFormFor(t, m)
+	st := pr.store.(*prFakeStore)
+	notes := prAddStarted(m, "notes").ID
+	st.links["acme/web#101"] = notes
+	pr.links = map[string]string{"acme/web#101": notes}
+	m.prSetData()
+	prFinishStart(t, m, "pr-web-101")
+	if len(st.sets) != 0 || pr.resolved["acme/web#101"].SessionID != notes {
+		t.Fatalf("a link made meanwhile was replaced: writes %v, resolved %+v", st.sets, pr.resolved["acme/web#101"])
+	}
+	// The same guard holds at write time, when the view has not yet seen it.
+	m = prTombstoned(t)
+	pr = &m.workspace.pr
+	prOpenFormFor(t, m)
+	st = pr.store.(*prFakeStore)
+	notes = prAddStarted(m, "notes").ID
+	st.links["acme/web#101"] = notes
+	prFinishStart(t, m, "pr-web-101")
+	if len(st.sets) != 0 || st.links["acme/web#101"] != notes {
+		t.Fatalf("the store's newer link was replaced: %v %v", st.sets, st.links)
+	}
+}
+
+func TestSessionStartedWithAnotherNameIsNotLinked(t *testing.T) {
+	m := prTombstoned(t)
+	prOpenFormFor(t, m)
+	prFinishStart(t, m, "something-else")
+	if st := m.workspace.pr.store.(*prFakeStore); len(st.sets) != 0 {
+		t.Fatalf("a session with another name was linked: %v", st.sets)
 	}
 }

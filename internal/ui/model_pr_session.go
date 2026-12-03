@@ -106,30 +106,29 @@ func (m *Model) prCheckedOut(p domain.PR, id string) bool {
 	})
 }
 
-// prReviewSession is the session to review the selected PR in, or the
-// refusal that says how to get one, with the scan that would show a checkout
-// made since the last one.
-func (m *Model) prReviewSession() (store.Session, domain.PR, tea.Cmd, bool) {
-	item, _, ok := m.workspace.pr.list.Selected()
-	if !ok {
-		return store.Session{}, domain.PR{}, nil, false
+func prResName(res link.Resolution) string {
+	if res.Name == "" {
+		return list.OneLine(res.SessionID)
 	}
-	res := m.workspace.pr.resolved[list.RowKey(item.PR)]
-	if res.SessionID == "" {
-		m.prSay(prNoSession)
-		return store.Session{}, item.PR, nil, false
-	}
-	sess, live := m.prSessionFor(item.PR)
-	if live && m.prCheckedOut(item.PR, sess.ID) {
-		return sess, item.PR, nil, true
-	}
-	n := strconv.Itoa(item.PR.Number)
-	name := res.Name
-	if name == "" {
-		name = res.SessionID
-	}
-	m.prSay("#" + n + " is not checked out in " + list.OneLine(name) + " yet: ask the agent to run gh pr checkout " + n + " --detach")
-	return store.Session{}, item.PR, m.prHeadsCmd(), false
+	return list.OneLine(res.Name)
+}
+
+// prNotCheckedOut is what ctrl+r says about a linked session that does not
+// have the PR at its head.
+func prNotCheckedOut(p domain.PR, res link.Resolution) string {
+	n := strconv.Itoa(p.Number)
+	return "#" + n + " is not checked out in " + prResName(res) + " yet: ask the agent to run gh pr checkout " + n + " --detach"
+}
+
+// prReviewHeadsMsg answers the read of one session's checkout that a
+// review press waits on. It carries what the press captured, never the
+// cursor's row.
+type prReviewHeadsMsg struct {
+	gen   uint64
+	pr    domain.PR
+	res   link.Resolution
+	heads []link.Head
+	err   error
 }
 
 // prOpen is enter: it leaves the view before it moves the real rail, because
@@ -189,18 +188,78 @@ func (m *Model) prShowFailed(sess store.Session) tea.Cmd {
 	return cmd
 }
 
-// prReviewCmd runs the review while the view is still on, so a review that
-// fails leaves the user in the PR list; only a success leaves it.
+// prReviewCmd is ctrl+r. A session the last scan found at the PR's head is
+// reviewed at once; for any other the checkout is read afresh first, since the
+// scan is old by the time an agent has run gh pr checkout, and the refusal is
+// said only when that read finds the session elsewhere.
 func (m *Model) prReviewCmd() tea.Cmd {
 	pr := &m.workspace.pr
 	if pr.reviewing == pr.gen {
 		m.reportWarn("a PR diff is already being prepared")
 		return nil
 	}
-	sess, p, scan, ok := m.prReviewSession()
+	item, _, ok := pr.list.Selected()
 	if !ok {
-		return scan
+		return nil
 	}
+	res := pr.resolved[list.RowKey(item.PR)]
+	if res.SessionID == "" {
+		m.prSay(prNoSession)
+		return nil
+	}
+	sess, live := m.prSessionFor(item.PR)
+	switch {
+	case !live:
+		m.prSay(prNotCheckedOut(item.PR, res))
+		return nil
+	case item.PR.HeadOID == "" || m.prCheckedOut(item.PR, sess.ID):
+		return m.prStartReview(sess, item.PR)
+	}
+	pr.reviewing = pr.gen
+	m.prSay("checking " + prResName(res) + " for #" + strconv.Itoa(item.PR.Number) + "...")
+	gen, read, timeout, dir := pr.gen, prReadHeads, prHeadsTimeout, link.Dir{SessionID: sess.ID, Dir: m.sessionDir(sess)}
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+		heads := read(ctx, []link.Dir{dir})
+		msg := prReviewHeadsMsg{gen: gen, pr: item.PR, res: res, heads: heads}
+		if ctx.Err() != nil {
+			msg.heads, msg.err = nil, ctx.Err()
+		}
+		return msg
+	}
+}
+
+// prReviewHeadsArrived acts on the fresh read for the PR and session the
+// press captured, while the view is still the one that asked.
+func (m *Model) prReviewHeadsArrived(msg prReviewHeadsMsg) tea.Cmd {
+	pr := &m.workspace.pr
+	if msg.gen != pr.gen || !pr.on {
+		return nil
+	}
+	pr.reviewing = 0
+	sess, live := m.sessionByID(msg.res.SessionID)
+	switch {
+	case m.effects.Quitting:
+		return nil
+	case !live || sess.Archived || pr.resolved[list.RowKey(msg.pr)].SessionID != sess.ID:
+		m.prSay("the PR view changed: no diff was prepared")
+	case msg.err != nil:
+		m.prSay("could not read " + prResName(msg.res) + "'s checkout: " + prFirstLine(msg.err.Error()))
+	case !slices.ContainsFunc(msg.heads, func(h link.Head) bool {
+		return h.SessionID == sess.ID && h.SHA == msg.pr.HeadOID && strings.EqualFold(h.Repo, msg.pr.Repo)
+	}):
+		m.prSay(prNotCheckedOut(msg.pr, msg.res))
+	default:
+		return m.prStartReview(sess, msg.pr)
+	}
+	return nil
+}
+
+// prStartReview runs the review while the view is still on, so a review
+// that fails leaves the user in the PR list; only a success leaves it.
+func (m *Model) prStartReview(sess store.Session, p domain.PR) tea.Cmd {
+	pr := &m.workspace.pr
 	pr.reviewing = pr.gen
 	m.reportDone("preparing the diff for " + list.OneLine(p.Repo) + "#" + strconv.Itoa(p.Number))
 	deps, gen, id, cwd, number, timeout := prReviewDeps(m.services.configDir), pr.gen, sess.ID, m.sessionDir(sess), p.Number, prReviewTimeout

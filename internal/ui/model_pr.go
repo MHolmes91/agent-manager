@@ -258,6 +258,8 @@ func (m *Model) routePRMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		return m, m.prDiffArrived(msg), true
 	case prSendTickMsg:
 		return m, m.prSendTicked(msg), true
+	case prReviewHeadsMsg:
+		return m, m.prReviewHeadsArrived(msg), true
 	case prSpawnReadyMsg:
 		return m, m.prSpawnReady(msg), true
 	case prSpawnTickMsg:
