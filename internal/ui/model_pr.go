@@ -316,6 +316,7 @@ func (m *Model) prApplyConfig(msg prConfigMsg) bool {
 		pr.poller, pr.cfg, pr.pollerStore = prNewPoller(msg.cfg, prHandledFrom(pr.store)), msg.cfg, pr.store
 	}
 	pr.list.SetOptions(m.prOptions())
+	m.prRefreshCards()
 	return true
 }
 

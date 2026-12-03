@@ -702,14 +702,103 @@ func TestRefreshCancelsACardWhoseGateNoLongerHolds(t *testing.T) {
 	}
 }
 
-func TestAReadOnlyConfigReloadClosesAnOpenWriteCardSilently(t *testing.T) {
+// prReloadConfig answers the view with cfg the way its two loads do: the
+// first load of a visit and r's reload.
+func prReloadConfig(t *testing.T, m *Model, cfg prconfig.Config, reload bool) {
+	t.Helper()
+	pr := &m.workspace.pr
+	if reload {
+		pr.reloadSeq = pr.cfgSeq
+	}
+	m.handleMsg(prConfigMsg{gen: pr.gen, seq: pr.cfgSeq, cfg: cfg, reload: reload})
+	if pr.cfg.ReadOnly != cfg.ReadOnly || !pr.ticking && !reload {
+		t.Fatalf("test setup: the config did not apply (read only %t, ticking %t)", pr.cfg.ReadOnly, pr.ticking)
+	}
+}
+
+func TestAConfigReloadToReadOnlyDropsAnOpenWriteCardSilently(t *testing.T) {
+	readOnly := prWriteCfg
+	readOnly.ReadOnly = true
+	for _, reload := range []bool{false, true} {
+		for _, c := range []struct{ key, press string }{{"x", "y"}, {"m", "y"}, {"m", "f"}} {
+			m := prWriteModel(t)
+			rec := &prWriteRec{}
+			prOpenWriteOn(t, m, c.key, rec)
+			prReloadConfig(t, m, readOnly, reload)
+			if len(m.surfaces) != 0 || m.workspace.pr.list.Transient() != "" {
+				t.Errorf("reload %t, %s: %d surfaces, status %q right after the reload", reload, c.key, len(m.surfaces), m.workspace.pr.list.Transient())
+			}
+			m.handleKey(runeKey(c.press))
+			if len(rec.got) != 0 || len(m.surfaces) != 0 || m.workspace.pr.list.Transient() != "" {
+				t.Errorf("reload %t, %s then %s: %d writes, %d surfaces, status %q", reload, c.key, c.press, len(rec.got), len(m.surfaces), m.workspace.pr.list.Transient())
+			}
+		}
+	}
+}
+
+func TestAWriteCardNeverStartsUnderReadOnlyEvenIfNothingRefreshedIt(t *testing.T) {
+	for _, c := range []struct{ key, press string }{{"x", "y"}, {"m", "f"}} {
+		m := prWriteModel(t)
+		rec := &prWriteRec{}
+		prOpenWriteOn(t, m, c.key, rec)
+		m.workspace.pr.cfg.ReadOnly = true
+		m.handleKey(runeKey(c.press))
+		if len(rec.got) != 0 || len(m.surfaces) != 0 || m.workspace.pr.list.Transient() != "" {
+			t.Errorf("%s then %s: %d writes, %d surfaces, status %q", c.key, c.press, len(rec.got), len(m.surfaces), m.workspace.pr.list.Transient())
+		}
+	}
+}
+
+func TestAConfigReloadThatChangesWhatTheCardPlannedCancelsIt(t *testing.T) {
+	with := func(mod func(c *prconfig.Config)) prconfig.Config {
+		c := prWriteCfg
+		c.Repos = append([]prconfig.Repo(nil), c.Repos...)
+		mod(&c)
+		return c
+	}
+	cases := []struct {
+		name string
+		key  string
+		cfg  prconfig.Config
+	}{
+		{"merge_method", "m", with(func(c *prconfig.Config) { c.Repos[0].MergeMethod = "rebase" })},
+		{"merge_mode", "m", with(func(c *prconfig.Config) { c.MergeMode = "auto" })},
+		{"repo merge_mode", "m", with(func(c *prconfig.Config) { c.Repos[0].MergeMode = "auto" })},
+		{"an invalid merge_mode", "m", with(func(c *prconfig.Config) { c.MergeMode = "now" })},
+		{"request_changes body", "C", with(func(c *prconfig.Config) { c.Prompts = map[string]string{"request_changes": "other words"} })},
+		{"an emptied request_changes body", "C", with(func(c *prconfig.Config) { c.Prompts = map[string]string{"request_changes": " "} })},
+	}
+	for _, c := range cases {
+		m := prWriteModel(t)
+		rec := &prWriteRec{}
+		prOpenWriteOn(t, m, c.key, rec)
+		prReloadConfig(t, m, c.cfg, true)
+		if len(m.surfaces) != 0 || prStatus(m) != "confirm cancelled: data is stale" {
+			t.Errorf("%s: %d surfaces, status %q", c.name, len(m.surfaces), prStatus(m))
+		}
+		m.handleKey(runeKey("y"))
+		if len(rec.got) != 0 {
+			t.Errorf("%s: a card planned under the old config wrote: %+v", c.name, rec.got)
+		}
+	}
+}
+
+func TestAConfigReloadThatChangesNothingTheCardUsesKeepsIt(t *testing.T) {
 	m := prWriteModel(t)
 	rec := &prWriteRec{}
-	prOpenWriteOn(t, m, "x", rec)
-	m.workspace.pr.cfg.ReadOnly = true
-	m.prSetData()
-	if len(m.surfaces) != 0 || len(rec.got) != 0 || m.workspace.pr.list.Transient() != "" {
-		t.Fatalf("%d surfaces, %d writes, status %q", len(m.surfaces), len(rec.got), m.workspace.pr.list.Transient())
+	prOpenWriteOn(t, m, "m", rec)
+	m.handleKey(runeKey("t"))
+	line := prCardText(t, m)
+	cfg := prWriteCfg
+	cfg.RefreshMinutes = 9
+	cfg.Teams = []string{"acme/core"}
+	prReloadConfig(t, m, cfg, true)
+	if len(m.surfaces) != 1 || prCardText(t, m) != line {
+		t.Fatalf("%d surfaces, line %q, want %q kept with its toggle", len(m.surfaces), prCardText(t, m), line)
+	}
+	m.handleKey(runeKey("y"))
+	if len(rec.got) != 1 || !rec.got[0].Plan.Auto {
+		t.Fatalf("write %+v", rec.got)
 	}
 }
 

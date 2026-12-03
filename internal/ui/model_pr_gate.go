@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -217,18 +218,28 @@ type prWriteCardState struct {
 	w   prWrite
 	run func(prWrite) tea.Cmd
 	gen uint64
+	// cfg is the config the write was planned under, and cfgAuto the auto mode
+	// that config gave it before any t: a reload that changes what the plan
+	// came from cancels the card.
+	cfg     prconfig.Config
+	cfgAuto bool
 }
 
 func (m *Model) prWriteCard(w prWrite, run func(prWrite) tea.Cmd) prConfirm {
-	st := &prWriteCardState{m: m, w: w, run: run, gen: m.workspace.pr.gen}
+	st := &prWriteCardState{m: m, w: w, run: run, gen: m.workspace.pr.gen, cfg: m.workspace.pr.cfg, cfgAuto: w.Plan.Auto}
 	c := prConfirm{Kind: ConfirmY, Run: func() tea.Cmd { return st.start(st.w) }, Refresh: st.refresh}
 	st.paint(&c)
 	return c
 }
 
-// start hands the write on, unless the visit it was opened in is over.
+// start hands the write on, unless the visit it was opened in is over. Under
+// read_only it sends nothing and says nothing, whatever refreshed the card.
 func (st *prWriteCardState) start(w prWrite) tea.Cmd {
-	if pr := &st.m.workspace.pr; st.gen != pr.gen || !pr.on {
+	pr := &st.m.workspace.pr
+	if pr.cfg.ReadOnly {
+		return nil
+	}
+	if st.gen != pr.gen || !pr.on {
 		st.m.reportWarn("the PR view changed: nothing was sent")
 		return nil
 	}
@@ -336,13 +347,26 @@ func (st *prWriteCardState) refresh(c *prConfirm) (bool, string) {
 		return true, prStaleCancel
 	}
 	w, why := prGate(st.w.Key, st.m.prStateOfRow(st.w.View, item))
-	if why != "" || w.Kind == "" || (prWriteSendsHead(w.Kind) && w.Head != st.w.Head) {
+	reloaded := !reflect.DeepEqual(st.cfg, pr.cfg)
+	switch {
+	case reloaded && (why != "" || w.Kind == "" || !st.plannedTheSameAs(w)):
+		return true, prStaleCancel
+	case why != "" || w.Kind == "" || (prWriteSendsHead(w.Kind) && w.Head != st.w.Head):
 		return true, prChanged
 	}
+	st.cfg, st.cfgAuto = pr.cfg, w.Plan.Auto
 	w.Mode, w.Plan.Auto = st.w.Mode, st.w.Plan.Auto
 	st.w = w
 	st.paint(c)
 	return false, ""
+}
+
+// plannedTheSameAs is whether the write the new config gives is the one the
+// card holds in everything the config decides: the body, the merge method and
+// mode, who the PR is mine to, and the reviewers each mode asks.
+func (st *prWriteCardState) plannedTheSameAs(w prWrite) bool {
+	return w.Body == st.w.Body && w.Mine == st.w.Mine && w.Plan.Method == st.w.Plan.Method &&
+		w.Plan.Queue == st.w.Plan.Queue && w.Plan.Auto == st.cfgAuto && reflect.DeepEqual(w.Reviewers, st.w.Reviewers)
 }
 
 // prWriteSendsHead is the writes pinned to the head they were read at, which
