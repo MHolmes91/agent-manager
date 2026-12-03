@@ -137,7 +137,7 @@ func (m *Model) prLeave() {
 // every key, so none reaches a rail action on the hidden selection. Every
 // key clears the status line, as in prr, but one that does nothing puts it
 // back. The keys it runs are prKeySpecs', the table the footer and the ?
-// help read.
+// help read, and only while the footer would offer them.
 func (m *Model) prKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 	name := keybind.Normalize(msg.String())
 	action, _ := m.services.listKeys.ActionFor(name)
@@ -152,12 +152,19 @@ func (m *Model) prKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 	prev := l.Transient()
 	l.SetStatus("")
 	spec, ok := prSpecFor(prSpecs(), name, action)
-	if !ok || spec.Run == nil || (spec.Write && m.workspace.pr.cfg.ReadOnly) {
+	s := m.prRowState()
+	s.Key, s.Action = name, action
+	switch {
+	case !ok:
+		l.SetStatus(prev)
+		return nil, true
+	case !spec.works(s) && spec.Refuse != nil && spec.Refuse(s) != "":
+		m.prSay(spec.Refuse(s))
+		return nil, true
+	case !spec.works(s):
 		l.SetStatus(prev)
 		return nil, true
 	}
-	s := m.prRowState()
-	s.Key, s.Action = name, action
 	cmd, did := spec.Run(m, s)
 	if !did {
 		l.SetStatus(prev)

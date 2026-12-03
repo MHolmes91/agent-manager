@@ -146,8 +146,8 @@ func TestPROpenWithoutASessionShowsTheCheckoutHint(t *testing.T) {
 		t.Fatal("enter without a session started work")
 	}
 	want := "no session has acme/web#101 checked out; run gh pr checkout 101 in a session"
-	if m.errBar.text != want {
-		t.Fatalf("notice %q, want %q", m.errBar.text, want)
+	if got := m.workspace.pr.list.Status(); got != want {
+		t.Fatalf("status %q, want %q", got, want)
 	}
 	if !m.prActive() || !reflect.DeepEqual(realRailOf(m), before) {
 		t.Fatal("enter without a session left the PR view or moved the rail")

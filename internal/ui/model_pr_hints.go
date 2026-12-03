@@ -41,6 +41,9 @@ type prKeySpec struct {
 	Gesture bool
 	// HelpOnly keys work without a footer pair, as in prr.
 	HelpOnly bool
+	// Refuse is what a key says when the state does not offer it, empty
+	// for a key that then does nothing.
+	Refuse func(s prRowState) string
 }
 
 // prRowState is what decides which keys work: the selected row, the view
@@ -61,6 +64,7 @@ type prRowState struct {
 	ReadOnly   bool
 
 	ShowHidden bool
+	// Concealed counts both views, since h shows and hides both at once.
 	Concealed  int
 	Rows       int
 	Query      string
@@ -96,11 +100,11 @@ func prKeySpecs() []prKeySpec {
 	}
 	return []prKeySpec{
 		{Key: "enter", Label: "focus", Row: true, Actions: []string{keybind.Open, keybind.Attach}, Also: []string{"enter", "right"},
-			Show: linked, Run: prRunOpen, Help: "focus the session that has this PR checked out"},
+			Show: linked, Run: prRunOpen, Refuse: prNoCheckout, Help: "focus the session that has this PR checked out"},
 		{Key: "space", Label: "send", Row: true, Also: []string{"space"}, Show: row, LabelFor: prSpaceLabel,
 			Help: "send the state prompt (enter sends, e edits once in your editor, esc cancels)"},
 		{Key: "ctrl+r", Label: "review", Row: true, Actions: []string{keybind.Review}, Also: []string{"ctrl+r"},
-			Show: linked, Run: prRunReview, Help: "review this PR's diff in the session that has it checked out"},
+			Show: linked, Run: prRunReview, Refuse: prNoCheckout, Help: "review this PR's diff in the session that has it checked out"},
 		{Key: "o", Label: "open", Row: true, Show: row, Help: "open in browser"},
 		{Key: "l", Label: "link", Row: true, Show: row, Help: "link to an existing session"},
 		{Key: "u", Label: "unlink", Row: true, Show: linked, Help: "unlink the session"},
@@ -143,6 +147,7 @@ func prKeySpecs() []prKeySpec {
 		{Key: "n/N", Label: "next/prev", Also: []string{"n", "N"}, Show: func(s prRowState) bool { return s.Query != "" },
 			Help: "next, previous match"},
 		{Key: "h", Label: "show hidden", Show: func(s prRowState) bool { return s.ShowHidden || s.Concealed > 0 }, Run: listKey,
+			Refuse: func(prRowState) string { return "nothing hidden" },
 			LabelFor: func(s prRowState) string {
 				if s.ShowHidden {
 					return "hide hidden"
@@ -167,6 +172,15 @@ func prKeySpecs() []prKeySpec {
 		{Key: "ctrl+]", Label: "resize", Actions: []string{keybind.Resize}, Show: func(s prRowState) bool { return !s.FullLayout },
 			Run: func(m *Model, _ prRowState) (tea.Cmd, bool) { _, cmd := m.enterResizeMode(); return cmd, true }, Help: "resize the split"},
 	}
+}
+
+// prNoCheckout names how to get a session for a row that has none.
+func prNoCheckout(s prRowState) string {
+	if !s.Row {
+		return ""
+	}
+	n := strconv.Itoa(s.Item.PR.Number)
+	return "no session has " + list.OneLine(s.Item.PR.Repo) + "#" + n + " checked out; run gh pr checkout " + n + " in a session"
 }
 
 func prOthers(s prRowState) bool { return s.Row && s.View == list.Others }
@@ -210,7 +224,7 @@ func prRunMove(m *Model, s prRowState) (tea.Cmd, bool) {
 func (m *Model) prRowState() prRowState {
 	l := m.workspace.pr.list
 	s := prRowState{
-		View: l.View(), ShowHidden: l.ShowHidden(), Concealed: l.ConcealedCount(l.View()), Rows: l.Visible(),
+		View: l.View(), ShowHidden: l.ShowHidden(), Concealed: l.ConcealedCount(list.Others) + l.ConcealedCount(list.Own), Rows: l.Visible(),
 		ReadOnly: m.workspace.pr.cfg.ReadOnly, FullLayout: m.prefs.fullLayout,
 	}
 	if glyph, label := m.messagesAlert(); glyph != "" {

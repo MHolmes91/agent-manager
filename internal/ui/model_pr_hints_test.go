@@ -12,6 +12,7 @@ import (
 	"github.com/YoanWai/agent-manager/internal/pr/list"
 	"github.com/YoanWai/agent-manager/internal/pr/refresh"
 	"github.com/YoanWai/agent-manager/internal/status"
+	uiframe "github.com/YoanWai/agent-manager/internal/ui/frame"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
@@ -21,12 +22,16 @@ import (
 // of prHintAxes: a task that adds a key adds the axis or value that shows
 // it, and every test here walks it.
 type prHintCase struct {
-	view       list.View
-	session    string
-	draft      bool
-	closed     bool
-	readOnly   bool
-	conceal    bool
+	view     list.View
+	session  string
+	draft    bool
+	closed   bool
+	readOnly bool
+	conceal  bool
+	// concealOther puts a concealed row in the view not shown.
+	concealOther bool
+	// many conceals a dozen rows, so h's count has two digits.
+	many       bool
 	showHidden bool
 	handled    bool
 	pending    bool
@@ -58,6 +63,8 @@ var prHintAxes = []struct {
 		{"concealed", func(c *prHintCase) { c.conceal = true }},
 		{"shown", func(c *prHintCase) { c.conceal, c.showHidden = true, true }},
 		{"handled", func(c *prHintCase) { c.handled, c.showHidden = true, true }},
+		{"other view", func(c *prHintCase) { c.concealOther = true }},
+		{"many", func(c *prHintCase) { c.conceal, c.many = true, true }},
 	}},
 	{"messages", []prHintValue{{"quiet", nil}, {"pending", func(c *prHintCase) { c.pending = true }}}},
 	{"rows", []prHintValue{{"rows", nil}, {"empty", func(c *prHintCase) { c.empty = true }}}},
@@ -126,14 +133,21 @@ func prHintModel(t *testing.T, c prHintCase) *Model {
 	if c.conceal {
 		items = append(items, classify.Item{PR: prTestPR(303, "A concealed PR"), State: classify.WaitingOnAuthor})
 	}
+	if c.many {
+		for n := 304; n < 315; n++ {
+			items = append(items, classify.Item{PR: prTestPR(n, "Another concealed PR"), State: classify.WaitingOnAuthor})
+		}
+	}
 	if c.empty {
 		items = nil
 	}
-	var res refresh.Result
+	var other []classify.Item
+	if c.concealOther {
+		other = []classify.Item{{PR: prTestPR(401, "Concealed elsewhere"), State: classify.WaitingOnAuthor}}
+	}
+	res := refresh.Result{Others: items, Own: other}
 	if c.view == list.Own {
-		res.Own = items
-	} else {
-		res.Others = items
+		res = refresh.Result{Others: other, Own: items}
 	}
 	gen := m.workspace.pr.gen
 	m.handleMsg(prFetchMsg{gen: gen, res: res})
@@ -270,16 +284,45 @@ func TestPRKeyHintParity(t *testing.T) {
 			name := keybind.Normalize(msg.String())
 			action, _ := m.services.listKeys.ActionFor(name)
 			spec, ok := prSpecFor(specs, name, action)
+			after := prObserve(m)
 			switch {
 			case name == "ctrl+c":
-			case !ok || spec.Run == nil:
+			case !ok:
 				t.Errorf("%s: %q (alt %t) does something but no key of the table runs it", nc.name, name, msg.Alt)
-			case !slices.ContainsFunc(shown, func(s prKeySpec) bool { return s.Key == spec.Key }) && !strings.Contains(help, m.prHelpKey(spec)):
+			case !spec.works(state):
+				// Only a refusal may answer a key the state does not offer,
+				// and it may change nothing but the status line.
+				refusal := ""
+				if spec.Refuse != nil {
+					refusal = spec.Refuse(state)
+				}
+				after.status = before.status
+				if refusal == "" || cmd != nil || prObserve(m).status != refusal || !reflect.DeepEqual(after, before) {
+					t.Errorf("%s: %q is not offered here, yet it did something (refusal %q, status %q, cmd %t)",
+						nc.name, name, refusal, prObserve(m).status, cmd != nil)
+				}
+			case !slices.ContainsFunc(shown, func(s prKeySpec) bool { return s.Key == spec.Key }) && !prHelpListed(help, m.prHelpKey(spec), spec.Help):
 				t.Errorf("%s: %q works but is in neither the footer nor the help", nc.name, name)
 			}
 			m = prHintModel(t, nc.c)
 		}
 	}
+}
+
+// prHelpListed is whether a help line opens with key and carries text.
+func prHelpListed(help, key, text string) bool {
+	for _, line := range strings.Split(help, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), key+" ") && strings.Contains(line, prFirstWords(text)) {
+			return true
+		}
+	}
+	return false
+}
+
+// prFirstWords is the start of a help text, which a wrapped line keeps.
+func prFirstWords(text string) string {
+	words := strings.Fields(text)
+	return strings.Join(words[:min(len(words), 3)], " ")
 }
 
 // prSpecOfPair is the table entry a painted pair names.
@@ -495,5 +538,138 @@ func TestPRKeySpecsAreWellFormed(t *testing.T) {
 		if !slices.ContainsFunc(refs, func(r []legendSection) bool { return reflect.DeepEqual(r, ref) }) {
 			t.Fatalf("the footer reference leaves out %+v", ref)
 		}
+	}
+}
+
+// A key runs only while its hint would show: a Run that skips its own
+// guard is stopped by the table, so the footer and the key cannot disagree.
+func TestPRKeyRunsOnlyWhileItsHintShows(t *testing.T) {
+	ran := 0
+	landed := prAllLanded(prKeySpecs())
+	for i := range landed {
+		if landed[i].Key == "m" {
+			landed[i].Run = func(*Model, prRowState) (tea.Cmd, bool) { ran++; return nil, true }
+		}
+	}
+	saved := prSpecs
+	prSpecs = func() []prKeySpec { return landed }
+	t.Cleanup(func() { prSpecs = saved })
+	m := prHintModel(t, prHintCase{draft: true})
+	if strings.Contains(ansi.Strip(m.footer().Text), "m merge") {
+		t.Fatal("test setup: the draft's footer hints merge")
+	}
+	before := prObserve(m)
+	if _, cmd := m.handleKey(runeKey("m")); ran != 0 || cmd != nil || !reflect.DeepEqual(prObserve(m), before) {
+		t.Fatalf("m on a draft ran %d times, cmd %t", ran, cmd != nil)
+	}
+	m = prHintModel(t, prHintCase{})
+	if m.handleKey(runeKey("m")); ran != 1 {
+		t.Fatalf("m on a ready PR ran %d times, want 1", ran)
+	}
+}
+
+// prr's h toggle is global, so the hint counts both views: it shows and
+// works together, and with nothing concealed anywhere both refuse.
+func TestPRHHintAndKeyAgreeAcrossViews(t *testing.T) {
+	m := prHintModel(t, prHintCase{concealOther: true})
+	if got := m.workspace.pr.list.ConcealedCount(m.workspace.pr.list.View()); got != 0 {
+		t.Fatalf("test setup: the current view conceals %d rows", got)
+	}
+	if footer := ansi.Strip(m.footer().Text); !strings.Contains(footer, "h show hidden (1)") {
+		t.Fatalf("a row concealed in the other view is not hinted:\n%s", footer)
+	}
+	if m.handleKey(runeKey("h")); !m.workspace.pr.list.ShowHidden() {
+		t.Fatal("h did not show the other view's concealed row")
+	}
+	if footer := ansi.Strip(m.footer().Text); !strings.Contains(footer, "h hide hidden") {
+		t.Fatalf("the footer does not offer to hide again:\n%s", footer)
+	}
+	m = prHintModel(t, prHintCase{})
+	if footer := ansi.Strip(m.footer().Text); strings.Contains(footer, "hidden") {
+		t.Fatalf("nothing concealed, yet the footer hints h:\n%s", footer)
+	}
+	before := prObserve(m)
+	m.handleKey(runeKey("h"))
+	after := prObserve(m)
+	if after.status != "nothing hidden" {
+		t.Fatalf("h with nothing concealed says %q, want nothing hidden", after.status)
+	}
+	after.status = before.status
+	if !reflect.DeepEqual(after, before) {
+		t.Fatalf("h with nothing concealed changed more than the status:\n%+v\n%+v", before, after)
+	}
+}
+
+// A key the state refuses says its refusal and changes nothing else; one
+// with no refusal leaves even the status alone.
+func TestPRUnavailableKeysRefuseOrDoNothing(t *testing.T) {
+	m := prHintModel(t, prHintCase{})
+	before := prObserve(m)
+	if _, cmd := m.handleKey(key("enter")); cmd != nil {
+		t.Fatal("enter without a session returned work")
+	}
+	after := prObserve(m)
+	want := "no session has acme/web#301 checked out; run gh pr checkout 301 in a session"
+	if after.status != want {
+		t.Fatalf("enter without a session says %q, want %q", after.status, want)
+	}
+	after.status = before.status
+	if !reflect.DeepEqual(after, before) {
+		t.Fatalf("the refusal changed more than the status:\n%+v\n%+v", before, after)
+	}
+	for _, tc := range []struct {
+		name string
+		c    prHintCase
+		msg  tea.KeyMsg
+		full bool
+	}{
+		{"navigate on an empty view", prHintCase{empty: true}, key("down"), false},
+		{"G on an empty view", prHintCase{empty: true}, runeKey("G"), false},
+		{"resize in the full layout", prHintCase{}, tea.KeyMsg{Type: tea.KeyCtrlCloseBracket}, true},
+	} {
+		m := prHintModel(t, tc.c)
+		m.prefs.fullLayout = tc.full
+		m.workspace.pr.list.SetStatus("kept")
+		before := prObserve(m)
+		if _, cmd := m.handleKey(tc.msg); cmd != nil || !reflect.DeepEqual(prObserve(m), before) {
+			t.Errorf("%s: cmd %t, state %+v -> %+v", tc.name, cmd != nil, before, prObserve(m))
+		}
+	}
+}
+
+// The PR reference is tested on its own: the rail's reference already
+// reserves the most rows at these widths and would hide a PR one too short.
+func TestPRLegendRefsHoldEveryPaintedFooter(t *testing.T) {
+	matrix := prHintMatrix()
+	badge, quiet := uiframe.TitleStyles()
+	for _, table := range []struct {
+		name  string
+		specs func() []prKeySpec
+	}{{"today", prKeySpecs}, {"landed", func() []prKeySpec { return prAllLanded(prKeySpecs()) }}} {
+		saved := prSpecs
+		prSpecs = table.specs
+		for _, full := range []bool{false, true} {
+			probe := prHintModel(t, prHintCase{})
+			probe.prefs.fullLayout = full
+			refs := probe.prLegendRefs()
+			cap := uiframe.LiveCap(probe.prefs.glyphMode)
+			for _, nc := range matrix {
+				m := prHintModel(t, nc.c)
+				m.prefs.fullLayout = full
+				painted := m.prTiers()
+				if !slices.ContainsFunc(refs, func(ref []legendSection) bool { return prTiersWithin(painted, ref) }) {
+					t.Errorf("%s, full %t, %s: no reference holds %+v", table.name, full, nc.name, painted)
+					continue
+				}
+				for _, width := range []int{80, 100, 120, 160, 200} {
+					_, need := uiframe.LegendLayout([][]legendSection{painted}, width, uiframe.MaxRows, cap, badge, quiet, uiframe.Separator())
+					_, held := uiframe.LegendLayout(refs, width, uiframe.MaxRows, cap, badge, quiet, uiframe.Separator())
+					if held < need {
+						t.Errorf("%s, full %t, width %d, %s: the PR reference holds %d rows, the footer paints %d", table.name, full, width, nc.name, held, need)
+					}
+				}
+			}
+		}
+		prSpecs = saved
 	}
 }
