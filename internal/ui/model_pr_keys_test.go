@@ -17,15 +17,6 @@ var prDesignedKeys = map[string]bool{
 	"o": true, "l": true, "u": true, "d": true, "H": true,
 }
 
-// prDesigned is a designed key, or a typed run that presses one: the root
-// presses each rune of a run in turn.
-func prDesigned(msg tea.KeyMsg) bool {
-	if msg.Type == tea.KeyRunes && len(msg.Runes) > 1 && !msg.Paste {
-		return slices.ContainsFunc(msg.Runes, func(r rune) bool { return prDesignedKeys[string(r)] })
-	}
-	return prDesignedKeys[keybind.Normalize(msg.String())]
-}
-
 // prSweepKeys is every key type Bubble Tea names and every printable ASCII
 // rune, each with and without alt, plus a typed run and a paste.
 func prSweepKeys() []tea.KeyMsg {
@@ -40,7 +31,9 @@ func prSweepKeys() []tea.KeyMsg {
 		keys = append(keys, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}}, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}, Alt: true})
 	}
 	return append(keys,
-		tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("xdv")},
+		// No rune of the typed run is designed, so the run itself must do
+		// nothing after the root splits it.
+		tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("zwZ")},
 		tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("p q ? s\x1b"), Paste: true},
 	)
 }
@@ -114,7 +107,7 @@ func TestPRViewSwallowsEveryUnmappedKey(t *testing.T) {
 			t.Errorf("%q (alt %t) reached the real rail:\nbefore %+v\nafter  %+v", name, msg.Alt, before, after)
 			continue
 		}
-		if prDesigned(msg) {
+		if prDesignedKeys[name] {
 			continue
 		}
 		if !reflect.DeepEqual(after, before) || cmd != nil || !m.prActive() {

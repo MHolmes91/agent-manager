@@ -6,11 +6,14 @@ import (
 	osexec "os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/YoanWai/agent-manager/internal/pr/classify"
 	"github.com/YoanWai/agent-manager/internal/pr/domain"
+	dt "github.com/YoanWai/agent-manager/internal/pr/domain/domaintest"
 	"github.com/YoanWai/agent-manager/internal/pr/exec"
 	"github.com/YoanWai/agent-manager/internal/pr/github"
 	"github.com/YoanWai/agent-manager/internal/pr/link"
@@ -54,8 +57,8 @@ func prMarksModel(t *testing.T, dir string, rd *prStubReader) *Model {
 	_, cmd := m.handleKey(prToggleKey(m))
 	_, cmd = m.handleMsg(prMsgOf[prConfigMsg](t, cmd))
 	m.handleMsg(prMsgOf[prFetchMsg](t, cmd))
-	if m.workspace.pr.store == nil || m.workspace.pr.list.Visible() == 0 {
-		t.Fatalf("test setup: store %t, %d rows", m.workspace.pr.store != nil, m.workspace.pr.list.Visible())
+	if rows := len(m.workspace.pr.others) + len(m.workspace.pr.own); m.workspace.pr.store == nil || rows == 0 {
+		t.Fatalf("test setup: store %t, %d rows", m.workspace.pr.store != nil, rows)
 	}
 	return m
 }
@@ -426,5 +429,114 @@ func TestMarkWriteFailureSaysTheError(t *testing.T) {
 	prDeliver(t, m, cmd)
 	if got := m.workspace.pr.list.Status(); got != "error: disk full" {
 		t.Fatalf("status %q", got)
+	}
+}
+
+var (
+	prMarkedAt = time.Date(2026, 1, 5, 9, 30, 0, 0, time.UTC)
+	prLateAt   = time.Date(2026, 2, 1, 12, 0, 0, 0, time.UTC)
+	prPressAt  = time.Date(2026, 3, 1, 8, 0, 0, 0, time.UTC)
+)
+
+// prActiveReader reads #101..#103 with a comment on #102 at prMarkedAt.
+func prActiveReader() *prStubReader {
+	rd := prMarksReader()
+	rd.res.PRs[1].Comments = []domain.Comment{dt.CommentBy("reviewer", "User", prMarkedAt)}
+	return rd
+}
+
+func TestDMarksAtTheLatestActivityAndTheHead(t *testing.T) {
+	prAt(t, prPressAt)
+	dir := t.TempDir()
+	rd := prActiveReader()
+	m := prMarksModel(t, dir, rd)
+	prSelectNumber(t, m, 102)
+	_, cmd := m.handleKey(runeKey("d"))
+	prDeliver(t, m, cmd)
+	want := classify.Mark{At: classify.LatestActivity(rd.res.PRs[1]), Head: rd.res.PRs[1].HeadOID}
+	if want.At != prMarkedAt {
+		t.Fatalf("test setup: the latest activity is %v", want.At)
+	}
+	got := prOpenState(t, dir).Handled()["acme/web#102"]
+	if !got.At.Equal(want.At) || got.Head != want.Head {
+		t.Fatalf("saved mark %+v, want %+v", got, want)
+	}
+}
+
+// A comment newer than the mark but older than the press is new: a mark
+// at the press time would hide it.
+func TestDActivityAfterTheMarkBringsThePRBack(t *testing.T) {
+	prAt(t, prPressAt)
+	rd := prActiveReader()
+	m := prMarksModel(t, t.TempDir(), rd)
+	prSelectNumber(t, m, 102)
+	_, cmd := m.handleKey(runeKey("d"))
+	prDeliver(t, m, cmd)
+	if got := prStateOf(m, 102); got != classify.Handled {
+		t.Fatalf("test setup: #102 is %q", got)
+	}
+	rd.mu.Lock()
+	rd.res.PRs[1].Comments = append(rd.res.PRs[1].Comments, dt.CommentBy("reviewer", "User", prLateAt))
+	rd.mu.Unlock()
+	prDeliver(t, m, m.prFetchCmd(true, prQuiet))
+	if got := prStateOf(m, 102); got == classify.Handled {
+		t.Fatal("a comment after the mark left #102 handled")
+	}
+	if !prShown(m, 102) {
+		t.Fatalf("#102 is still concealed:\n%s", prFrameText(m))
+	}
+}
+
+// prOwnReader reads my #201 and #202.
+func prOwnReader() *prStubReader {
+	var prs []domain.PR
+	for _, n := range []int{201, 202} {
+		p := dt.PR("acme/web", n, dt.Author("me-login", "User"))
+		p.HeadOID = prMarksSHA
+		prs = append(prs, p)
+	}
+	return &prStubReader{res: github.Result{PRs: prs}}
+}
+
+func TestDOnMyPRMovesTheRowAtOnceAndDAgainClearsIt(t *testing.T) {
+	dir := t.TempDir()
+	rd := prOwnReader()
+	m := prMarksModel(t, dir, rd)
+	m.handleKey(runeKey("2"))
+	before := prStateOf(m, 201)
+	prSelectNumber(t, m, 201)
+	fetches, updates := rd.counts()
+	_, cmd := m.handleKey(runeKey("d"))
+	if n := prFetches(prDeliver(t, m, cmd)); n != 0 {
+		t.Fatalf("d started %d fetches", n)
+	}
+	if f, u := rd.counts(); f != fetches || u != updates {
+		t.Fatalf("d read GitHub: %d/%d -> %d/%d", fetches, updates, f, u)
+	}
+	if got := prStateOf(m, 201); got != classify.Handled || prShown(m, 201) {
+		t.Fatalf("my #201 is %q, shown %t, want handled and concealed", got, prShown(m, 201))
+	}
+	m.handleKey(runeKey("h"))
+	prSelectNumber(t, m, 201)
+	_, cmd = m.handleKey(runeKey("d"))
+	prDeliver(t, m, cmd)
+	if got := prStateOf(m, 201); got != before {
+		t.Fatalf("my #201 is %q after d again, want %q", got, before)
+	}
+}
+
+// A poller that has not read yet has nothing to classify again: the rows
+// the view shows stay as they are until its first read.
+func TestDBeforeThePollersFirstReadKeepsTheRows(t *testing.T) {
+	m := prModel(t)
+	m.workspace.pr.store = &prFakeStore{}
+	prFetchWith(t, m)
+	m.workspace.pr.poller = refresh.NewPoller(&prStubReader{}, &exec.Fake{}, prconfig.Config{Login: "me-login", RefreshMinutes: 1})
+	others := slices.Clone(m.workspace.pr.others)
+	prSelectNumber(t, m, 101)
+	_, cmd := m.handleKey(runeKey("d"))
+	prDeliver(t, m, cmd)
+	if !reflect.DeepEqual(m.workspace.pr.others, others) || !prShown(m, 102) {
+		t.Fatalf("the rows changed before the first read:\n%s", prFrameText(m))
 	}
 }

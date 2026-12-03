@@ -513,3 +513,55 @@ func TestReclassifyKeepsTheLastGoodRead(t *testing.T) {
 }
 
 func (f *fakeReader) OpenInBrowser(context.Context, string, int) error { return nil }
+
+// Reclassify classifies the read it already has: no gh call, no read.
+func TestReclassifyMakesNoRunnerCall(t *testing.T) {
+	rd := newReader()
+	rd.prs["acme/a"] = []domain.PR{pr("acme/a", 1, "user-1")}
+	run := &exec.Fake{Handler: func(string, []string) ([]byte, error) { return []byte("me-login\n"), nil }}
+	cfg := config("acme/a")
+	cfg.Login = ""
+	p := NewPoller(rd, run, cfg)
+	if _, err := p.Refresh(context.Background(), t0, false); err != nil {
+		t.Fatal(err)
+	}
+	if len(run.Calls) != 1 {
+		t.Fatalf("test setup: the login lookup made %d calls", len(run.Calls))
+	}
+	if _, ok := p.Reclassify(t0); !ok {
+		t.Fatal("Reclassify after a read answered false")
+	}
+	if len(run.Calls) != 1 {
+		t.Fatalf("Reclassify ran %+v", run.Calls[1:])
+	}
+	if f, u := rd.counts("acme/a"); f != 1 || u != 0 {
+		t.Fatalf("Reclassify read GitHub: fetch=%d update=%d", f, u)
+	}
+}
+
+func TestReclassifyAppliesMarksToMyPRs(t *testing.T) {
+	rd := newReader()
+	rd.prs["acme/a"] = []domain.PR{pr("acme/a", 1, "me-login"), pr("acme/a", 2, "me-login")}
+	var mu sync.Mutex
+	marks := map[int]classify.Mark{}
+	lookup := func(p domain.PR) classify.Mark {
+		mu.Lock()
+		defer mu.Unlock()
+		return marks[p.Number]
+	}
+	p := NewPoller(rd, &exec.Fake{}, config("acme/a"), WithHandled(lookup))
+	if _, err := p.Refresh(context.Background(), t0, false); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	marks[1] = classify.Mark{At: t0}
+	mu.Unlock()
+	res, ok := p.Reclassify(t0)
+	states := map[int]classify.State{}
+	for _, it := range res.Own {
+		states[it.PR.Number] = it.State
+	}
+	if !ok || states[1] != classify.Handled || states[2] == classify.Handled {
+		t.Fatalf("ok %t, own states = %v", ok, states)
+	}
+}
