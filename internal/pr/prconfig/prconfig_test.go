@@ -343,3 +343,24 @@ handled = "repo handled"
 		t.Fatalf("repo = %+v", r.Prompts)
 	}
 }
+
+func TestMergeModeIsReadWithoutCaseOrSpaces(t *testing.T) {
+	path := writeConfig(t, "merge_mode = \" Auto \"\n[repos.\"acme/a\"]\npath = \"/a\"\nmerge_mode = \"DEFAULT\"\n[repos.\"acme/b\"]\npath = \"/b\"\n")
+	c, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if c.MergeMode != "auto" || c.EffectiveMergeMode("acme/a") != "default" || c.EffectiveMergeMode("acme/b") != "auto" {
+		t.Fatalf("merge modes: global %q, a %q, b %q", c.MergeMode, c.EffectiveMergeMode("acme/a"), c.EffectiveMergeMode("acme/b"))
+	}
+}
+
+func TestTheFirstBadRepoByNameIsTheOneNamed(t *testing.T) {
+	path := writeConfig(t, "[repos.\"zed/z\"]\npath = \"\"\n[repos.\"acme/m\"]\npath = \"\"\n[repos.\"beta/b\"]\npath = \"/b\"\n")
+	for range 20 {
+		_, err := Load(path)
+		if err == nil || !strings.Contains(err.Error(), `"acme/m"`) {
+			t.Fatalf("err = %v, want the first bad repo by name", err)
+		}
+	}
+}

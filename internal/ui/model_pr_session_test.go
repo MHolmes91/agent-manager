@@ -23,6 +23,7 @@ import (
 	"github.com/YoanWai/agent-manager/internal/ui/presentation"
 	uilifecycle "github.com/YoanWai/agent-manager/internal/ui/session/lifecycle"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 )
 
 const prTestSHA = "0123456789abcdef0123456789abcdef01234567"
@@ -160,6 +161,20 @@ func TestPROpenAttachesASessionArchivedAfterTheScan(t *testing.T) {
 	_, cmd := m.handleKey(key("enter"))
 	if m.workspace.pr.on || cmd == nil || !prHasEffect[uilifecycle.AttachRequest](m) {
 		t.Fatalf("an archived match: PR view %t, attach queued %t", m.workspace.pr.on, prHasEffect[uilifecycle.AttachRequest](m))
+	}
+}
+
+func TestPRReviewOnAnArchivedSessionSaysSpaceRestoresIt(t *testing.T) {
+	m := prSpaceModel(t, func(s *store.Session) { s.Archived = true })
+	if _, cmd := m.handleKey(tea.KeyMsg{Type: tea.KeyCtrlR}); cmd != nil {
+		t.Fatal("ctrl+r on an archived session started work")
+	}
+	if want := prLinkedID + " is archived: space restores it"; prStatus(m) != want {
+		t.Fatalf("ctrl+r on an archived session says %q, want %q", prStatus(m), want)
+	}
+	m.prefs.fullLayout = false
+	if frame := ansi.Strip(preparedView(m)); !strings.Contains(frame, "is archived: space restores it") || strings.Contains(frame, "none checked out") {
+		t.Fatalf("the detail pane of an archived session:\n%s", frame)
 	}
 }
 

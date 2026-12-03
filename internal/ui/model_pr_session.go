@@ -121,6 +121,17 @@ func prNotCheckedOut(p domain.PR, res link.Resolution) string {
 	return "#" + n + " is not checked out in " + prResName(res) + " yet: ask the agent to run gh pr checkout " + n + " --detach"
 }
 
+// prLinkedArchived is whether the row's linked session is archived, which
+// space restores.
+func (m *Model) prLinkedArchived(p domain.PR) bool {
+	sess, ok := m.sessionByID(m.workspace.pr.resolved[list.RowKey(p)].SessionID)
+	return ok && sess.Archived
+}
+
+func prArchivedText(res link.Resolution) string {
+	return prResName(res) + " is archived: space restores it"
+}
+
 // prReviewHeadsMsg answers the read of one session's checkout that a
 // review press waits on. It carries what the press captured, never the
 // cursor's row.
@@ -210,6 +221,9 @@ func (m *Model) prReviewCmd() tea.Cmd {
 	}
 	sess, live := m.prSessionFor(item.PR)
 	switch {
+	case !live && m.prLinkedArchived(item.PR):
+		m.prSay(prArchivedText(res))
+		return nil
 	case !live:
 		m.prSay(prNotCheckedOut(item.PR, res))
 		return nil

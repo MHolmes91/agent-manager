@@ -9,6 +9,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/YoanWai/agent-manager/internal/pr/domain"
 )
@@ -183,12 +185,14 @@ const maxOpenURL = 2048
 // OpenableURL reports whether u may be handed to a browser opener: an https URL with a host and nothing that could
 // turn it into an option, a second argument or a control sequence for the opener.
 func OpenableURL(u string) bool {
-	if len(u) > maxOpenURL || !strings.HasPrefix(strings.ToLower(u), "https://") {
+	if len(u) > maxOpenURL || !strings.HasPrefix(u, "https://") || !utf8.ValidString(u) {
 		return false
 	}
-	if strings.ContainsFunc(u, func(r rune) bool { return r <= ' ' || r == 0x7f || r == '\\' }) {
+	if strings.ContainsFunc(u, func(r rune) bool {
+		return r <= ' ' || r == '\\' || r == '"' || unicode.IsControl(r) || unicode.Is(unicode.Cf, r)
+	}) {
 		return false
 	}
 	p, err := url.Parse(u)
-	return err == nil && p.Scheme == "https" && p.Host != "" && p.Opaque == ""
+	return err == nil && p.Scheme == "https" && p.Host != "" && p.Opaque == "" && p.User == nil
 }

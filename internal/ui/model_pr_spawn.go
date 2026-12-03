@@ -11,7 +11,9 @@ import (
 	"github.com/YoanWai/agent-manager/internal/pr/link"
 	"github.com/YoanWai/agent-manager/internal/pr/list"
 	"github.com/YoanWai/agent-manager/internal/store"
+	uieffects "github.com/YoanWai/agent-manager/internal/ui/effects"
 	"github.com/YoanWai/agent-manager/internal/ui/spawn"
+	uilaunch "github.com/YoanWai/agent-manager/internal/ui/spawn/launch"
 	tea "github.com/charmbracelet/bubbletea"
 )
 
@@ -163,9 +165,10 @@ func (m *Model) prSpawnTickCmd(d time.Duration) tea.Cmd {
 	return prTick(d, func(time.Time) tea.Msg { return prSpawnTickMsg{gen: gen, chain: chain} })
 }
 
-// prSpawnTicked waits while the form is open. When it has closed on the
-// session it was opened for, it scans the heads now and again every two
-// seconds, five scans in all; when it closed without one nothing is left.
+// prSpawnTicked waits while the form is open, and after it closed while its
+// spawn still waits on the lane. When the session it was opened for exists,
+// it scans the heads now and again every two seconds, five scans in all; when
+// the form closed without one nothing is left.
 func (m *Model) prSpawnTicked(msg prSpawnTickMsg) tea.Cmd {
 	pr := &m.workspace.pr
 	w := &pr.spawnWatch
@@ -182,7 +185,10 @@ func (m *Model) prSpawnTicked(msg prSpawnTickMsg) tea.Cmd {
 			return m.prSpawnTickCmd(prSpawnWatchEvery)
 		}
 		i := slices.IndexFunc(m.workspace.sessions, func(s store.Session) bool { return s.Name == w.tag && !w.known[s.ID] })
-		if i < 0 {
+		switch {
+		case i < 0 && m.prSpawnQueued(w.tag):
+			return m.prSpawnTickCmd(prSpawnWatchEvery)
+		case i < 0:
 			w.end()
 			return nil
 		}
@@ -196,6 +202,20 @@ func (m *Model) prSpawnTicked(msg prSpawnTickMsg) tea.Cmd {
 		return tea.Batch(linked, scan)
 	}
 	return tea.Batch(linked, scan, m.prSpawnTickCmd(prRescanEvery))
+}
+
+// prSpawnQueued is whether the form's spawn of name still waits on the lane,
+// so the session it makes does not exist yet. The job's life bounds the wait.
+func (m *Model) prSpawnQueued(name string) bool {
+	for _, job := range append([]*uieffects.Job{m.effects.Main.Active}, m.effects.Main.Pending...) {
+		if job == nil {
+			continue
+		}
+		if req, ok := job.Request.(uilaunch.Request); ok && req.Kind == uilaunch.Form && req.Name == name {
+			return true
+		}
+	}
+	return false
 }
 
 // prLinkStarted links the session the form made to the row it was opened

@@ -726,9 +726,15 @@ func TestRereadKeepsAPRItCouldNotReadAndSaysSo(t *testing.T) {
 	if res.Repos["acme/a"].DefaultBranch != "main" {
 		t.Fatalf("a targeted read lost the repo settings: %v", res.Repos)
 	}
+	if !res.Unreadable["acme/a#1"] {
+		t.Fatalf("a PR the targeted read missed is not unreadable: %v", res.Unreadable)
+	}
+	if again, _ := p.Reclassify(t0); !again.Unreadable["acme/a#1"] {
+		t.Fatalf("a reclassify forgot the miss: %v", again.Unreadable)
+	}
 	rd.readPRs = func([]github.Ref) ([]domain.PR, []string, error) { return []domain.PR{one}, nil, nil }
-	if res, err = p.Reread(context.Background(), t0, []github.Ref{{Repo: "acme/a", ID: "PR_1"}}); err != nil || len(res.Warnings) != 0 {
-		t.Fatalf("a clean read still warns: %v %v", res.Warnings, err)
+	if res, err = p.Reread(context.Background(), t0, []github.Ref{{Repo: "acme/a", ID: "PR_1"}}); err != nil || len(res.Warnings) != 0 || res.Unreadable["acme/a#1"] {
+		t.Fatalf("a clean read still warns or blocks: %v %v %v", res.Warnings, res.Unreadable, err)
 	}
 }
 

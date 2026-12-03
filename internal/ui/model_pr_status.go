@@ -133,6 +133,7 @@ func (m *Model) prRefresh() tea.Cmd {
 func (m *Model) prConfigArrived(msg prConfigMsg) tea.Cmd {
 	pr := &m.workspace.pr
 	if msg.gen != pr.gen || !pr.on {
+		m.prKeepStore(msg)
 		return nil
 	}
 	holds := msg.reload && msg.seq == pr.reloadSeq
@@ -154,6 +155,20 @@ func (m *Model) prConfigArrived(msg prConfigMsg) tea.Cmd {
 		return nil
 	}
 	return m.prConfigLoaded(msg)
+}
+
+// prKeepStore keeps the store a dropped answer opened while none is held: its
+// open already moved a corrupt file aside, so the next visit uses it and says
+// the warning a second open would no longer find.
+func (m *Model) prKeepStore(msg prConfigMsg) {
+	pr := &m.workspace.pr
+	if pr.store != nil || msg.store == nil {
+		return
+	}
+	pr.store, pr.links, pr.hidden = msg.store, msg.links, msg.hidden
+	if msg.storeErr != nil {
+		pr.lateStateWarn = list.OneLine(prFirstLine(msg.storeErr.Error()))
+	}
 }
 
 // prConfigReloaded answers r. The read it starts takes over the clock count

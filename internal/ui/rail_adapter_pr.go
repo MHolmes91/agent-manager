@@ -35,6 +35,15 @@ func (m *Model) prRailFrame(width, height int) uirail.Frame {
 
 func (m *Model) prTiers() []legendSection { return m.prTiersFor(prSpecs(), m.prRowState()) }
 
+// prEscKey names esc's pair: esc alone clears an applied search, and with
+// none it shares the pair with the PR view key.
+func prEscKey(m *Model, s prRowState) string {
+	if s.Query != "" {
+		return "esc"
+	}
+	return m.prBackKey()
+}
+
 func (m *Model) prBackKey() string {
 	if glyph := m.listGlyph(keybind.PRView); glyph != "" {
 		return "esc/" + glyph
@@ -110,9 +119,13 @@ func (m *Model) prDetail(item classify.Item, inner int) []string {
 	}
 	field("requested", strings.Join(requests, ", "))
 	label := fmt.Sprintf("%-*s", prLabelWidth, "session")
-	if sess, ok := m.prSessionFor(pr); ok {
+	sess, ok := m.prSessionFor(pr)
+	switch {
+	case ok:
 		add(label, list.OneLine(sess.Name)+" ("+list.OneLine(sess.Status)+")", value)
-	} else {
+	case m.prLinkedArchived(pr):
+		add(label, prArchivedText(m.workspace.pr.resolved[list.RowKey(pr)]), uitheme.MutedStyle())
+	default:
 		add(label, "none checked out", uitheme.MutedStyle())
 	}
 	return out

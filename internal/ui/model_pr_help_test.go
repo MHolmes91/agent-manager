@@ -58,7 +58,7 @@ func TestHelpSurfaceListsEveryKeySpec(t *testing.T) {
 			t.Errorf("%q: marked not now %t, works %t", key, marked, spec.works(state))
 		}
 	}
-	for _, want := range []string{"approve this PR (y confirms)", "↵ A →", "tab 1 2", "ctrl+r", "P esc"} {
+	for _, want := range []string{"approve this PR (y confirms)", "↵ A →", "tab 1 2", "ctrl+r", "clear an applied search"} {
 		if !strings.Contains(help, want) {
 			t.Errorf("the help lost %q", want)
 		}

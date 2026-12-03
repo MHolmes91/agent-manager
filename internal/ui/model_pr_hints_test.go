@@ -288,7 +288,7 @@ func prPressFor(t *testing.T, m *Model, spec prKeySpec) tea.KeyMsg {
 func prFooterSpecs(m *Model, specs []prKeySpec, s prRowState) []prKeySpec {
 	var out []prKeySpec
 	for _, spec := range specs {
-		if !spec.HelpOnly && spec.works(s) && m.prFooterKey(spec) != "" && spec.label(s) != "" {
+		if !spec.HelpOnly && spec.works(s) && m.prFooterKey(spec, s) != "" && spec.label(s) != "" {
 			out = append(out, spec)
 		}
 	}
@@ -422,7 +422,7 @@ func prFirstWords(text string) string {
 // prSpecOfPair is the table entry a painted pair names.
 func prSpecOfPair(m *Model, specs []prKeySpec, s prRowState, pair [2]string) (prKeySpec, bool) {
 	for _, spec := range specs {
-		if m.prFooterKey(spec) == pair[0] && spec.label(s) == pair[1] {
+		if m.prFooterKey(spec, s) == pair[0] && spec.label(s) == pair[1] {
 			return spec, true
 		}
 	}
@@ -498,7 +498,7 @@ func TestFooterRowKeysFollowPrrRules(t *testing.T) {
 	}{
 		{"one row", prRowState{Rows: 1}, "esc/P back  r refresh  tab view  / search  ? help  s settings  q quit  ctrl+] resize"},
 		{"concealed", prRowState{Rows: 2, Concealed: 3, Query: "x"},
-			"esc/P back  r refresh  tab view  / search  n/N next/prev  h show hidden (3)  ↑/k ↓/j navigate  ? help  s settings  q quit  ctrl+] resize"},
+			"esc clear  P back  r refresh  tab view  / search  n/N next/prev  h show hidden (3)  ↑/k ↓/j navigate  ? help  s settings  q quit  ctrl+] resize"},
 		{"shown, pending, full", prRowState{Rows: 2, ShowHidden: true, Messages: "new", Unread: true, FullLayout: true},
 			"M new  esc/P back  r refresh  tab view  / search  h hide hidden  ↑/k ↓/j navigate  ? help  s settings  q quit"},
 		{"read messages", prRowState{Messages: messagesReadLabel},
@@ -524,8 +524,8 @@ func TestFooterOfASearchFollowsPrr(t *testing.T) {
 	}{
 		{"typing", prRowState{Searching: true, Query: "x", Rows: 2, Row: true, Open: true, HasSession: true}, "enter apply  esc clear"},
 		{"typing, empty", prRowState{Searching: true}, "enter apply  esc clear"},
-		{"applied", prRowState{Query: "x", Rows: 2}, "esc/P back  r refresh  tab view  / search  n/N next/prev  ↑/k ↓/j navigate  ? help  s settings  q quit  ctrl+] resize"},
-		{"applied, one match", prRowState{Query: "x", Rows: 1}, "esc/P back  r refresh  tab view  / search  ? help  s settings  q quit  ctrl+] resize"},
+		{"applied", prRowState{Query: "x", Rows: 2}, "esc clear  P back  r refresh  tab view  / search  n/N next/prev  ↑/k ↓/j navigate  ? help  s settings  q quit  ctrl+] resize"},
+		{"applied, one match", prRowState{Query: "x", Rows: 1}, "esc clear  P back  r refresh  tab view  / search  ? help  s settings  q quit  ctrl+] resize"},
 	} {
 		tiers := m.prTiersFor(specs, tc.state)
 		if got := prFooterString(tiers[len(tiers)-1]); got != tc.footer || (tc.state.Searching && len(tiers) != 1) {

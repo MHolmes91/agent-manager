@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/YoanWai/agent-manager/internal/pr/prconfig"
 	"github.com/YoanWai/agent-manager/internal/pr/refresh"
 	"github.com/YoanWai/agent-manager/internal/store"
+	uieffects "github.com/YoanWai/agent-manager/internal/ui/effects"
 	uilaunch "github.com/YoanWai/agent-manager/internal/ui/spawn/launch"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
@@ -883,5 +885,33 @@ func TestSessionStartedWithAnotherNameIsNotLinked(t *testing.T) {
 	prFinishStart(t, m, "something-else")
 	if st := m.workspace.pr.store.(*prFakeStore); len(st.sets) != 0 {
 		t.Fatalf("a session with another name was linked: %v", st.sets)
+	}
+}
+
+func TestSessionStartedAfterTheFormClosedOnAQueuedSpawnIsStillLinked(t *testing.T) {
+	m := prTombstoned(t)
+	pr := &m.workspace.pr
+	prOpenFormFor(t, m)
+	prSpawnTicks(t)
+	oldHeads := prReadHeads
+	prReadHeads = func(context.Context, []link.Dir) []link.Head { return nil }
+	t.Cleanup(func() { prReadHeads = oldHeads })
+	queued := &uieffects.Job{Request: uilaunch.Request{Kind: uilaunch.Form, Name: "pr-web-101"}}
+	m.effects.Main.Pending = append(m.effects.Main.Pending, queued)
+	m.closeForm()
+	if next := prSpawnWatchTick(t, m); next == nil || !pr.spawnWatch.active {
+		t.Fatal("the watch ended while the form's spawn still waited on the lane")
+	}
+	m.effects.Main.Pending = slices.DeleteFunc(m.effects.Main.Pending, func(j *uieffects.Job) bool { return j == queued })
+	sess := prAddStarted(m, "pr-web-101")
+	next := prSpawnWatchTick(t, m)
+	for range prRescanMax + 2 {
+		if next == nil {
+			break
+		}
+		next = prRescanStep(t, m, next)
+	}
+	if st := pr.store.(*prFakeStore); len(st.sets) != 1 || st.sets[0] != [2]string{"acme/web#101", sess.ID} {
+		t.Fatalf("link writes %v, want the session the queued spawn made", st.sets)
 	}
 }

@@ -377,6 +377,33 @@ func TestPRCorruptStateWarnsOnceAndStartsEmpty(t *testing.T) {
 	}
 }
 
+func TestPRCorruptStateWarningSurvivesLeavingBeforeTheFirstAnswer(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "pr"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "pr", "links.json"), []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m := prModel(t)
+	m.services.configDir = dir
+	first := m.prConfigCmd(false)().(prConfigMsg)
+	first.gen, first.seq = m.workspace.pr.gen, m.workspace.pr.cfgSeq
+	m.handleKey(key("esc"))
+	m.handleMsg(first)
+	_, cmd := m.handleKey(prToggleKey(m))
+	again := prMsgOf[prConfigMsg](t, cmd)
+	if again.store != first.store {
+		t.Fatal("entering again opened a second store over the one the dropped answer opened")
+	}
+	m.handleMsg(again)
+	data := prTestData()
+	m.handleMsg(prFetchMsg{gen: m.workspace.pr.gen, poller: m.workspace.pr.poller, res: refresh.Result{Others: data.Others, Own: data.Own}})
+	if text := prFrameText(m); !strings.Contains(text, "links.json") {
+		t.Fatalf("the corrupt-state warning was lost with the dropped answer:\n%s", text)
+	}
+}
+
 func TestPRPollerReadsHandledMarksFromTheStore(t *testing.T) {
 	m := prModel(t)
 	mark := classify.Mark{Head: "abc"}

@@ -72,6 +72,9 @@ type prState struct {
 	// does not send it again.
 	writing   map[string]string
 	stateWarn string
+	// lateStateWarn is the warning of a store opened for a visit that ended
+	// before its answer; the next visit says it.
+	lateStateWarn string
 	// reviewing is the generation whose diff review is still running, so a
 	// second press does not race the first to the review screen.
 	reviewing uint64
@@ -175,7 +178,7 @@ func (m *Model) prEnter() tea.Cmd {
 	m.workspace.pr.on = true
 	m.workspace.pr.gen++
 	m.workspace.pr.ticking = false
-	m.workspace.pr.stateWarn = ""
+	m.workspace.pr.stateWarn, m.workspace.pr.lateStateWarn = m.workspace.pr.lateStateWarn, ""
 	m.workspace.pr.savedFrame = m.layout.displayedRail
 	m.prStatusReset()
 	m.prSayLateError()
@@ -185,6 +188,9 @@ func (m *Model) prEnter() tea.Cmd {
 }
 
 func (m *Model) prLeave() {
+	if m.workspace.pr.list.Searching() {
+		m.workspace.pr.list.Key("enter")
+	}
 	m.prChecksDrop()
 	m.prAbandonSends("left the PR view")
 	m.workspace.pr.on = false

@@ -218,6 +218,9 @@ func TestOpenableURLRefusesWhatIsNotAnHTTPSURL(t *testing.T) {
 		"https://github.com/x\n", "https://github.com/x\x1b[0m", "https://github.com/ x", "https://github.com/x\x00", "https://github.com/\x7f",
 		"https://git hub.com/x", "https://github.com\\@evil/x", "https://" + strings.Repeat("a", 5000) + ".test/", " https://github.com/x", "HTTPS://github.com/x\t",
 		"https://%zz.test/x",
+		"https://github.com@evil.test/x", "https://user:pass@github.com/x", "https://github.com/x\u0085", "https://github.com/x\u009b31m",
+		"https://github.com/\u202egpj.exe", "https://github.com/x\u2066", "https://github.com/x\u200f", "https://github.com/x\u061c",
+		"https://github.com/x\"&calc", "HTTPS://github.com/x", "Https://github.com/x", "https://github.com/\xff",
 	} {
 		if github.OpenableURL(u) {
 			t.Errorf("%q is openable", u)

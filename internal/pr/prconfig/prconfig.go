@@ -3,8 +3,10 @@ package prconfig
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -89,16 +91,18 @@ func Load(path string) (Config, error) {
 		Bots:           f.Bots,
 		RefreshMinutes: max(1, f.RefreshMinutes),
 		ReadOnly:       f.ReadOnly || os.Getenv("PRR_READ_ONLY") == "1",
-		MergeMode:      f.MergeMode,
+		MergeMode:      normMergeMode(f.MergeMode),
 		Prompts:        nonEmpty(f.Prompts),
 	}
-	if err := checkMergeMode(path, "merge_mode", f.MergeMode); err != nil {
+	if err := checkMergeMode(path, "merge_mode", c.MergeMode); err != nil {
 		return Config{}, err
 	}
 	if err := checkPromptKeys(path, "[prompts]", f.Prompts); err != nil {
 		return Config{}, err
 	}
-	for name, r := range f.Repos {
+	for _, name := range slices.Sorted(maps.Keys(f.Repos)) {
+		r := f.Repos[name]
+		r.MergeMode = normMergeMode(r.MergeMode)
 		if r.Path == "" {
 			return Config{}, fmt.Errorf("repo %q: path is required", name)
 		}
@@ -122,7 +126,6 @@ func Load(path string) (Config, error) {
 			MergeMode: r.MergeMode, ShowAll: r.ShowAll, Prompts: nonEmpty(r.Prompts),
 		})
 	}
-	sort.Slice(c.Repos, func(i, j int) bool { return c.Repos[i].Name < c.Repos[j].Name })
 	return c, nil
 }
 
@@ -153,6 +156,9 @@ func expandHome(p string) (string, error) {
 	}
 	return filepath.Join(home, p[1:]), nil
 }
+
+// normMergeMode reads merge_mode as prr does, without case or spaces.
+func normMergeMode(v string) string { return strings.ToLower(strings.TrimSpace(v)) }
 
 func checkMergeMode(path, key, v string) error {
 	if v == "" || v == "default" || v == "auto" {

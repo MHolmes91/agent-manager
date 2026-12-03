@@ -2,6 +2,7 @@ package ui
 
 import (
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -664,14 +665,24 @@ func TestHeadMoveCancelsMergeAndRerunCards(t *testing.T) {
 			t.Errorf("%s: %d surfaces, status %q", key, len(m.surfaces), prStatus(m))
 		}
 	}
-	for _, key := range []string{"x"} {
+	for _, c := range []struct {
+		key, view string
+		number    int
+	}{{"x", "1", 101}, {"R", "2", 201}} {
 		m := prWriteModel(t)
-		prOpenWriteOn(t, m, key, &prWriteRec{})
+		prGoTo(t, m, c.view, c.number)
+		rec := &prWriteRec{}
+		prOpenWriteOn(t, m, c.key, rec)
 		res := prWriteResult()
-		res.Others[0].PR.HeadOID = "0000000ffffffff"
+		res.Others[0].PR.HeadOID, res.Own[0].PR.HeadOID = "0000000ffffffff", "0000000ffffffff"
 		prFetchAgain(m, res)
 		if len(m.surfaces) != 1 {
-			t.Errorf("%s: a head move cancelled a card that does not send the head", key)
+			t.Errorf("%s: a head move cancelled a card that does not send the head (status %q)", c.key, prStatus(m))
+			continue
+		}
+		m.handleKey(runeKey("y"))
+		if len(rec.got) != 1 || rec.got[0].Number != c.number {
+			t.Errorf("%s: after a head move y wrote %+v", c.key, rec.got)
 		}
 	}
 }
@@ -803,7 +814,13 @@ func TestAConfigReloadThatChangesNothingTheCardUsesKeepsIt(t *testing.T) {
 }
 
 func TestCardTargetsTheCapturedRowNotTheCursor(t *testing.T) {
-	m := prWriteModel(t)
+	// Each row has its own head, so a write that took the cursor's head
+	// would show.
+	m := prWriteModelWith(t, func(r *refresh.Result) {
+		for i := range r.Others[1:] {
+			r.Others[i+1].PR.HeadOID = strings.Repeat(strconv.Itoa(i+2), 16)
+		}
+	})
 	rec := &prWriteRec{}
 	prOpenWriteOn(t, m, "a", rec)
 	m.handleKey(runeKey("j"))

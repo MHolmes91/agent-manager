@@ -34,7 +34,7 @@ type prKeySpec struct {
 	// empty one keeps a working key out of the footer.
 	LabelFor func(s prRowState) string
 	// FooterKey names the pair where the key's own name would not.
-	FooterKey func(m *Model) string
+	FooterKey func(m *Model, s prRowState) string
 	// Alert paints the pair as the screen tier's alert.
 	Alert func(s prRowState) bool
 	// Gesture is a pair a click does not press: the rows and the wheel do,
@@ -158,8 +158,20 @@ func prKeySpecs() []prKeySpec {
 		{Key: "M", Label: "messages", Actions: []string{keybind.Messages}, Show: always,
 			LabelFor: func(s prRowState) string { return s.Messages }, Alert: func(s prRowState) bool { return s.Unread },
 			Run: func(m *Model, _ prRowState) (tea.Cmd, bool) { m.openNotices(""); return nil, true }, Help: "messages"},
-		{Key: "esc", Label: "back", Actions: []string{keybind.PRView}, Also: []string{"esc"}, Show: always, FooterKey: (*Model).prBackKey,
-			Run: prRunBack, Help: "back to the session list (esc clears an applied search first)"},
+		{Key: "esc", Label: "back", Also: []string{"esc"}, Show: always, FooterKey: prEscKey, Run: prRunBack,
+			LabelFor: func(s prRowState) string {
+				if s.Query != "" {
+					return "clear"
+				}
+				return "back"
+			}, Help: "clear an applied search, or back to the session list"},
+		{Key: "P", Label: "back", Actions: []string{keybind.PRView}, Show: always, Run: prRunBack,
+			LabelFor: func(s prRowState) string {
+				if s.Query != "" {
+					return "back"
+				}
+				return ""
+			}, Help: "back to the session list"},
 		{Key: "r", Label: "refresh", Show: always, Run: func(m *Model, _ prRowState) (tea.Cmd, bool) { return m.prRefresh(), true },
 			Help: "refresh now: read the config again, then every PR"},
 		{Key: "tab", Label: "view", Also: []string{"tab", "1", "2"}, HelpKey: "tab 1 2", Show: always, Run: listKey,
@@ -176,7 +188,7 @@ func prKeySpecs() []prKeySpec {
 				return "show hidden (" + strconv.Itoa(s.Concealed) + ")"
 			}, Help: "show or hide hidden PRs (dimmed), WAITING ON AUTHOR and HANDLED"},
 		{Key: "up", Label: "navigate", Actions: []string{keybind.Up, keybind.Down}, Also: []string{"k", "up", "j", "down"}, Gesture: true,
-			FooterKey: func(m *Model) string {
+			FooterKey: func(m *Model, _ prRowState) string {
 				return strings.TrimSpace(m.listGlyph(keybind.Up) + " " + m.listGlyph(keybind.Down))
 			}, Show: moves, Run: prRunMove, Help: "move up, down (wraps at the ends)"},
 		{Key: "g g", Label: "top", Also: []string{"g"}, HelpOnly: true, Show: moves,
@@ -293,10 +305,10 @@ func prSpecFor(specs []prKeySpec, name, action string) (prKeySpec, bool) {
 	return prKeySpec{}, false
 }
 
-func (m *Model) prFooterKey(spec prKeySpec) string {
+func (m *Model) prFooterKey(spec prKeySpec, s prRowState) string {
 	switch {
 	case spec.FooterKey != nil:
-		return spec.FooterKey(m)
+		return spec.FooterKey(m, s)
 	case len(spec.Actions) > 0:
 		return m.listGlyph(spec.Actions[0])
 	}
@@ -343,7 +355,7 @@ func (m *Model) prTiersFor(specs []prKeySpec, s prRowState) []legendSection {
 		if spec.HelpOnly || !spec.works(s) {
 			continue
 		}
-		pair := [2]string{list.OneLine(m.prFooterKey(spec)), list.OneLine(spec.label(s))}
+		pair := [2]string{list.OneLine(m.prFooterKey(spec, s)), list.OneLine(spec.label(s))}
 		switch {
 		case pair[0] == "" || pair[1] == "":
 		case spec.Alert != nil && spec.Alert(s):
@@ -410,7 +422,7 @@ func (m *Model) prLegendRefs() [][]legendSection {
 	var key strings.Builder
 	key.WriteString(strconv.FormatBool(m.prefs.fullLayout) + string(m.prefs.glyphMode))
 	for _, spec := range specs {
-		key.WriteString("\x00" + m.prFooterKey(spec) + strconv.FormatBool(spec.Run != nil))
+		key.WriteString("\x00" + m.prFooterKey(spec, prRowState{}) + strconv.FormatBool(spec.Run != nil))
 	}
 	if pr.refKey == key.String() {
 		return pr.refs
@@ -427,17 +439,27 @@ func (m *Model) prLegendRefs() [][]legendSection {
 }
 
 func (m *Model) prUnionTier(specs []prKeySpec, states []prRowState, tier int) legendSection {
-	widest := make([]string, len(specs))
+	// A key whose pair names it differently by state, as esc does, holds each
+	// of its names, each at its widest label.
+	widest := make([][][2]string, len(specs))
 	alert := make([]bool, len(specs))
 	for _, s := range states {
 		for i, spec := range specs {
 			if spec.HelpOnly || spec.Row != (tier == 0) || !spec.works(s) {
 				continue
 			}
-			if label := list.OneLine(spec.label(s)); widest[i] == "" || ansi.StringWidth(label) > ansi.StringWidth(widest[i]) {
-				widest[i] = label
-			}
+			pair := [2]string{list.OneLine(m.prFooterKey(spec, s)), list.OneLine(spec.label(s))}
 			alert[i] = alert[i] || (spec.Alert != nil && spec.Alert(s))
+			if pair[0] == "" || pair[1] == "" {
+				continue
+			}
+			at := slices.IndexFunc(widest[i], func(p [2]string) bool { return p[0] == pair[0] })
+			switch {
+			case at < 0:
+				widest[i] = append(widest[i], pair)
+			case ansi.StringWidth(pair[1]) > ansi.StringWidth(widest[i][at][1]):
+				widest[i][at] = pair
+			}
 		}
 	}
 	out := legendSection{Title: "PR"}
@@ -445,12 +467,11 @@ func (m *Model) prUnionTier(specs []prKeySpec, states []prRowState, tier int) le
 		out = legendSection{Title: "View", Quiet: true}
 	}
 	for i, spec := range specs {
-		pair := [2]string{list.OneLine(m.prFooterKey(spec)), widest[i]}
-		switch {
-		case pair[0] == "" || pair[1] == "":
-		case alert[i]:
-			out.Alerts = append(out.Alerts, pair)
-		default:
+		for _, pair := range widest[i] {
+			if alert[i] {
+				out.Alerts = append(out.Alerts, pair)
+				continue
+			}
 			out.Pairs = append(out.Pairs, pair)
 			out.ActionPairs = append(out.ActionPairs, !spec.Gesture)
 		}

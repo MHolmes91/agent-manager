@@ -74,3 +74,22 @@ func TestPRViewTabLineClickSplitsBetweenTheTabs(t *testing.T) {
 		t.Fatalf("a click just after the others' tab selected #%d, want the others' view's #101", got)
 	}
 }
+
+func TestPRViewDoubleClickWhileTypingEndsTheSearch(t *testing.T) {
+	prPinClock(t)
+	m := prLinkedModel(t)
+	m.handleKey(runeKey("/"))
+	prSearchType(m, "flaky")
+	y := prRowY(t, m, "#101")
+	prPress(m, 4, y)
+	prPress(m, 4, y)
+	if m.workspace.pr.on {
+		t.Fatal("test setup: the double click stayed in the PR view")
+	}
+	if m.workspace.pr.list.Searching() {
+		t.Fatal("leaving the view left the search being typed")
+	}
+	if m.workspace.pr.list.Query() != "flaky" {
+		t.Fatalf("leaving dropped the typed query %q; want it applied, as enter does", m.workspace.pr.list.Query())
+	}
+}

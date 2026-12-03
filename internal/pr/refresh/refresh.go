@@ -229,9 +229,10 @@ func (p *Poller) Reclassify(now time.Time) (Result, bool) {
 
 // Reread reads these PRs again by node id and nothing else, and classifies the
 // last refresh with them in place of what it held: a merged or closed one
-// leaves, one that could not be read stays as it was and is named in the
-// warnings. It waits for a refresh that is running, and fails before any
-// refresh has succeeded, since there is nothing to update.
+// leaves, one that could not be read stays as it was, is named in the
+// warnings and is unreadable until a read returns it. It waits for a refresh
+// that is running, and fails before any refresh has succeeded, since there is
+// nothing to update.
 func (p *Poller) Reread(ctx context.Context, now time.Time, refs []github.Ref) (Result, error) {
 	p.work.Lock()
 	defer p.work.Unlock()
@@ -260,6 +261,10 @@ func (p *Poller) Reread(ctx context.Context, now time.Time, refs []github.Ref) (
 	for _, pr := range fresh {
 		read[id{pr.Repo, pr.Number}] = pr
 	}
+	asked := map[string]bool{}
+	for _, ref := range refs {
+		asked[ref.ID] = true
+	}
 	prs := make([]domain.PR, 0, len(p.last))
 	unreadable := maps.Clone(p.lastUnread)
 	for _, held := range p.last {
@@ -267,6 +272,9 @@ func (p *Poller) Reread(ctx context.Context, now time.Time, refs []github.Ref) (
 		switch {
 		case !again:
 			prs = append(prs, held)
+			if asked[held.ID] {
+				unreadable[held.Repo+"#"+strconv.Itoa(held.Number)] = true
+			}
 		case pr.State == "" || pr.State == "OPEN":
 			prs = append(prs, pr)
 			delete(unreadable, held.Repo+"#"+strconv.Itoa(held.Number))

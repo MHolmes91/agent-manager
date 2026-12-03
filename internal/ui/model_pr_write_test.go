@@ -497,6 +497,10 @@ func TestAWarningForAnUnreadPRIsShownAndKeepsTheRow(t *testing.T) {
 	if frame := prFrameText(rig.m); !strings.Contains(frame, "acme/web#101: not re-read: gone") {
 		t.Fatalf("the warning is not shown:\n%s", frame)
 	}
+	rig.press("a")
+	if want := "could not re-read acme/web#101: writes on it wait for a read"; prStatus(rig.m) != want || len(rig.m.surfaces) != 0 {
+		t.Fatalf("a write on the unread PR: status %q, %d surfaces; want %q", prStatus(rig.m), len(rig.m.surfaces), want)
+	}
 }
 
 func TestAFailedStrictReReadMarksTheDataStaleUntilAReadLands(t *testing.T) {
