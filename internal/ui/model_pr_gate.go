@@ -106,18 +106,18 @@ func (m *Model) prWriteEnvFor(p domain.PR) prWriteEnv {
 // prStateOfRow is the state a write on this row is gated by.
 func (m *Model) prStateOfRow(view list.View, item classify.Item) prRowState {
 	return prRowState{
-		View: view, Row: true, Item: item, Draft: item.PR.IsDraft, Open: item.PR.State == "OPEN",
+		View: view, Row: true, Item: item, Draft: item.PR.IsDraft, Open: prIsOpen(item.PR.State),
 		ReadOnly: m.workspace.pr.cfg.ReadOnly, Env: m.prWriteEnvFor(item.PR),
 	}
 }
 
 // prGate is prr's writeAction: the gates in its order, each the whole
 // feedback. It returns the refusal, or the write for the card to open. A
-// write under read_only, on no row or for a key that is no write comes back
-// empty and silent.
+// write under read_only, on a row with a write in flight, on no row or for a
+// key that is no write comes back empty and silent.
 func prGate(key string, s prRowState) (prWrite, string) {
 	kind, ok := prWriteKinds[key]
-	if !ok || !s.Row || s.ReadOnly {
+	if !ok || !s.Row || s.ReadOnly || s.Busy {
 		return prWrite{}, ""
 	}
 	pr := s.Item.PR
@@ -164,7 +164,7 @@ func prGate(key string, s prRowState) (prWrite, string) {
 		}
 		w.RunIDs, w.Steps = plan.Runs, []prWriteStep{prStepRerunFailed}
 	case prWriteClose:
-		if pr.State != "" && pr.State != "OPEN" {
+		if !prIsOpen(pr.State) {
 			return prWrite{}, prNotOpen
 		}
 	case prWriteMerge:

@@ -32,6 +32,9 @@ type fakeReader struct {
 	// info and unreadable are what a repo's read reports besides its PRs.
 	info       map[string]github.RepoInfo
 	unreadable map[string][]int
+	// refs are the targeted reads asked for, and readPRs answers them.
+	refs    [][]github.Ref
+	readPRs func([]github.Ref) ([]domain.PR, []string, error)
 }
 
 func newReader() *fakeReader {
@@ -517,8 +520,15 @@ func TestReclassifyKeepsTheLastGoodRead(t *testing.T) {
 
 func (f *fakeReader) OpenInBrowser(context.Context, string, int) error { return nil }
 
-func (f *fakeReader) FetchPRs(context.Context, []github.Ref) ([]domain.PR, []string, error) {
-	return nil, nil, nil
+func (f *fakeReader) FetchPRs(_ context.Context, refs []github.Ref) ([]domain.PR, []string, error) {
+	f.mu.Lock()
+	f.refs = append(f.refs, refs)
+	read := f.readPRs
+	f.mu.Unlock()
+	if read == nil {
+		return nil, nil, nil
+	}
+	return read(refs)
 }
 
 // Reclassify classifies the read it already has: no gh call, no read.
@@ -617,5 +627,152 @@ func TestRefreshLeavesAFailedReposInfoOut(t *testing.T) {
 	}
 	if _, ok := res.Repos["acme/b"]; ok || len(res.Repos) != 1 {
 		t.Fatalf("repos %v", res.Repos)
+	}
+}
+
+func rereadPoller(t *testing.T, rd *fakeReader) *Poller {
+	t.Helper()
+	p := NewPoller(rd, &exec.Fake{}, config("acme/a"))
+	if _, err := p.Refresh(context.Background(), t0, true); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func numbersOf(items []classify.Item) []int {
+	var out []int
+	for _, it := range items {
+		out = append(out, it.PR.Number)
+	}
+	return out
+}
+
+func TestRereadReplacesTheRereadPRAndKeepsTheRest(t *testing.T) {
+	rd := newReader()
+	one, two := pr("acme/a", 1, "user-1"), pr("acme/a", 2, "user-2")
+	one.ID, two.ID = "PR_1", "PR_2"
+	rd.prs["acme/a"] = []domain.PR{one, two}
+	p := rereadPoller(t, rd)
+	fresh := one
+	fresh.Title = "after the write"
+	rd.readPRs = func([]github.Ref) ([]domain.PR, []string, error) { return []domain.PR{fresh}, nil, nil }
+	res, err := p.Reread(context.Background(), t0.Add(time.Second), []github.Ref{{Repo: "acme/a", ID: "PR_1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	titles := map[int]string{}
+	for _, it := range res.Others {
+		titles[it.PR.Number] = it.PR.Title
+	}
+	if len(titles) != 2 || titles[1] != "after the write" {
+		t.Fatalf("rows %v, want both PRs with #1 replaced", titles)
+	}
+	if f, u := rd.counts("acme/a"); f != 1 || u != 0 {
+		t.Fatalf("a targeted read listed the repo: fetch=%d update=%d", f, u)
+	}
+	again, ok := p.Reclassify(t0)
+	if !ok {
+		t.Fatal("no read held")
+	}
+	for _, it := range again.Others {
+		if it.PR.Number == 1 && it.PR.Title != "after the write" {
+			t.Fatalf("the next reclassify lost the targeted read: %q", it.PR.Title)
+		}
+	}
+}
+
+func TestRereadDropsAMergedOrClosedPR(t *testing.T) {
+	for _, state := range []string{"MERGED", "CLOSED"} {
+		rd := newReader()
+		one, two := pr("acme/a", 1, "user-1"), pr("acme/a", 2, "user-2")
+		one.ID, two.ID = "PR_1", "PR_2"
+		rd.prs["acme/a"] = []domain.PR{one, two}
+		p := rereadPoller(t, rd)
+		gone := two
+		gone.State = state
+		rd.readPRs = func([]github.Ref) ([]domain.PR, []string, error) { return []domain.PR{gone}, nil, nil }
+		res, err := p.Reread(context.Background(), t0, []github.Ref{{Repo: "acme/a", ID: "PR_2"}})
+		if err != nil || len(res.Others) != 1 || res.Others[0].PR.Number != 1 {
+			t.Fatalf("%s: err %v, rows %v, want only #1", state, err, numbersOf(res.Others))
+		}
+		if again, _ := p.Reclassify(t0); len(again.Others) != 1 {
+			t.Fatalf("%s: a later reclassify brought #2 back: %v", state, numbersOf(again.Others))
+		}
+	}
+}
+
+func TestRereadKeepsAPRItCouldNotReadAndSaysSo(t *testing.T) {
+	rd := newReader()
+	one := pr("acme/a", 1, "user-1")
+	one.ID = "PR_1"
+	rd.prs["acme/a"] = []domain.PR{one}
+	rd.info["acme/a"] = github.RepoInfo{DefaultBranch: "main"}
+	p := rereadPoller(t, rd)
+	rd.readPRs = func([]github.Ref) ([]domain.PR, []string, error) {
+		return nil, []string{"acme/a#1: not re-read: gone"}, nil
+	}
+	res, err := p.Reread(context.Background(), t0, []github.Ref{{Repo: "acme/a", ID: "PR_1"}})
+	if err != nil || len(res.Others) != 1 || len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], "not re-read") {
+		t.Fatalf("err %v, rows %v, warnings %v, want the row kept and one warning", err, numbersOf(res.Others), res.Warnings)
+	}
+	if res.Repos["acme/a"].DefaultBranch != "main" {
+		t.Fatalf("a targeted read lost the repo settings: %v", res.Repos)
+	}
+	rd.readPRs = func([]github.Ref) ([]domain.PR, []string, error) { return []domain.PR{one}, nil, nil }
+	if res, err = p.Reread(context.Background(), t0, []github.Ref{{Repo: "acme/a", ID: "PR_1"}}); err != nil || len(res.Warnings) != 0 {
+		t.Fatalf("a clean read still warns: %v %v", res.Warnings, err)
+	}
+}
+
+func TestRereadFailsBeforeAnyRefreshAndOnAReadError(t *testing.T) {
+	rd := newReader()
+	p := NewPoller(rd, &exec.Fake{}, config("acme/a"))
+	if _, err := p.Reread(context.Background(), t0, []github.Ref{{Repo: "acme/a", ID: "PR_1"}}); err == nil {
+		t.Fatal("a targeted read before any refresh succeeded")
+	}
+	if len(rd.refs) != 0 {
+		t.Fatalf("it read %v before there was anything to update", rd.refs)
+	}
+	one := pr("acme/a", 1, "user-1")
+	rd.prs["acme/a"] = []domain.PR{one}
+	p = rereadPoller(t, rd)
+	rd.readPRs = func([]github.Ref) ([]domain.PR, []string, error) { return nil, nil, errors.New("offline") }
+	if _, err := p.Reread(context.Background(), t0, []github.Ref{{Repo: "acme/a", ID: "PR_1"}}); err == nil || !strings.Contains(err.Error(), "offline") {
+		t.Fatalf("error %v, want the read's", err)
+	}
+	if res, ok := p.Reclassify(t0); !ok || len(res.Others) != 1 {
+		t.Fatalf("a failed targeted read changed the held read: %v", res.Others)
+	}
+}
+
+func TestRereadWaitsForARunningRefreshAndIsNotItsResult(t *testing.T) {
+	rd := newReader()
+	one := pr("acme/a", 1, "user-1")
+	one.ID = "PR_1"
+	rd.prs["acme/a"] = []domain.PR{one}
+	p := rereadPoller(t, rd)
+	rd.started, rd.release = make(chan struct{}, 1), make(chan struct{})
+	done := make(chan error, 1)
+	go func() { _, err := p.Refresh(context.Background(), t0, true); done <- err }()
+	<-rd.started
+	reread := make(chan Result, 1)
+	go func() {
+		res, _ := p.Reread(context.Background(), t0, []github.Ref{{Repo: "acme/a", ID: "PR_1"}})
+		reread <- res
+	}()
+	select {
+	case <-reread:
+		t.Fatal("a targeted read overtook the refresh that was running")
+	case <-time.After(50 * time.Millisecond):
+	}
+	rd.release <- struct{}{}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if res := <-reread; len(res.Others) != 1 {
+		t.Fatalf("the targeted read after the refresh answered %v", numbersOf(res.Others))
+	}
+	if len(rd.refs) != 1 {
+		t.Fatalf("targeted reads = %d, want 1", len(rd.refs))
 	}
 }

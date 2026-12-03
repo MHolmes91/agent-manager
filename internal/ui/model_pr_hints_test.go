@@ -482,10 +482,10 @@ func TestFooterRowKeysFollowPrrRules(t *testing.T) {
 			"space start  o open  l link  c checks  d handled  H hide"},
 		{"archived session", landed, row(func(s *prRowState) { s.Session, s.HasSession = list.SessionArchived, true }),
 			"↵ attach  space restore+revive+send  ctrl+r review  o open  l link  u unlink  a approve  C request changes  m merge  x close  c checks  d handled  H hide"},
-		{"today, no session", prKeySpecs(), row(func(*prRowState) {}), "space start  o open  l link  d handled  H hide"},
+		{"today, no session", prKeySpecs(), row(func(*prRowState) {}), "space start  o open  l link  a approve  C request changes  m merge  x close  d handled  H hide"},
 		{"today, idle session, handled, hidden", prKeySpecs(), row(func(s *prRowState) {
 			s.Session, s.HasSession, s.Handled, s.Hidden = list.SessionIdle, true, true, true
-		}), "↵ focus  space send  ctrl+r review  o open  l link  u unlink  d unhandle  H unhide"},
+		}), "↵ focus  space send  ctrl+r review  o open  l link  u unlink  a approve  C request changes  m merge  x close  d unhandle  H unhide"},
 	} {
 		if got := prFooterString(m.prTiersFor(tc.specs, tc.state)[0]); got != tc.footer {
 			t.Errorf("%s:\n got %q\nwant %q", tc.name, got, tc.footer)
@@ -683,7 +683,13 @@ func TestPRKeyRunsOnlyWhileItsHintShows(t *testing.T) {
 		t.Fatal("test setup: the draft's footer hints merge")
 	}
 	before := prObserve(m)
-	if _, cmd := m.handleKey(runeKey("m")); ran != 0 || cmd != nil || !reflect.DeepEqual(prObserve(m), before) {
+	_, cmd := m.handleKey(runeKey("m"))
+	after := prObserve(m)
+	if after.status != prDraftNA {
+		t.Fatalf("m on a draft says %q, want prr's %q", after.status, prDraftNA)
+	}
+	after.status = before.status
+	if ran != 0 || cmd != nil || !reflect.DeepEqual(after, before) {
 		t.Fatalf("m on a draft ran %d times, cmd %t", ran, cmd != nil)
 	}
 	m = prHintModel(t, prHintCase{})

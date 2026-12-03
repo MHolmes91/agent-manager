@@ -85,6 +85,14 @@ type prState struct {
 	// lateError is a tracked action's error that answered while the view
 	// was off; the next visit says it.
 	lateError string
+	// busy is the verb of the write in flight on each row, by row key: it
+	// stays across visits, since the write does, and a second write on the
+	// row waits for its result. rechecked are the rows whose checking merge
+	// line was already read again, and targetErr the banner text a failed
+	// read after a write set.
+	busy      map[string]string
+	rechecked map[string]bool
+	targetErr string
 	// awaitingSend are the prompts that wait for a session to be ready,
 	// by session. sending is set while sendChain's tick chain is live;
 	// leaving the view abandons them and lapses the chain.
@@ -245,8 +253,11 @@ func (m *Model) routePRMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 	case prClockMsg:
 		return m, m.prClockTicked(msg), true
 	case prTrackedMsg:
-		m.prTracked(msg)
-		return m, nil, true
+		return m, m.prTracked(msg), true
+	case prRereadTickMsg:
+		return m, m.prRereadTicked(msg), true
+	case prRereadMsg:
+		return m, m.prRereadAnswered(msg), true
 	case prFetchMsg:
 		if msg.gen != pr.gen || !pr.on {
 			return m, nil, true

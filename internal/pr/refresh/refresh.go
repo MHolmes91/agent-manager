@@ -3,6 +3,7 @@ package refresh
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -47,6 +48,9 @@ type Poller struct {
 	run exec.Runner
 	cfg prconfig.Config
 
+	// work serialises a refresh and a targeted read, so a read of one PR never
+	// lands before an older read of everything, nor under it.
+	work     sync.Mutex
 	mu       sync.Mutex
 	login    string
 	lastFull time.Time
@@ -60,6 +64,9 @@ type Poller struct {
 	lastRepos    map[string]github.RepoInfo
 	lastUnread   map[string]bool
 	hasLast      bool
+	// targetWarns are what the last targeted read said about PRs it could
+	// not read again; the next refresh replaces them.
+	targetWarns []string
 
 	// onWait is a test seam, called when a caller starts waiting on a running refresh.
 	onWait func()
@@ -109,7 +116,9 @@ func (p *Poller) Refresh(ctx context.Context, now time.Time, full bool) (Result,
 	full = full || p.lastFull.IsZero() || now.Sub(p.lastFull) >= fullEvery
 	p.mu.Unlock()
 
+	p.work.Lock()
 	f.res, f.err = p.refresh(ctx, now, full)
+	p.work.Unlock()
 
 	p.mu.Lock()
 	if f.err == nil && full {
@@ -181,7 +190,7 @@ func (p *Poller) refresh(ctx context.Context, now time.Time, full bool) (Result,
 	}
 
 	p.mu.Lock()
-	p.last, p.lastWarnings, p.lastRepos, p.lastUnread, p.hasLast = prs, warnings, repos, unreadable, true
+	p.last, p.lastWarnings, p.lastRepos, p.lastUnread, p.hasLast, p.targetWarns = prs, warnings, repos, unreadable, true, nil
 	p.mu.Unlock()
 	return p.classify(prs, login, warnings, repos, unreadable, now), nil
 }
@@ -191,13 +200,63 @@ func (p *Poller) refresh(ctx context.Context, now time.Time, full bool) (Result,
 // false before any refresh succeeded.
 func (p *Poller) Reclassify(now time.Time) (Result, bool) {
 	p.mu.Lock()
-	prs, warnings, login, ok := p.last, p.lastWarnings, p.login, p.hasLast
+	prs, login, ok := p.last, p.login, p.hasLast
+	warnings := append(slices.Clone(p.lastWarnings), p.targetWarns...)
 	repos, unreadable := p.lastRepos, p.lastUnread
 	p.mu.Unlock()
 	if !ok {
 		return Result{}, false
 	}
 	return p.classify(prs, login, warnings, repos, unreadable, now), true
+}
+
+// Reread reads these PRs again by node id and nothing else, and classifies the
+// last refresh with them in place of what it held: a merged or closed one
+// leaves, one that could not be read stays as it was and is named in the
+// warnings. It waits for a refresh that is running, and fails before any
+// refresh has succeeded, since there is nothing to update.
+func (p *Poller) Reread(ctx context.Context, now time.Time, refs []github.Ref) (Result, error) {
+	p.work.Lock()
+	defer p.work.Unlock()
+	p.mu.Lock()
+	ok := p.hasLast
+	p.mu.Unlock()
+	if !ok {
+		return Result{}, errors.New("nothing read yet")
+	}
+	fctx, cancel := context.WithTimeout(ctx, fetchTimeout)
+	defer cancel()
+	fresh, warns, err := p.rd.FetchPRs(fctx, refs)
+	if err != nil {
+		return Result{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return Result{}, err
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	type id struct {
+		repo string
+		n    int
+	}
+	read := map[id]domain.PR{}
+	for _, pr := range fresh {
+		read[id{pr.Repo, pr.Number}] = pr
+	}
+	prs := make([]domain.PR, 0, len(p.last))
+	unreadable := maps.Clone(p.lastUnread)
+	for _, held := range p.last {
+		pr, again := read[id{held.Repo, held.Number}]
+		switch {
+		case !again:
+			prs = append(prs, held)
+		case pr.State == "" || pr.State == "OPEN":
+			prs = append(prs, pr)
+			delete(unreadable, held.Repo+"#"+strconv.Itoa(held.Number))
+		}
+	}
+	p.last, p.lastUnread, p.targetWarns = prs, unreadable, slices.Clone(warns)
+	return p.classify(prs, p.login, append(slices.Clone(p.lastWarnings), p.targetWarns...), p.lastRepos, unreadable, now), nil
 }
 
 func (p *Poller) classify(prs []domain.PR, login string, warnings []string, repos map[string]github.RepoInfo, unreadable map[string]bool, now time.Time) Result {

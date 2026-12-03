@@ -46,6 +46,9 @@ type prTrackedMsg struct {
 	// prefix opens the error text; the error itself stays unwrapped, so
 	// prErrText still finds the exec.Error under it.
 	prefix string
+	// write is set on a GitHub write: its result also frees the row and
+	// starts the reads that follow it.
+	write *prTarget
 }
 
 func (m *Model) prSay(text string) { m.workspace.pr.list.SetStatus(list.OneLine(text)) }
@@ -211,6 +214,11 @@ func (m *Model) prReadAnswered(msg prFetchMsg) {
 // prTrack is prr's track: the busy text now, and the done text or the error
 // when run returns. Only the latest action says its done text, as in prr.
 func (m *Model) prTrack(busy, done string, run func(ctx context.Context) error) tea.Cmd {
+	return m.prTrackWrite(busy, done, nil, run)
+}
+
+// prTrackWrite is prTrack for a GitHub write on target.
+func (m *Model) prTrackWrite(busy, done string, target *prTarget, run func(ctx context.Context) error) tea.Cmd {
 	pr := &m.workspace.pr
 	m.prSay(busy)
 	pr.trackSeq++
@@ -218,11 +226,11 @@ func (m *Model) prTrack(busy, done string, run func(ctx context.Context) error) 
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), prTrackTimeout)
 		defer cancel()
-		return prTrackedMsg{gen: gen, id: id, done: done, err: run(ctx)}
+		return prTrackedMsg{gen: gen, id: id, done: done, err: run(ctx), write: target}
 	}
 }
 
-func (m *Model) prTracked(msg prTrackedMsg) {
+func (m *Model) prTracked(msg prTrackedMsg) tea.Cmd {
 	pr := &m.workspace.pr
 	text := msg.done
 	if msg.err != nil {
@@ -240,6 +248,10 @@ func (m *Model) prTracked(msg prTrackedMsg) {
 	default:
 		pr.lateError = text
 	}
+	if msg.write == nil {
+		return nil
+	}
+	return m.prWriteSettled(msg)
 }
 
 // prErrText never uses an exec.Error's own text, which carries the whole

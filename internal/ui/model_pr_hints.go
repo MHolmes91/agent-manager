@@ -63,9 +63,11 @@ type prRowState struct {
 	Draft      bool
 	Open       bool
 	Rerunnable bool
-	Handled    bool
-	Hidden     bool
-	ReadOnly   bool
+	// Busy is a write in flight on the row, which a second one waits for.
+	Busy     bool
+	Handled  bool
+	Hidden   bool
+	ReadOnly bool
 	// Running is whether the linked session's agent is alive, which tells
 	// an archived session that needs a revive from one that does not.
 	Running bool
@@ -123,17 +125,21 @@ func prKeySpecs() []prKeySpec {
 		{Key: "o", Label: "open", Row: true, Show: row, Run: prRunBrowser, Help: "open in browser"},
 		{Key: "l", Label: "link", Row: true, Show: row, Run: prRunLink, Help: "link to an existing session"},
 		{Key: "u", Label: "unlink", Row: true, Show: linked, Run: prRunUnlink, Refuse: prNoLink, Help: "unlink the session"},
-		{Key: "a", Label: "approve", Row: true, Write: true, Show: prOthers, Help: "approve this PR (y confirms)"},
-		{Key: "C", Label: "request changes", Row: true, Write: true, Show: prOthers,
-			Help: "request changes on this PR with an editable message (y posts, e edits it once)"},
-		{Key: "R", Label: "re-request", Row: true, Write: true, Show: func(s prRowState) bool { return s.Row && s.View == list.Own && !s.Draft },
+		{Key: "a", Label: "approve", Row: true, Write: true, Show: func(s prRowState) bool { return prOthers(s) && !s.Busy },
+			Run: prRunWriteKey("a"), Refuse: prWriteRefuse("a"), Help: "approve this PR (y confirms)"},
+		{Key: "C", Label: "request changes", Row: true, Write: true, Show: func(s prRowState) bool { return prOthers(s) && !s.Busy },
+			Run: prRunWriteKey("C"), Refuse: prWriteRefuse("C"), Help: "request changes on this PR with an editable message (y posts, e edits it once)"},
+		{Key: "R", Label: "re-request", Row: true, Write: true, Show: func(s prRowState) bool { return s.Row && s.View == list.Own && !s.Draft && !s.Busy },
+			Run: prRunWriteKey("R"), Refuse: prWriteRefuse("R"),
 			Help: "re-request review (b cycles humans, humans+bots, bots only; bots only means bots that already reviewed; y confirms)"},
-		{Key: "m", Label: "merge", Row: true, Write: true, Show: func(s prRowState) bool { return s.Row && !s.Draft },
+		{Key: "m", Label: "merge", Row: true, Write: true, Show: func(s prRowState) bool { return s.Row && !s.Draft && !s.Busy },
+			Run: prRunWriteKey("m"), Refuse: prWriteRefuse("m"),
 			Help: "merge (t toggles the mode for this merge; f Re-run CI first, then merges only on the merge queue; y confirms)"},
-		{Key: "f", Label: "Re-run CI", Row: true, Write: true, Show: func(s prRowState) bool { return s.Row && s.Rerunnable },
+		{Key: "f", Label: "Re-run CI", Row: true, Write: true, Show: func(s prRowState) bool { return s.Row && s.Rerunnable && !s.Busy },
+			Run: prRunWriteKey("f"), Refuse: prWriteRefuse("f"),
 			Help: "Re-run CI: re-run the failed GitHub Actions runs of the head commit (y confirms)"},
-		{Key: "x", Label: "close", Row: true, Write: true, Show: func(s prRowState) bool { return s.Row && s.Open },
-			Help: "close this PR (y confirms; it can be reopened)"},
+		{Key: "x", Label: "close", Row: true, Write: true, Show: func(s prRowState) bool { return s.Row && s.Open && !s.Busy },
+			Run: prRunWriteKey("x"), Refuse: prWriteRefuse("x"), Help: "close this PR (y confirms; it can be reopened)"},
 		{Key: "c", Label: "checks", Row: true, Show: row,
 			Help: "CI checks popup: x closes; re-run: enter job, f failed, r all; open: o job page, O workflow run"},
 		{Key: "d", Label: "handled", Row: true, Show: row, Run: prRunHandled, LabelFor: func(s prRowState) string {
@@ -262,7 +268,8 @@ func (m *Model) prRowState() prRowState {
 	}
 	s.Row, s.Item, s.Session, s.HasSession = true, item, sess, sess != list.SessionNone
 	s.Running = m.workspace.pr.resolved[list.RowKey(item.PR)].Running
-	s.Draft, s.Open = item.PR.IsDraft, item.PR.State == "OPEN"
+	s.Draft, s.Open, s.Rerunnable = item.PR.IsDraft, prIsOpen(item.PR.State), prRerunnable(item.PR)
+	s.Busy = m.workspace.pr.busy[list.RowKey(item.PR)] != ""
 	s.Handled, s.Hidden = item.State == classify.Handled, l.SelectedHidden()
 	s.Env = m.prWriteEnvFor(item.PR)
 	return s
