@@ -81,6 +81,8 @@ type Reader interface {
 	// in Unreadable from its unreadableAfter-th such update on.
 	Update(ctx context.Context, repo string) (Result, error)
 	Spent(window time.Duration) int
+	// OpenInBrowser opens the PR's page with gh pr view --web.
+	OpenInBrowser(ctx context.Context, repo string, n int) error
 }
 
 func NewReader(r exec.Runner) Reader {
@@ -129,6 +131,31 @@ func splitRepo(repo string) (owner, name string, err error) {
 		return "", "", fmt.Errorf("repo %q is not owner/name", repo)
 	}
 	return owner, name, nil
+}
+
+// OpenInBrowser checks repo and n before any call, since both land in gh's argv.
+func (r *reader) OpenInBrowser(ctx context.Context, repo string, n int) error {
+	if !validRepo(repo) || n <= 0 {
+		return fmt.Errorf("cannot open %q #%d: not owner/name and a PR number", repo, n)
+	}
+	_, err := r.run.Run(ctx, "gh", "pr", "view", strconv.Itoa(n), "--repo", repo, "--web")
+	return mapError(err)
+}
+
+func validRepo(repo string) bool {
+	owner, name, ok := strings.Cut(repo, "/")
+	part := func(s string) bool {
+		if s == "" || s[0] == '-' {
+			return false
+		}
+		for _, c := range s {
+			if !(c == '-' || c == '_' || c == '.' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z') {
+				return false
+			}
+		}
+		return true
+	}
+	return ok && part(owner) && part(name)
 }
 
 func openQuery(repo string) string { return "repo:" + repo + " is:pr is:open sort:updated-desc" }

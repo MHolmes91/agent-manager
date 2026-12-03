@@ -80,7 +80,7 @@ func (m *Model) prSetData() {
 		banner.Warnings = append(slices.Clone(banner.Warnings), pr.stateWarn)
 	}
 	pr.list.SetOptions(m.prOptions())
-	pr.list.SetData(list.Data{Others: pr.others, Own: pr.own, Sessions: m.prSessions(), Banner: banner})
+	pr.list.SetData(list.Data{Others: pr.others, Own: pr.own, Sessions: m.prSessions(), Hidden: pr.hidden, Banner: banner})
 }
 
 // prSessionFor offers only a session still live in the store, so one

@@ -3,6 +3,7 @@ package refresh
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -45,6 +46,11 @@ type Poller struct {
 	inflight *flight
 
 	handled func(domain.PR) classify.Mark
+	// last is the merged read of the last refresh that succeeded, which
+	// Reclassify classifies again.
+	last         []domain.PR
+	lastWarnings []string
+	hasLast      bool
 
 	// onWait is a test seam, called when a caller starts waiting on a running refresh.
 	onWait func()
@@ -159,15 +165,35 @@ func (p *Poller) refresh(ctx context.Context, now time.Time, full bool) (Result,
 		return Result{}, firstErr
 	}
 
+	p.mu.Lock()
+	p.last, p.lastWarnings, p.hasLast = prs, warnings, true
+	p.mu.Unlock()
+	return p.classify(prs, login, warnings, now), nil
+}
+
+// Reclassify classifies the last successful read again with the current
+// rules, such as a handled mark saved since, without reading GitHub. ok is
+// false before any refresh succeeded.
+func (p *Poller) Reclassify(now time.Time) (Result, bool) {
+	p.mu.Lock()
+	prs, warnings, login, ok := p.last, p.lastWarnings, p.login, p.hasLast
+	p.mu.Unlock()
+	if !ok {
+		return Result{}, false
+	}
+	return p.classify(prs, login, warnings, now), true
+}
+
+func (p *Poller) classify(prs []domain.PR, login string, warnings []string, now time.Time) Result {
 	rules := p.cfg.Rules()
 	rules.Login = login
 	rules.Handled = p.handled
 	return Result{
 		Others:   classify.Others(prs, rules),
 		Own:      classify.Own(prs, rules),
-		Warnings: warnings,
+		Warnings: slices.Clone(warnings),
 		At:       now,
-	}, nil
+	}
 }
 
 func (p *Poller) resolveLogin(ctx context.Context) (string, error) {

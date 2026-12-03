@@ -43,6 +43,9 @@ type prTrackedMsg struct {
 	gen, id uint64
 	done    string
 	err     error
+	// prefix opens the error text; the error itself stays unwrapped, so
+	// prErrText still finds the exec.Error under it.
+	prefix string
 }
 
 func (m *Model) prSay(text string) { m.workspace.pr.list.SetStatus(list.OneLine(text)) }
@@ -223,9 +226,10 @@ func (m *Model) prTracked(msg prTrackedMsg) {
 	pr := &m.workspace.pr
 	text := msg.done
 	if msg.err != nil {
-		text = "error: " + prErrText(msg.err)
+		text = "error: " + msg.prefix + prErrText(msg.err)
 	}
 	switch {
+	case msg.err == nil && msg.done == "":
 	case msg.gen == pr.gen && pr.on:
 		if msg.err != nil || msg.id == pr.trackSeq {
 			m.prSay(text)

@@ -170,3 +170,10 @@ func TestTagUsesTheRepoNameWithoutTheOwner(t *testing.T) {
 		t.Fatalf("Tag = %q", got)
 	}
 }
+
+func TestShortRefsNamesThisRepoFirstThenOthersWithoutTheOwner(t *testing.T) {
+	got := ShortRefs([]string{"acme/api#4", "acme/web#3626", "acme/web#3625", "odd"}, "acme/web")
+	if want := "#3625, #3626, odd, api#4"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}

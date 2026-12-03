@@ -211,3 +211,19 @@ func TestStateNameFallsBackToTheRawState(t *testing.T) {
 		t.Errorf("StateName(odd) = %q, want the raw state", got)
 	}
 }
+
+func TestSessionIconAndWordArePrrs(t *testing.T) {
+	for s, want := range map[SessionState][3]string{
+		SessionLive:     {"🔧", "w", "running"},
+		SessionWorking:  {"🔧", "w", "working"},
+		SessionWaiting:  {"✋", "h", "waiting on you"},
+		SessionIdle:     {"💤", "z", "idle"},
+		SessionDead:     {"🪦", "x", "dead"},
+		SessionArchived: {"📁", "a", "archived"},
+		SessionNone:     {"➕", "[+]", "none"},
+	} {
+		if got := [3]string{SessionIcon(s, true), SessionIcon(s, false), SessionWord(s)}; got != want {
+			t.Errorf("%d: %q, want %q", s, got, want)
+		}
+	}
+}

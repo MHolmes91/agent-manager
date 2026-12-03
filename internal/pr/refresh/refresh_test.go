@@ -456,3 +456,60 @@ func newReaderWith(prs map[string][]domain.PR) *fakeReader {
 	rd.prs = prs
 	return rd
 }
+
+func TestReclassifyAppliesTheCurrentMarksWithoutAFetch(t *testing.T) {
+	rd := newReader()
+	rd.prs["acme/a"] = []domain.PR{pr("acme/a", 1, "user-1"), pr("acme/a", 2, "user-2")}
+	var mu sync.Mutex
+	marks := map[int]classify.Mark{}
+	lookup := func(p domain.PR) classify.Mark {
+		mu.Lock()
+		defer mu.Unlock()
+		return marks[p.Number]
+	}
+	p := NewPoller(rd, &exec.Fake{}, config("acme/a"), WithHandled(lookup))
+	if _, ok := p.Reclassify(t0); ok {
+		t.Fatal("Reclassify answered before any refresh")
+	}
+	if _, err := p.Refresh(context.Background(), t0, false); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	marks[1] = classify.Mark{At: t0}
+	mu.Unlock()
+	later := t0.Add(time.Minute)
+	res, ok := p.Reclassify(later)
+	if !ok || !res.At.Equal(later) {
+		t.Fatalf("ok %t, at %v", ok, res.At)
+	}
+	states := map[int]classify.State{}
+	for _, it := range res.Others {
+		states[it.PR.Number] = it.State
+	}
+	if states[1] != classify.Handled || states[2] == classify.Handled {
+		t.Fatalf("states = %v", states)
+	}
+	if f, u := rd.counts("acme/a"); f != 1 || u != 0 {
+		t.Fatalf("Reclassify read GitHub: fetch=%d update=%d", f, u)
+	}
+}
+
+func TestReclassifyKeepsTheLastGoodRead(t *testing.T) {
+	rd := newReader()
+	rd.prs["acme/a"] = []domain.PR{pr("acme/a", 1, "user-1")}
+	p := NewPoller(rd, &exec.Fake{}, config("acme/a"))
+	if _, err := p.Refresh(context.Background(), t0, false); err != nil {
+		t.Fatal(err)
+	}
+	rd.mu.Lock()
+	rd.errs["acme/a"] = errors.New("offline")
+	rd.mu.Unlock()
+	if _, err := p.Refresh(context.Background(), t0.Add(time.Minute), false); err == nil {
+		t.Fatal("a failing read succeeded")
+	}
+	if res, ok := p.Reclassify(t0); !ok || len(res.Others) != 1 {
+		t.Fatalf("ok %t, others %d, want the last good read", ok, len(res.Others))
+	}
+}
+
+func (f *fakeReader) OpenInBrowser(context.Context, string, int) error { return nil }

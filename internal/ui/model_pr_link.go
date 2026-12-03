@@ -22,6 +22,9 @@ type prLinkStore interface {
 	SetLink(key, sessionID string) error
 	DropSessions(ids ...string) error
 	Handled() map[string]classify.Mark
+	SetHandled(key string, m classify.Mark, on bool) error
+	Hidden() map[string]bool
+	SetHidden(key string, on bool) error
 }
 
 // prOpenStore is a seam: tests inject a temp dir or a fake.

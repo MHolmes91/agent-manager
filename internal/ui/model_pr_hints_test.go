@@ -274,6 +274,11 @@ func TestPRKeyHintParity(t *testing.T) {
 		}
 		help := ansi.Strip(strings.Join(m.prHelpLines(200), "\n"))
 		for _, msg := range sweep {
+			// The root presses each rune of a typed run in turn, and the
+			// sweep presses every rune on its own.
+			if msg.Type == tea.KeyRunes && len(msg.Runes) > 1 && !msg.Paste {
+				continue
+			}
 			saved := *m.workspace.pr.list
 			before := prObserve(m)
 			_, cmd := m.handleKey(msg)
@@ -384,9 +389,10 @@ func TestFooterRowKeysFollowPrrRules(t *testing.T) {
 			"space start  o open  l link  c checks  d handled  H hide"},
 		{"archived session", landed, row(func(s *prRowState) { s.Session, s.HasSession = list.SessionArchived, true }),
 			"↵ focus  space restore+revive+send  ctrl+r review  o open  l link  u unlink  a approve  C request changes  m merge  x close  c checks  d handled  H hide"},
-		{"today, no session", prKeySpecs(), row(func(*prRowState) {}), ""},
-		{"today, idle session", prKeySpecs(), row(func(s *prRowState) { s.Session, s.HasSession = list.SessionIdle, true }),
-			"↵ focus  ctrl+r review"},
+		{"today, no session", prKeySpecs(), row(func(*prRowState) {}), "o open  l link  d handled  H hide"},
+		{"today, idle session, handled, hidden", prKeySpecs(), row(func(s *prRowState) {
+			s.Session, s.HasSession, s.Handled, s.Hidden = list.SessionIdle, true, true, true
+		}), "↵ focus  ctrl+r review  o open  l link  u unlink  d unhandle  H unhide"},
 	} {
 		if got := prFooterString(m.prTiersFor(tc.specs, tc.state)[0]); got != tc.footer {
 			t.Errorf("%s:\n got %q\nwant %q", tc.name, got, tc.footer)

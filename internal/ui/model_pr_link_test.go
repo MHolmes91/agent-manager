@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -26,17 +27,22 @@ import (
 )
 
 type prFakeStore struct {
-	mu      sync.Mutex
-	links   map[string]string
-	handled map[string]classify.Mark
-	sets    [][2]string
-	drops   [][]string
-	err     error
+	mu         sync.Mutex
+	links      map[string]string
+	handled    map[string]classify.Mark
+	hidden     map[string]bool
+	sets       [][2]string
+	drops      [][]string
+	handledSet []string
+	hiddenSet  []string
+	err        error
+	calls      int
 }
 
 func (f *prFakeStore) Links() map[string]string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.calls++
 	out := map[string]string{}
 	for k, v := range f.links {
 		out[k] = v
@@ -47,6 +53,7 @@ func (f *prFakeStore) Links() map[string]string {
 func (f *prFakeStore) SetLink(key, id string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.calls++
 	if f.err != nil {
 		return f.err
 	}
@@ -61,6 +68,7 @@ func (f *prFakeStore) SetLink(key, id string) error {
 func (f *prFakeStore) DropSessions(ids ...string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.calls++
 	f.drops = append(f.drops, slices.Clone(ids))
 	for k, v := range f.links {
 		if v != "" && slices.Contains(ids, v) {
@@ -73,7 +81,79 @@ func (f *prFakeStore) DropSessions(ids ...string) error {
 func (f *prFakeStore) Handled() map[string]classify.Mark {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.calls++
 	return f.handled
+}
+
+func (f *prFakeStore) SetHandled(key string, mk classify.Mark, on bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls++
+	if f.err != nil {
+		return f.err
+	}
+	next := maps.Clone(f.handled)
+	if next == nil {
+		next = map[string]classify.Mark{}
+	}
+	if on {
+		next[key] = mk
+	} else {
+		delete(next, key)
+	}
+	f.handled = next
+	f.handledSet = append(f.handledSet, key)
+	return nil
+}
+
+func (f *prFakeStore) Hidden() map[string]bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls++
+	return maps.Clone(f.hidden)
+}
+
+func (f *prFakeStore) SetHidden(key string, on bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls++
+	if f.err != nil {
+		return f.err
+	}
+	if f.hidden == nil {
+		f.hidden = map[string]bool{}
+	}
+	if on {
+		f.hidden[key] = true
+	} else {
+		delete(f.hidden, key)
+	}
+	f.hiddenSet = append(f.hiddenSet, key)
+	return nil
+}
+
+func (f *prFakeStore) handledSets() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.handledSet)
+}
+
+func (f *prFakeStore) hiddenSets() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.hiddenSet)
+}
+
+func (f *prFakeStore) callCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.calls
+}
+
+func (f *prFakeStore) resetCalls() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = 0
 }
 
 func (f *prFakeStore) writes() ([][2]string, [][]string) {

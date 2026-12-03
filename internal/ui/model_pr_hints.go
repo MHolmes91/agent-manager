@@ -105,9 +105,9 @@ func prKeySpecs() []prKeySpec {
 			Help: "send the state prompt (enter sends, e edits once in your editor, esc cancels)"},
 		{Key: "ctrl+r", Label: "review", Row: true, Actions: []string{keybind.Review}, Also: []string{"ctrl+r"},
 			Show: linked, Run: prRunReview, Refuse: prNoCheckout, Help: "review this PR's diff in the session that has it checked out"},
-		{Key: "o", Label: "open", Row: true, Show: row, Help: "open in browser"},
-		{Key: "l", Label: "link", Row: true, Show: row, Help: "link to an existing session"},
-		{Key: "u", Label: "unlink", Row: true, Show: linked, Help: "unlink the session"},
+		{Key: "o", Label: "open", Row: true, Show: row, Run: prRunBrowser, Help: "open in browser"},
+		{Key: "l", Label: "link", Row: true, Show: row, Run: prRunLink, Help: "link to an existing session"},
+		{Key: "u", Label: "unlink", Row: true, Show: linked, Run: prRunUnlink, Refuse: prNoLink, Help: "unlink the session"},
 		{Key: "a", Label: "approve", Row: true, Write: true, Show: prOthers, Help: "approve this PR (y confirms)"},
 		{Key: "C", Label: "request changes", Row: true, Write: true, Show: prOthers,
 			Help: "request changes on this PR with an editable message (y posts, e edits it once)"},
@@ -121,13 +121,13 @@ func prKeySpecs() []prKeySpec {
 			Help: "close this PR (y confirms; it can be reopened)"},
 		{Key: "c", Label: "checks", Row: true, Show: row,
 			Help: "CI checks popup: x closes; re-run: enter job, f failed, r all; open: o job page, O workflow run"},
-		{Key: "d", Label: "handled", Row: true, Show: row, LabelFor: func(s prRowState) string {
+		{Key: "d", Label: "handled", Row: true, Show: row, Run: prRunHandled, LabelFor: func(s prRowState) string {
 			if s.Handled {
 				return "unhandle"
 			}
 			return "handled"
 		}, Help: "mark this PR handled at its latest activity, hidden behind h until something new happens; d again clears it"},
-		{Key: "H", Label: "hide", Row: true, Show: row, LabelFor: func(s prRowState) string {
+		{Key: "H", Label: "hide", Row: true, Show: row, Run: prRunHide, LabelFor: func(s prRowState) string {
 			if s.Hidden {
 				return "unhide"
 			}

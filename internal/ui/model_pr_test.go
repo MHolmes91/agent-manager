@@ -392,6 +392,8 @@ func (r *prStubReader) Update(context.Context, string) (github.Result, error) {
 }
 func (r *prStubReader) Spent(time.Duration) int { return 0 }
 
+func (r *prStubReader) OpenInBrowser(context.Context, string, int) error { return nil }
+
 func (r *prStubReader) counts() (fetches, updates int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

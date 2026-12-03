@@ -14,6 +14,16 @@ import (
 // must leave the real rail exactly as it was.
 var prDesignedKeys = map[string]bool{
 	"esc": true, "P": true, "?": true, "s": true, "M": true, "q": true, "ctrl+c": true, "ctrl+]": true,
+	"o": true, "l": true, "u": true, "d": true, "H": true,
+}
+
+// prDesigned is a designed key, or a typed run that presses one: the root
+// presses each rune of a run in turn.
+func prDesigned(msg tea.KeyMsg) bool {
+	if msg.Type == tea.KeyRunes && len(msg.Runes) > 1 && !msg.Paste {
+		return slices.ContainsFunc(msg.Runes, func(r rune) bool { return prDesignedKeys[string(r)] })
+	}
+	return prDesignedKeys[keybind.Normalize(msg.String())]
 }
 
 // prSweepKeys is every key type Bubble Tea names and every printable ASCII
@@ -104,7 +114,7 @@ func TestPRViewSwallowsEveryUnmappedKey(t *testing.T) {
 			t.Errorf("%q (alt %t) reached the real rail:\nbefore %+v\nafter  %+v", name, msg.Alt, before, after)
 			continue
 		}
-		if prDesignedKeys[name] {
+		if prDesigned(msg) {
 			continue
 		}
 		if !reflect.DeepEqual(after, before) || cmd != nil || !m.prActive() {

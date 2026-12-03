@@ -185,3 +185,47 @@ func matchHead(pr domain.PR, heads []Head, byID map[string]Session) (Session, bo
 	}
 	return byID[id], true
 }
+
+// ShortRefs names PR keys as seen from repo: #n in repo itself, <name>#n without the owner in
+// another, joined by commas; repo's own PRs come first, then by repo and number.
+func ShortRefs(keys []string, repo string) string {
+	type ref struct {
+		repo string
+		n    int
+		key  string
+	}
+	refs := make([]ref, 0, len(keys))
+	for _, k := range keys {
+		r := ref{key: k}
+		if i := strings.LastIndex(k, "#"); i >= 0 {
+			r.repo = k[:i]
+			r.n, _ = strconv.Atoi(k[i+1:])
+		}
+		refs = append(refs, r)
+	}
+	slices.SortFunc(refs, func(a, b ref) int {
+		if (a.repo == repo) != (b.repo == repo) {
+			if a.repo == repo {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Or(cmp.Compare(a.repo, b.repo), cmp.Compare(a.n, b.n), cmp.Compare(a.key, b.key))
+	})
+	out := make([]string, 0, len(refs))
+	for _, r := range refs {
+		switch {
+		case r.repo == "":
+			out = append(out, r.key)
+		case r.repo == repo:
+			out = append(out, "#"+strconv.Itoa(r.n))
+		default:
+			name := r.repo
+			if i := strings.LastIndex(name, "/"); i >= 0 {
+				name = name[i+1:]
+			}
+			out = append(out, name+"#"+strconv.Itoa(r.n))
+		}
+	}
+	return strings.Join(out, ", ")
+}

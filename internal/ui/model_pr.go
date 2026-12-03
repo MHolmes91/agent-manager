@@ -55,6 +55,7 @@ type prState struct {
 	store        prLinkStore
 	pollerStore  prLinkStore
 	links        map[string]string
+	hidden       map[string]bool
 	resolved     map[string]link.Resolution
 	adopt        link.Adoptions
 	drop         link.Drops
@@ -102,6 +103,7 @@ type prConfigMsg struct {
 	store    prLinkStore
 	storeErr error
 	links    map[string]string
+	hidden   map[string]bool
 }
 
 const prFetchTimeout = 2 * time.Minute
@@ -203,7 +205,7 @@ func (m *Model) prConfigCmd(reload bool) tea.Cmd {
 		msg := prConfigMsg{gen: gen, seq: seq, cfg: cfg, err: err, reload: reload}
 		msg.store, msg.storeErr = open()
 		if msg.store != nil {
-			msg.links = msg.store.Links()
+			msg.links, msg.hidden = msg.store.Links(), msg.store.Hidden()
 		}
 		return msg
 	}
@@ -233,6 +235,9 @@ func (m *Model) routePRMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		return m, m.prHeadsArrived(msg), true
 	case prLinksMsg:
 		m.prLinksArrived(msg)
+		return m, nil, true
+	case prMarkMsg:
+		m.prMarked(msg)
 		return m, nil, true
 	case prDiffMsg:
 		return m, m.prDiffArrived(msg), true
@@ -266,7 +271,7 @@ func (m *Model) prConfigLoaded(msg prConfigMsg) tea.Cmd {
 
 func (m *Model) prApplyConfig(msg prConfigMsg) bool {
 	pr := &m.workspace.pr
-	pr.store, pr.links = msg.store, msg.links
+	pr.store, pr.links, pr.hidden = msg.store, msg.links, msg.hidden
 	if msg.storeErr != nil {
 		pr.stateWarn = list.OneLine(prFirstLine(msg.storeErr.Error()))
 	}

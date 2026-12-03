@@ -117,6 +117,28 @@ func StateName(state classify.State) string {
 
 func sessionIcon(s SessionState, emoji bool) string { return sessionGlyphs[s].pick(emoji) }
 
+// SessionIcon is the session's glyph as the rows draw it.
+func SessionIcon(s SessionState, emoji bool) string { return sessionIcon(s, emoji) }
+
+// SessionWord is prr's word for the session's state.
+func SessionWord(s SessionState) string {
+	switch s {
+	case SessionWorking:
+		return "working"
+	case SessionWaiting:
+		return "waiting on you"
+	case SessionIdle:
+		return "idle"
+	case SessionDead:
+		return "dead"
+	case SessionArchived:
+		return "archived"
+	case SessionNone:
+		return "none"
+	}
+	return "running"
+}
+
 func badge(b badgeKind, emoji bool) string { return badgeGlyphs[b].pick(emoji) }
 
 func stateColumnWidth(emoji bool) int {

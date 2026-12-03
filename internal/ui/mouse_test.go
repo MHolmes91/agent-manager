@@ -2133,6 +2133,7 @@ var mouseOpeners = map[string]func(t *testing.T, m *Model){
 		m.push(uidialogs.NewForkSurface(forkRoot{m, source}, source.Name, source.Group, 1))
 	},
 	"prHelpSurface": func(t *testing.T, m *Model) { m.handleKey(prToggleKey(m)); m.handleKey(runeKey("?")) },
+	"prLinkPicker":  prOpenLinkPickerForMouse,
 	"dialogs.LaunchHintSurface": func(t *testing.T, m *Model) {
 		m.openLaunchHint(uiinstall.Fix{Text: "tool is missing", Command: "true", Binary: "tool"})
 	},

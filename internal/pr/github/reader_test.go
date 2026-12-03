@@ -747,3 +747,39 @@ func TestReader_MissingAdditionsDeletionsAreZero(t *testing.T) {
 		}
 	}
 }
+
+func TestOpenInBrowserRunsGHPRViewWebWithArgvOnly(t *testing.T) {
+	f := &exec.Fake{Script: []exec.Result{{}}}
+	if err := github.NewReader(f).OpenInBrowser(context.Background(), "acme/web", 12); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"pr", "view", "12", "--repo", "acme/web", "--web"}
+	if len(f.Calls) != 1 || f.Calls[0].Name != "gh" || strings.Join(f.Calls[0].Args, " ") != strings.Join(want, " ") {
+		t.Fatalf("calls %+v", f.Calls)
+	}
+}
+
+func TestOpenInBrowserRefusesABadRepoOrNumberBeforeAnyCall(t *testing.T) {
+	for _, tc := range []struct {
+		repo string
+		n    int
+	}{
+		{"acme", 1}, {"acme/", 1}, {"/web", 1}, {"acme/web/x", 1}, {"-x/web", 1}, {"acme/web extra", 1},
+		{"acme/web\n", 1}, {"acme/web", 0}, {"acme/web", -3},
+	} {
+		f := &exec.Fake{}
+		if err := github.NewReader(f).OpenInBrowser(context.Background(), tc.repo, tc.n); err == nil {
+			t.Errorf("%q #%d: opened", tc.repo, tc.n)
+		}
+		if len(f.Calls) != 0 {
+			t.Errorf("%q #%d: ran %+v", tc.repo, tc.n, f.Calls)
+		}
+	}
+}
+
+func TestOpenInBrowserMapsGhErrors(t *testing.T) {
+	f := &exec.Fake{Script: []exec.Result{{Err: &exec.Error{Name: "gh", Err: osexec.ErrNotFound}}}}
+	if err := github.NewReader(f).OpenInBrowser(context.Background(), "acme/web", 12); !errors.Is(err, github.ErrNotInstalled) {
+		t.Fatalf("err = %v", err)
+	}
+}
