@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"github.com/YoanWai/agent-manager/internal/pr/classify"
@@ -9,6 +10,7 @@ import (
 	"github.com/YoanWai/agent-manager/internal/pr/github"
 	"github.com/YoanWai/agent-manager/internal/pr/refresh"
 	tea "github.com/charmbracelet/bubbletea"
+	osexec "os/exec"
 	"slices"
 	"strings"
 	"testing"
@@ -850,5 +852,52 @@ func TestPopupKeyIsListedInTheFooterOfAnyRow(t *testing.T) {
 	prGoTo(t, m, "1", 103)
 	if !strings.Contains(prFooterText(m), "c checks") {
 		t.Errorf("no c hint:\n%s", prFooterText(m))
+	}
+}
+
+func TestOpenerArgvPerPlatform(t *testing.T) {
+	const u = "https://github.com/acme/web/actions/runs/7"
+	for _, c := range []struct {
+		goos, browser string
+		want          [][]string
+	}{
+		{"darwin", "", [][]string{{"open", u}}},
+		{"darwin", "firefox", [][]string{{"open", u}}},
+		{"windows", "", [][]string{{"rundll32", "url.dll,FileProtocolHandler", u}}},
+		{"linux", "", [][]string{{"xdg-open", u}}},
+		{"linux", "firefox %s:lynx", [][]string{{"firefox", u}, {"lynx", u}, {"xdg-open", u}}},
+	} {
+		if got := prOpenerArgv(c.goos, c.browser, u); fmt.Sprint(got) != fmt.Sprint(c.want) {
+			t.Errorf("%s %q: argv %v, want %v", c.goos, c.browser, got, c.want)
+		}
+	}
+}
+
+func TestOpenURLTriesEachCandidateAndNeverBlamesGh(t *testing.T) {
+	const u = "https://github.com/acme/web"
+	notFound := &exec.Error{Name: "x", Err: osexec.ErrNotFound}
+	var calls []string
+	run := func(fail map[string]error) exec.Runner {
+		calls = nil
+		return &exec.Fake{Handler: func(name string, args []string) ([]byte, error) {
+			calls = append(calls, name+" "+strings.Join(args, " "))
+			return nil, fail[name]
+		}}
+	}
+	if err := prOpenURL(context.Background(), run(map[string]error{"lynx": notFound}), "linux", "lynx %s", u); err != nil || len(calls) != 2 || calls[1] != "xdg-open "+u {
+		t.Errorf("err %v calls %v, want lynx then xdg-open", err, calls)
+	}
+	err := prOpenURL(context.Background(), run(map[string]error{"xdg-open": notFound}), "linux", "", u)
+	if err == nil || err.Error() != "no browser opener found" || strings.Contains(err.Error(), "gh") {
+		t.Errorf("missing opener: %v", err)
+	}
+	err = prOpenURL(context.Background(), run(map[string]error{"rundll32": exec.Failure("denied\nmore")}), "windows", "", u)
+	if err == nil || err.Error() != "denied" || calls[0] != "rundll32 url.dll,FileProtocolHandler "+u {
+		t.Errorf("failing opener: %v %v", err, calls)
+	}
+	for _, bad := range []string{"http://x", "file:///etc/passwd", "-https://x", "https://x/\x1b"} {
+		if err := prOpenURL(context.Background(), run(nil), "linux", "", bad); !errors.Is(err, github.ErrNotHTTPS) || len(calls) != 0 {
+			t.Errorf("%q: err %v calls %v, want a refusal before any call", bad, err, calls)
+		}
 	}
 }

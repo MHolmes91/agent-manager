@@ -211,21 +211,7 @@ func TestChecksErrorsKeepStderrMapAndNeverCarryArgv(t *testing.T) {
 	}
 }
 
-func TestOpenURLRunsTheOpenerWithTheURLAsTheOnlyArgument(t *testing.T) {
-	f := &exec.Fake{Script: []exec.Result{{}}}
-	if err := github.OpenURL(context.Background(), f, "https://github.com/acme/web/actions/runs/7/job/9"); err != nil {
-		t.Fatal(err)
-	}
-	c := onlyCall(t, f)
-	if c.Name != "open" && c.Name != "xdg-open" {
-		t.Errorf("opener %q", c.Name)
-	}
-	if len(c.Args) != 1 || c.Args[0] != "https://github.com/acme/web/actions/runs/7/job/9" {
-		t.Errorf("args %q, want the URL alone", c.Args)
-	}
-}
-
-func TestOpenURLRefusesWhatIsNotAnHTTPSURLBeforeAnyCall(t *testing.T) {
+func TestOpenableURLRefusesWhatIsNotAnHTTPSURL(t *testing.T) {
 	for _, u := range []string{
 		"", "file:///etc/passwd", "javascript:alert(1)", "http://github.com/x", "ftp://github.com/x", "data:text/html,x",
 		"https:github.com/x", "https://", "https:///x", "//github.com/x", "-https://github.com/x", "--help", "-a https://x.test",
@@ -233,23 +219,11 @@ func TestOpenURLRefusesWhatIsNotAnHTTPSURLBeforeAnyCall(t *testing.T) {
 		"https://git hub.com/x", "https://github.com\\@evil/x", "https://" + strings.Repeat("a", 5000) + ".test/", " https://github.com/x", "HTTPS://github.com/x\t",
 		"https://%zz.test/x",
 	} {
-		f := &exec.Fake{}
-		if err := github.OpenURL(context.Background(), f, u); !errors.Is(err, github.ErrNotHTTPS) || len(f.Calls) != 0 {
-			t.Errorf("%q: err %v calls %d, want ErrNotHTTPS and no call", u, err, len(f.Calls))
-		}
 		if github.OpenableURL(u) {
 			t.Errorf("%q is openable", u)
 		}
 	}
 	if !github.OpenableURL("https://github.com/acme/web/actions/runs/7?pr=1#x") {
 		t.Error("a plain https URL is not openable")
-	}
-}
-
-func TestOpenURLFailureCarriesNoArgv(t *testing.T) {
-	f := &exec.Fake{Script: []exec.Result{{Err: &exec.Error{Name: "open", Args: []string{"https://github.com/x"}, Stderr: "no browser", Err: errors.New("exit status 1")}}}}
-	err := github.OpenURL(context.Background(), f, "https://github.com/x")
-	if err == nil || strings.Contains(err.Error(), "https://github.com/x") || !strings.Contains(err.Error(), "no browser") {
-		t.Errorf("err %v, want gh's stderr without the argv", err)
 	}
 }

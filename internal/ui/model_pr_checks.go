@@ -4,6 +4,9 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"os"
+	osexec "os/exec"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -12,9 +15,11 @@ import (
 	"github.com/YoanWai/agent-manager/internal/keybind"
 	"github.com/YoanWai/agent-manager/internal/pr/action"
 	"github.com/YoanWai/agent-manager/internal/pr/domain"
+	"github.com/YoanWai/agent-manager/internal/pr/exec"
 	"github.com/YoanWai/agent-manager/internal/pr/github"
 	"github.com/YoanWai/agent-manager/internal/pr/list"
 	uisurface "github.com/YoanWai/agent-manager/internal/ui/surface"
+	uiterminal "github.com/YoanWai/agent-manager/internal/ui/terminal"
 	tea "github.com/charmbracelet/bubbletea"
 )
 
@@ -655,6 +660,43 @@ func (s *prChecksSurface) openPage(run bool) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), prTrackTimeout)
 		defer cancel()
-		return prTrackedMsg{gen: gen, prefix: "open: ", err: github.OpenURL(ctx, runner, url)}
+		return prTrackedMsg{gen: gen, prefix: "open: ", err: prOpenURL(ctx, runner, runtime.GOOS, os.Getenv("BROWSER"), url)}
 	}
+}
+
+// prOpenerArgv is the commands that may open a page on goos, in the order they
+// are tried: the platform's opener, or $BROWSER's candidates and then xdg-open.
+func prOpenerArgv(goos, browser, url string) [][]string {
+	var out [][]string
+	for _, cmd := range uiterminal.BrowserCommands(goos, browser, url) {
+		out = append(out, cmd.Args)
+	}
+	return out
+}
+
+// prOpenURL opens an https page through the runner, never a shell, and tries
+// each candidate until one starts. Its errors name the opener, never gh.
+func prOpenURL(ctx context.Context, run exec.Runner, goos, browser, url string) error {
+	if !github.OpenableURL(url) {
+		return github.ErrNotHTTPS
+	}
+	var last error
+	missing := true
+	for _, argv := range prOpenerArgv(goos, browser, url) {
+		_, err := run.Run(ctx, argv[0], argv[1:]...)
+		if err == nil {
+			return nil
+		}
+		if !errors.Is(err, osexec.ErrNotFound) {
+			missing = false
+		}
+		last = err
+	}
+	if missing || last == nil {
+		return errors.New("no browser opener found")
+	}
+	if text := prFirstLine(exec.Stderr(last)); text != "" {
+		return errors.New(text)
+	}
+	return errors.New("the browser opener failed")
 }

@@ -7,12 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"runtime"
 	"strings"
 	"time"
 
 	"github.com/YoanWai/agent-manager/internal/pr/domain"
-	"github.com/YoanWai/agent-manager/internal/pr/exec"
 )
 
 //go:embed checks.graphql
@@ -176,13 +174,13 @@ func (c rawCheckDetail) detail() (domain.CheckDetail, bool) {
 	return domain.CheckDetail{}, false
 }
 
-// ErrNotHTTPS is OpenURL's refusal of a URL that is not an absolute https URL.
+// ErrNotHTTPS is the refusal of a URL that is not an absolute https URL.
 var ErrNotHTTPS = errors.New("not an https URL")
 
 // maxOpenURL bounds a URL handed to the opener.
 const maxOpenURL = 2048
 
-// OpenableURL reports whether OpenURL would open u: an https URL with a host and nothing that could
+// OpenableURL reports whether u may be handed to a browser opener: an https URL with a host and nothing that could
 // turn it into an option, a second argument or a control sequence for the opener.
 func OpenableURL(u string) bool {
 	if len(u) > maxOpenURL || !strings.HasPrefix(strings.ToLower(u), "https://") {
@@ -193,24 +191,4 @@ func OpenableURL(u string) bool {
 	}
 	p, err := url.Parse(u)
 	return err == nil && p.Scheme == "https" && p.Host != "" && p.Opaque == ""
-}
-
-func opener() string {
-	if runtime.GOOS == "darwin" {
-		return "open"
-	}
-	return "xdg-open"
-}
-
-// OpenURL opens an https page with the system opener, never through a shell. The URL begins with
-// https://, so the opener cannot read it as a flag, and it is the only argument.
-func OpenURL(ctx context.Context, run exec.Runner, u string) error {
-	if !OpenableURL(u) {
-		return ErrNotHTTPS
-	}
-	_, err := run.Run(ctx, opener(), u)
-	if err == nil {
-		return nil
-	}
-	return failText("", err)
 }
