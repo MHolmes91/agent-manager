@@ -10,9 +10,11 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/YoanWai/agent-manager/internal/pr/classify"
 	"github.com/YoanWai/agent-manager/internal/pr/domain"
+	"github.com/YoanWai/agent-manager/internal/pr/exec"
 	"github.com/YoanWai/agent-manager/internal/pr/link"
 	"github.com/YoanWai/agent-manager/internal/pr/list"
 	"github.com/YoanWai/agent-manager/internal/pr/prconfig"
@@ -315,5 +317,71 @@ func TestPRPollerReadsHandledMarksFromTheStore(t *testing.T) {
 	}
 	if got := handled(prTestPR(102, "")); got != (classify.Mark{}) {
 		t.Fatalf("mark %+v for an unmarked PR", got)
+	}
+}
+
+func prFixtureRunner(t *testing.T) *exec.Fake {
+	t.Helper()
+	read := func(name string) []byte {
+		b, err := os.ReadFile(filepath.Join("..", "pr", "github", "testdata", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	first, second := read("acme-web-open-1.json"), read("acme-web-open-2.json")
+	arg := func(args []string, key string) string {
+		for i, a := range args {
+			if (a == "-f" || a == "-F") && i+1 < len(args) && strings.HasPrefix(args[i+1], key+"=") {
+				return strings.TrimPrefix(args[i+1], key+"=")
+			}
+		}
+		return ""
+	}
+	return &exec.Fake{Handler: func(_ string, args []string) ([]byte, error) {
+		switch {
+		case arg(args, "q") == "":
+			return []byte(`{"data":{"node":{"commits":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}}}}`), nil
+		case arg(args, "after") != "":
+			return second, nil
+		}
+		return first, nil
+	}}
+}
+
+// The default builder, not a wrapper of it, is what must hand the store's
+// marks to the poller: dropping the option leaves every test of the seam green.
+func TestPRDefaultPollerClassifiesStoreMarksAsHandled(t *testing.T) {
+	old := prNewRunner
+	run := prFixtureRunner(t)
+	prNewRunner = func() exec.Runner { return run }
+	t.Cleanup(func() { prNewRunner = old })
+	cfg := prconfig.Config{Login: "me-login", RefreshMinutes: 1, Repos: []prconfig.Repo{{Name: "acme/web", Path: "/tmp/acme-web"}}}
+	poll := func(handled func(domain.PR) classify.Mark) refresh.Result {
+		res, err := prNewPoller(cfg, handled).Refresh(context.Background(), time.Now(), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	base := poll(nil)
+	if len(base.Others) < 2 {
+		t.Fatalf("fixture gave %d others", len(base.Others))
+	}
+	marked, other := base.Others[0].PR, base.Others[1].PR
+	if base.Others[0].State == classify.Handled || base.Others[1].State == classify.Handled {
+		t.Fatal("test setup: a PR is handled without a mark")
+	}
+	fake := &prFakeStore{handled: map[string]classify.Mark{list.RowKey(marked): {At: time.Now().AddDate(10, 0, 0)}}}
+	got := poll(prHandledFrom(fake))
+	state := map[string]classify.State{}
+	for _, it := range got.Others {
+		state[list.RowKey(it.PR)] = it.State
+	}
+	if state[list.RowKey(marked)] != classify.Handled {
+		t.Fatalf("the marked PR is %q, want handled", state[list.RowKey(marked)])
+	}
+	if state[list.RowKey(other)] == classify.Handled {
+		t.Fatal("a PR without a mark came back handled")
 	}
 }
