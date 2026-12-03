@@ -9,6 +9,7 @@ import (
 
 	"github.com/YoanWai/agent-manager/internal/pr/exec"
 	"github.com/YoanWai/agent-manager/internal/pr/prconfig"
+	"github.com/YoanWai/agent-manager/internal/pr/prdiff"
 )
 
 // failingRunner stands in for exec.OS in every internal/ui test, so a test
@@ -20,7 +21,19 @@ func (failingRunner) Run(_ context.Context, name string, args ...string) ([]byte
 	panic(fmt.Sprintf("internal/ui test reached the production runner: %s", strings.TrimSpace(name+" "+strings.Join(args, " "))))
 }
 
-func init() { prNewRunner = func() exec.Runner { return failingRunner{} } }
+// init also keeps the review's PR read off GitHub: a test that reaches it
+// without its own deps dies naming gh pr view.
+func init() {
+	prNewRunner = func() exec.Runner { return failingRunner{} }
+	real := prReviewDeps
+	prReviewDeps = func(configDir string) prdiff.Deps {
+		d := real(configDir)
+		d.Info = func(_ context.Context, _ string, number int) (prdiff.Info, error) {
+			panic(fmt.Sprintf("internal/ui test reached the production gh pr view %d", number))
+		}
+		return d
+	}
+}
 
 func TestTheGuardRunnerFailsAnUnscriptedCall(t *testing.T) {
 	defer func() {
@@ -45,4 +58,17 @@ func TestPRDefaultPollerReadsThroughPrNewRunner(t *testing.T) {
 	if len(fake.Calls) == 0 {
 		t.Fatal("the default poller did not read through prNewRunner")
 	}
+}
+
+func TestTheGuardReviewDepsNeverAskGitHub(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	// A cancelled context keeps the production gh from ever starting.
+	cancel()
+	defer func() {
+		if got := fmt.Sprint(recover()); !strings.Contains(got, "gh pr view") {
+			t.Fatalf("recovered %q, want a panic naming gh pr view", got)
+		}
+	}()
+	_, _ = prReviewDeps("").Info(ctx, t.TempDir(), 1)
+	t.Fatal("the guard review deps returned instead of panicking")
 }

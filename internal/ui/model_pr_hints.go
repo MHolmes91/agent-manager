@@ -128,7 +128,7 @@ func prKeySpecs() []prKeySpec {
 		{Key: "a", Label: "approve", Row: true, Write: true, Show: func(s prRowState) bool { return prOthers(s) && !s.Busy },
 			Run: prRunWriteKey("a"), Refuse: prWriteRefuse("a"), Help: "approve this PR (y confirms)"},
 		{Key: "C", Label: "request changes", Row: true, Write: true, Show: func(s prRowState) bool { return prOthers(s) && !s.Busy },
-			Run: prRunWriteKey("C"), Refuse: prWriteRefuse("C"), Help: "request changes on this PR with an editable message (y posts, e edits it once)"},
+			Run: prRunWriteKey("C"), Refuse: prWriteRefuse("C"), Help: "request changes on this PR with the configured message (y posts)"},
 		{Key: "R", Label: "re-request", Row: true, Write: true, Show: func(s prRowState) bool { return s.Row && s.View == list.Own && !s.Draft && !s.Busy },
 			Run: prRunWriteKey("R"), Refuse: prWriteRefuse("R"),
 			Help: "re-request review (b cycles humans, humans+bots, bots only; bots only means bots that already reviewed; y confirms)"},

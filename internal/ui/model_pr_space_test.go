@@ -440,10 +440,12 @@ func TestSendTextIsSanitised(t *testing.T) {
 	m.workspace.pr.others[0].PR.Title = "Fix \x1b[31mred\x1b[0m\x07 title\r\nsecond\x00line"
 	m.prSetData()
 	m.handleKey(prSpaceKey)
-	frame := ansi.Strip(preparedView(m))
-	for _, bad := range []string{"\x07", "\r", "aGk="} {
+	// The raw frame, since stripping it first would hide the very escapes
+	// the check is for.
+	frame := preparedView(m)
+	for _, bad := range []string{"\x1b]52", "\x07", "\r", "aGk="} {
 		if strings.Contains(frame, bad) {
-			t.Errorf("the card carries %q:\n%s", bad, frame)
+			t.Errorf("the card carries %q:\n%s", bad, ansi.Strip(frame))
 		}
 	}
 	m.handleKey(key("enter"))

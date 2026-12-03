@@ -303,7 +303,19 @@ func prTierPairs(tiers []legendSection) [][2]string {
 	return pairs
 }
 
+// prRefusingKeys are the keys that say a refusal where they do not work,
+// named one by one so a refusal given to any other key fails the parity test.
+var prRefusingKeys = map[string]bool{
+	"enter": true, "ctrl+r": true, "u": true, "h": true,
+	"a": true, "C": true, "R": true, "m": true, "f": true, "x": true,
+}
+
 func TestPRKeyHintParity(t *testing.T) {
+	for _, spec := range prSpecs() {
+		if !spec.Typing && (spec.Refuse != nil) != prRefusingKeys[spec.Key] {
+			t.Errorf("%s: refuses %t, allowed to refuse %t", spec.Key, spec.Refuse != nil, prRefusingKeys[spec.Key])
+		}
+	}
 	sweep := prSweepKeys()
 	for _, nc := range prHintMatrix() {
 		m := prHintModel(t, nc.c)
@@ -358,7 +370,7 @@ func TestPRKeyHintParity(t *testing.T) {
 				// Only a refusal may answer a key the state does not offer,
 				// and it may change nothing but the status line.
 				refusal := ""
-				if spec.Refuse != nil {
+				if spec.Refuse != nil && prRefusingKeys[spec.Key] {
 					refusal = spec.Refuse(state)
 				}
 				after.status = before.status

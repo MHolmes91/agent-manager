@@ -92,6 +92,18 @@ func TestRenderStripsControlCharactersFromTitle(t *testing.T) {
 	if got := Render("{url}", pr); strings.ContainsAny(got, "\x1b\x07") {
 		t.Fatalf("url kept control characters: %q", got)
 	}
+	pr.Repo = "ac\x1bme/w\neb\u202e"
+	if got := Render("{owner}|{repo}", pr); !strings.HasSuffix(got, "\n\nacme|web") {
+		t.Fatalf("owner and repo kept control characters: %q", got)
+	}
+}
+
+func TestRenderStripsFormatAndSeparatorCharacters(t *testing.T) {
+	pr := testPR()
+	pr.Title = "a\u202eb\u2066c\u200fd\u200be\u2028f\u2029g\ufeffh"
+	if got := Render("{title}", pr); !strings.HasSuffix(got, "\n\nabcdefgh") {
+		t.Fatalf("got %q", got)
+	}
 }
 
 func TestRenderDoesNotExpandPlaceholdersInValues(t *testing.T) {
