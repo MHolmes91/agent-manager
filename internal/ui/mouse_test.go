@@ -2154,6 +2154,7 @@ var mouseOpeners = map[string]func(t *testing.T, m *Model){
 		m.push(newFocusSurface(m))
 		m.push(uifocus.OpenSaved(focusSavedRoot{m}, 0, m.spawnStyles()))
 	},
+	"prConfirmSurface": func(t *testing.T, m *Model) { m.prOpenConfirm(prConfirm{Kind: ConfirmEnter, Text: "send to alpha"}) },
 	"review.Surface": func(t *testing.T, m *Model) {
 		m.base = baseReview
 		m.push(uireview.NewSurface(reviewRoot{m}, []uireview.PickerRow{{Label: "main"}}, "branch", uireview.PickRepo, "", uireview.PickerSource{}, "", uireview.RenderContext{}, ""))

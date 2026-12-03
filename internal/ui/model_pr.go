@@ -79,6 +79,12 @@ type prState struct {
 	// lateError is a tracked action's error that answered while the view
 	// was off; the next visit says it.
 	lateError string
+	// awaitingSend are the prompts that wait for a session to be ready,
+	// by session. sending is set while sendChain's tick chain is live;
+	// leaving the view abandons them and lapses the chain.
+	awaitingSend map[string]*prAwait
+	sending      bool
+	sendChain    uint64
 	// refKey names the keys and layout refs was built for, so the footer
 	// reference is built again only when a binding or the table changes.
 	refKey string
@@ -148,6 +154,7 @@ func (m *Model) prEnter() tea.Cmd {
 }
 
 func (m *Model) prLeave() {
+	m.prAbandonSends("left the PR view")
 	m.workspace.pr.on = false
 	m.workspace.pr.gen++
 	m.workspace.pr.ticking = false
@@ -245,6 +252,8 @@ func (m *Model) routePRMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		return m, nil, true
 	case prDiffMsg:
 		return m, m.prDiffArrived(msg), true
+	case prSendTickMsg:
+		return m, m.prSendTicked(msg), true
 	case prTickMsg:
 		if msg.gen != pr.gen || !pr.on {
 			return m, nil, true

@@ -66,6 +66,9 @@ type prRowState struct {
 	Handled    bool
 	Hidden     bool
 	ReadOnly   bool
+	// Running is whether the linked session's agent is alive, which tells
+	// an archived session that needs a revive from one that does not.
+	Running bool
 
 	ShowHidden bool
 	// Searching is a query being typed; Query is the one applied or typed.
@@ -82,8 +85,11 @@ type prRowState struct {
 }
 
 // prSpecs is the table every reader takes, so a test can read it as it will
-// be once later keys have landed.
-var prSpecs = prKeySpecs
+// be once later keys have landed. It is set in init because a key that
+// queues a lifecycle run reaches the footer, which reads the table.
+var prSpecs func() []prKeySpec
+
+func init() { prSpecs = prKeySpecs }
 
 func (s prKeySpec) label(st prRowState) string {
 	if s.LabelFor != nil {
@@ -106,9 +112,10 @@ func prKeySpecs() []prKeySpec {
 	}
 	specs := []prKeySpec{
 		{Key: "enter", Label: "focus", Row: true, Actions: []string{keybind.Open, keybind.Attach}, Also: []string{"enter", "right"},
-			Show: linked, Run: prRunOpen, Refuse: prNoCheckout, Help: "focus the session that has this PR checked out"},
-		{Key: "space", Label: "send", Row: true, Also: []string{"space"}, Show: row, LabelFor: prSpaceLabel,
-			Help: "send the state prompt (enter sends, e edits once in your editor, esc cancels)"},
+			Show: linked, Run: prRunOpen, LabelFor: prEnterLabel, Refuse: prNoSessionRefuse,
+			Help: "focus the session linked to this PR (attach when it is archived)"},
+		{Key: "space", Label: "send", Row: true, Also: []string{"space"}, Show: linked, Run: prRunSpace, LabelFor: prSpaceLabel,
+			Help: "send this PR's prompt to its session, reviving or restoring it first when needed (enter sends, esc cancels)"},
 		{Key: "ctrl+r", Label: "review", Row: true, Actions: []string{keybind.Review}, Also: []string{"ctrl+r"},
 			Show: linked, Run: prRunReview, Refuse: prNoCheckout, Help: "review this PR's diff in the session that has it checked out"},
 		{Key: "o", Label: "open", Row: true, Show: row, Run: prRunBrowser, Help: "open in browser"},
@@ -190,6 +197,22 @@ func prNoCheckout(s prRowState) string {
 	return "no session has " + list.OneLine(s.Item.PR.Repo) + "#" + n + " checked out; run gh pr checkout " + n + " in a session"
 }
 
+// prNoSessionRefuse is what enter says on a row with no session.
+func prNoSessionRefuse(s prRowState) string {
+	if !s.Row {
+		return ""
+	}
+	return prNoSession
+}
+
+// prEnterLabel names what enter does with the row's session.
+func prEnterLabel(s prRowState) string {
+	if s.Session == list.SessionArchived {
+		return "attach"
+	}
+	return "focus"
+}
+
 func prOthers(s prRowState) bool { return s.Row && s.View == list.Others }
 
 // prSpaceLabel names the steps space takes for the row, as prr's footer does.
@@ -200,6 +223,9 @@ func prSpaceLabel(s prRowState) string {
 	case list.SessionDead:
 		return "revive+send"
 	case list.SessionArchived:
+		if s.Running {
+			return "restore+send"
+		}
 		return "restore+revive+send"
 	}
 	return "send"
@@ -242,6 +268,7 @@ func (m *Model) prRowState() prRowState {
 		return s
 	}
 	s.Row, s.Item, s.Session, s.HasSession = true, item, sess, sess != list.SessionNone
+	s.Running = m.workspace.pr.resolved[list.RowKey(item.PR)].Running
 	s.Draft, s.Open = item.PR.IsDraft, item.PR.State == "OPEN"
 	s.Handled, s.Hidden = item.State == classify.Handled, l.SelectedHidden()
 	return s
@@ -343,11 +370,14 @@ const prRefConcealed = 999
 func (m *Model) prRefStates() (rows []prRowState, screens [][]prRowState) {
 	for _, view := range []list.View{list.Others, list.Own} {
 		for _, sess := range []list.SessionState{list.SessionNone, list.SessionLive, list.SessionDead, list.SessionArchived} {
-			for bits := range 1 << 6 {
+			for bits := range 1 << 7 {
 				bit := func(i int) bool { return bits&(1<<i) != 0 }
+				if bit(6) && sess != list.SessionArchived {
+					continue
+				}
 				rows = append(rows, prRowState{
 					View: view, Row: true, Session: sess, HasSession: sess != list.SessionNone,
-					Draft: bit(0), Open: bit(1), Rerunnable: bit(2), Handled: bit(3), Hidden: bit(4), ReadOnly: bit(5),
+					Draft: bit(0), Open: bit(1), Rerunnable: bit(2), Handled: bit(3), Hidden: bit(4), ReadOnly: bit(5), Running: bit(6),
 				})
 			}
 		}

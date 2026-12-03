@@ -430,10 +430,14 @@ func prSpecOfPair(m *Model, specs []prKeySpec, s prRowState, pair [2]string) (pr
 }
 
 // prAllLanded is the table as it reads once every task has given each key
-// its action, so the footer rules are tested before the actions land.
+// its action, so the footer rules are tested before the actions land. space
+// then also starts a session on a row that has none.
 func prAllLanded(specs []prKeySpec) []prKeySpec {
 	out := slices.Clone(specs)
 	for i := range out {
+		if out[i].Key == "space" {
+			out[i].Show = func(s prRowState) bool { return s.Row }
+		}
 		if out[i].Run == nil {
 			out[i].Run = func(*Model, prRowState) (tea.Cmd, bool) { return nil, true }
 		}
@@ -477,11 +481,11 @@ func TestFooterRowKeysFollowPrrRules(t *testing.T) {
 		{"others, read_only", landed, row(func(s *prRowState) { s.ReadOnly = true }),
 			"space start  o open  l link  c checks  d handled  H hide"},
 		{"archived session", landed, row(func(s *prRowState) { s.Session, s.HasSession = list.SessionArchived, true }),
-			"↵ focus  space restore+revive+send  ctrl+r review  o open  l link  u unlink  a approve  C request changes  m merge  x close  c checks  d handled  H hide"},
+			"↵ attach  space restore+revive+send  ctrl+r review  o open  l link  u unlink  a approve  C request changes  m merge  x close  c checks  d handled  H hide"},
 		{"today, no session", prKeySpecs(), row(func(*prRowState) {}), "o open  l link  d handled  H hide"},
 		{"today, idle session, handled, hidden", prKeySpecs(), row(func(s *prRowState) {
 			s.Session, s.HasSession, s.Handled, s.Hidden = list.SessionIdle, true, true, true
-		}), "↵ focus  ctrl+r review  o open  l link  u unlink  d unhandle  H unhide"},
+		}), "↵ focus  space send  ctrl+r review  o open  l link  u unlink  d unhandle  H unhide"},
 	} {
 		if got := prFooterString(m.prTiersFor(tc.specs, tc.state)[0]); got != tc.footer {
 			t.Errorf("%s:\n got %q\nwant %q", tc.name, got, tc.footer)
@@ -729,7 +733,7 @@ func TestPRUnavailableKeysRefuseOrDoNothing(t *testing.T) {
 		t.Fatal("enter without a session returned work")
 	}
 	after := prObserve(m)
-	want := "no session has acme/web#301 checked out; run gh pr checkout 301 in a session"
+	want := "no session: space starts one"
 	if after.status != want {
 		t.Fatalf("enter without a session says %q, want %q", after.status, want)
 	}

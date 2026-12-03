@@ -12,6 +12,7 @@ import (
 	"github.com/YoanWai/agent-manager/internal/pr/list"
 	"github.com/YoanWai/agent-manager/internal/pr/prdiff"
 	"github.com/YoanWai/agent-manager/internal/sessioncmd"
+	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/store"
 	tea "github.com/charmbracelet/bubbletea"
 )
@@ -112,18 +113,32 @@ func (m *Model) prSelectedSession() (store.Session, domain.PR, bool) {
 	return sess, item.PR, ok
 }
 
-// prOpen leaves the view before it moves the real rail, because focus entry
-// re-checks the rail's selection and the list being clear.
+// prOpen is enter: it leaves the view before it moves the real rail, because
+// focus entry re-checks the rail's selection and the list being clear. An
+// archived session is attached, as the session list does, and a dead one is
+// focused with the hint that space brings it back.
 func (m *Model) prOpen() tea.Cmd {
-	sess, _, ok := m.prSelectedSession()
+	item, _, ok := m.workspace.pr.list.Selected()
 	if !ok {
 		return nil
 	}
+	sess, ok := m.sessionByID(m.workspace.pr.resolved[list.RowKey(item.PR)].SessionID)
+	if !ok {
+		m.prSay(prNoSession)
+		return nil
+	}
 	m.prLeave()
+	if sess.Archived {
+		m.clearErr()
+		return m.attachCmd(sess.ID)
+	}
 	if !m.prShow(sess) {
 		return m.prShowFailed(sess)
 	}
 	_, cmd := m.focusSelected()
+	if sess.Status == status.Dead {
+		m.reportWarn(prDeadFocus)
+	}
 	return cmd
 }
 

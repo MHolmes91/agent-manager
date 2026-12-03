@@ -21,6 +21,7 @@ import (
 	"github.com/YoanWai/agent-manager/internal/tmux"
 	focusruntime "github.com/YoanWai/agent-manager/internal/ui/focus/runtime"
 	"github.com/YoanWai/agent-manager/internal/ui/presentation"
+	uilifecycle "github.com/YoanWai/agent-manager/internal/ui/session/lifecycle"
 	tea "github.com/charmbracelet/bubbletea"
 )
 
@@ -139,27 +140,26 @@ func TestPROpenThatCannotShowTheSessionStaysInPRMode(t *testing.T) {
 	}
 }
 
-func TestPROpenWithoutASessionShowsTheCheckoutHint(t *testing.T) {
+func TestPROpenWithoutASessionSaysSpaceStartsOne(t *testing.T) {
 	m := prModel(t)
 	before := realRailOf(m)
 	if _, cmd := m.handleKey(key("enter")); cmd != nil {
 		t.Fatal("enter without a session started work")
 	}
-	want := "no session has acme/web#101 checked out; run gh pr checkout 101 in a session"
-	if got := m.workspace.pr.list.Status(); got != want {
-		t.Fatalf("status %q, want %q", got, want)
+	if got := m.workspace.pr.list.Status(); got != "no session: space starts one" {
+		t.Fatalf("status %q", got)
 	}
-	if !m.prActive() || !reflect.DeepEqual(realRailOf(m), before) {
-		t.Fatal("enter without a session left the PR view or moved the rail")
+	if !m.prActive() || !reflect.DeepEqual(realRailOf(m), before) || m.errBar.text != "" {
+		t.Fatalf("enter without a session left the PR view, moved the rail or raised %q", m.errBar.text)
 	}
 }
 
-func TestPROpenSkipsASessionArchivedAfterTheScan(t *testing.T) {
+func TestPROpenAttachesASessionArchivedAfterTheScan(t *testing.T) {
 	m := prLinkedModel(t)
 	m.workspace.sessions[prSessionIndex(t, m, prLinkedID)].Archived = true
-	m.handleKey(key("enter"))
-	if !m.prActive() || !strings.HasPrefix(m.errBar.text, "no session has acme/web#101 checked out") {
-		t.Fatalf("an archived match: active %t, notice %q", m.prActive(), m.errBar.text)
+	_, cmd := m.handleKey(key("enter"))
+	if m.workspace.pr.on || cmd == nil || !prHasEffect[uilifecycle.AttachRequest](m) {
+		t.Fatalf("an archived match: PR view %t, attach queued %t", m.workspace.pr.on, prHasEffect[uilifecycle.AttachRequest](m))
 	}
 }
 

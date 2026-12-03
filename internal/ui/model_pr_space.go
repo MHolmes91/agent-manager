@@ -1,0 +1,306 @@
+package ui
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/YoanWai/agent-manager/internal/pr/action"
+	"github.com/YoanWai/agent-manager/internal/pr/classify"
+	"github.com/YoanWai/agent-manager/internal/pr/link"
+	"github.com/YoanWai/agent-manager/internal/pr/list"
+	"github.com/YoanWai/agent-manager/internal/status"
+	"github.com/YoanWai/agent-manager/internal/store"
+	uiquicksend "github.com/YoanWai/agent-manager/internal/ui/quick/send"
+	uilifecycle "github.com/YoanWai/agent-manager/internal/ui/session/lifecycle"
+	tea "github.com/charmbracelet/bubbletea"
+)
+
+const (
+	prNoSession      = "no session: space starts one"
+	prDeadFocus      = "dead: space revives and sends"
+	prWaitingRefused = "waiting for input: answer it first"
+	prSendEvery      = time.Second
+	prSendTicks      = 90
+)
+
+// prPhase is what a prompt waits for before it moves on.
+type prPhase int
+
+const (
+	prPhaseRestore prPhase = iota
+	prPhaseRevive
+	prPhaseRest
+	prPhaseSent
+)
+
+// prAwait is a prompt for a session that is not ready for it yet. steps are
+// the plan's steps after the one in flight; left counts the ticks it may
+// still wait.
+type prAwait struct {
+	name, prompt string
+	phase        prPhase
+	steps        []action.Step
+	left         int
+}
+
+// prSendTickMsg carries the visit and the chain it belongs to, so a tick of
+// an abandoned chain never runs beside the one that replaced it.
+type prSendTickMsg struct{ gen, chain uint64 }
+
+// prSpacePlan is the prompt for the row and the plan that delivers it to the
+// session res names. The prompt is checked in its final form, as the plan
+// delivers it.
+func (m *Model) prSpacePlan(item classify.Item, mine bool, res link.Resolution) (action.Plan, string, error) {
+	pr := &m.workspace.pr
+	prompt, err := action.Prompt(pr.cfg, item.PR, item, mine)
+	if err != nil {
+		return action.Plan{}, "", err
+	}
+	plan := action.PlanFor(res, link.Tag(item.PR), "", prompt)
+	forSend := !slices.ContainsFunc(plan.Steps, func(s action.Step) bool { return s.Kind == action.Spawn })
+	if err := action.ValidatePrompt(prompt, forSend); err != nil {
+		return action.Plan{}, "", fmt.Errorf("prompt for %s: %w", item.PR.Repo, err)
+	}
+	return plan, prompt, nil
+}
+
+func prSessionName(s store.Session) string {
+	if s.Name != "" {
+		return list.OneLine(s.Name)
+	}
+	return list.OneLine(s.ID)
+}
+
+func prAtRest(s store.Session) bool { return s.Status == status.Idle || s.Status == status.Finished }
+
+// prRunSpace is space on a row that has a session: it asks, and enter
+// delivers the prompt, bringing the session back first when it needs it.
+func prRunSpace(m *Model, s prRowState) (tea.Cmd, bool) {
+	pr := &m.workspace.pr
+	res := pr.resolved[list.RowKey(s.Item.PR)]
+	sess, ok := m.sessionByID(res.SessionID)
+	if !ok {
+		m.prSay(prNoSession)
+		return nil, true
+	}
+	plan, prompt, err := m.prSpacePlan(s.Item, s.View == list.Own, res)
+	if err != nil {
+		m.prSay(prSpaceError(err))
+		return nil, true
+	}
+	if len(plan.Steps) == 1 && sess.Status == status.Waiting {
+		m.prSay(prWaitingRefused)
+		return nil, true
+	}
+	gen := pr.gen
+	return m.prOpenConfirm(prConfirm{
+		Kind: ConfirmEnter, Text: plan.Confirm, Preview: strings.Split(prompt, "\n"),
+		Run: func() tea.Cmd { return m.prRunPlan(gen, plan, prompt) },
+	}), true
+}
+
+func prSpaceError(err error) string {
+	if err == action.ErrNothingToSend {
+		return err.Error()
+	}
+	return prFirstLine(err.Error())
+}
+
+// prRunPlan runs the plan's first step now and leaves the rest to the tick
+// chain, which moves on as each step finishes and sends once, at rest.
+func (m *Model) prRunPlan(gen uint64, plan action.Plan, prompt string) tea.Cmd {
+	pr := &m.workspace.pr
+	if gen != pr.gen || !pr.on || len(plan.Steps) == 0 {
+		m.reportWarn("the PR view changed: nothing was sent")
+		return nil
+	}
+	first := plan.Steps[0]
+	sess, ok := m.sessionByID(first.SessionID)
+	if !ok {
+		m.prSay(prNoSession)
+		return nil
+	}
+	name := prSessionName(sess)
+	if _, waiting := pr.awaitingSend[sess.ID]; waiting {
+		m.prSay("already sending to " + name)
+		return nil
+	}
+	e := &prAwait{name: name, prompt: prompt, steps: plan.Steps[1:], left: prSendTicks}
+	switch first.Kind {
+	case action.Send:
+		if sess.Status == status.Waiting {
+			m.prSay(prWaitingRefused)
+			return nil
+		}
+		return m.prDeliver(sess, e)
+	case action.Revive:
+		e.phase = prPhaseRevive
+		m.prSay("reviving " + name + "...")
+		cmd := m.queueLifecycle(uilifecycle.Target{Action: uilifecycle.Revive, Sessions: []store.Session{sess}}, true, "")
+		return tea.Batch(cmd, m.nextEffectCmd(), m.prAwaitSend(sess.ID, e))
+	case action.Restore:
+		e.phase = prPhaseRestore
+		m.prSay("restoring " + name + "...")
+		cmd := m.queueLifecycle(uilifecycle.Target{Action: uilifecycle.Restore, Sessions: []store.Session{sess}}, false, "")
+		return tea.Batch(cmd, m.nextEffectCmd(), m.prAwaitSend(sess.ID, e))
+	}
+	return nil
+}
+
+// prDeliver queues the one send of the prompt for a session that can take it
+// now.
+func (m *Model) prDeliver(sess store.Session, e *prAwait) tea.Cmd {
+	return tea.Batch(m.prQueueSend(sess, e), m.prAwaitSend(sess.ID, e))
+}
+
+// prQueueSend hands the prompt to the lane. The entry stays until the row
+// shows the prompt, which is when it is said to be sent.
+func (m *Model) prQueueSend(sess store.Session, e *prAwait) tea.Cmd {
+	e.phase = prPhaseSent
+	m.enqueueEffect(uiquicksend.SendRequest{Session: sess, Text: e.prompt}, 0, false)
+	m.prSendSay("sending to "+e.name+"...", false)
+	return m.nextEffectCmd()
+}
+
+// prAwaitSend records the entry and starts the chain when none is running.
+func (m *Model) prAwaitSend(id string, e *prAwait) tea.Cmd {
+	pr := &m.workspace.pr
+	if pr.awaitingSend == nil {
+		pr.awaitingSend = map[string]*prAwait{}
+	}
+	pr.awaitingSend[id] = e
+	if pr.sending {
+		return nil
+	}
+	pr.sending = true
+	pr.sendChain++
+	return m.prSendTickCmd()
+}
+
+func (m *Model) prSendTickCmd() tea.Cmd {
+	gen, chain := m.workspace.pr.gen, m.workspace.pr.sendChain
+	return prTick(prSendEvery, func(time.Time) tea.Msg { return prSendTickMsg{gen: gen, chain: chain} })
+}
+
+// prSendSay shows a step of a send on the list while it is showing, and on
+// the status bar when a session covers it or the text is a warning.
+func (m *Model) prSendSay(text string, warn bool) {
+	switch {
+	case warn:
+		m.reportWarn(list.OneLine(text))
+	case m.prActive():
+		m.prSay(text)
+	default:
+		m.reportDone(list.OneLine(text))
+	}
+}
+
+func (m *Model) prSendTicked(msg prSendTickMsg) tea.Cmd {
+	pr := &m.workspace.pr
+	if msg.gen != pr.gen || msg.chain != pr.sendChain || !pr.on || !pr.sending {
+		return nil
+	}
+	if m.effects.Quitting {
+		m.prAbandonSends("quitting")
+		return nil
+	}
+	ids := make([]string, 0, len(pr.awaitingSend))
+	for id := range pr.awaitingSend {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	var cmds []tea.Cmd
+	for _, id := range ids {
+		cmds = append(cmds, m.prAdvanceSend(id, pr.awaitingSend[id]))
+	}
+	if len(pr.awaitingSend) == 0 {
+		pr.sending = false
+		return tea.Batch(cmds...)
+	}
+	return tea.Batch(append(cmds, m.prSendTickCmd())...)
+}
+
+// prAdvanceSend moves one prompt on when what it waits for has happened,
+// and gives it up when the session is gone or the time is spent.
+func (m *Model) prAdvanceSend(id string, e *prAwait) tea.Cmd {
+	pr := &m.workspace.pr
+	sess, ok := m.sessionByID(id)
+	if !ok {
+		delete(pr.awaitingSend, id)
+		m.prSendSay("not sent to "+e.name+": the session is gone", true)
+		return nil
+	}
+	if e.left--; e.left < 0 {
+		delete(pr.awaitingSend, id)
+		if e.phase == prPhaseSent {
+			m.prSendSay("could not confirm that "+e.name+" got the prompt", true)
+		} else {
+			m.prSendSay("gave up waiting for "+e.name+": the prompt was not sent", true)
+		}
+		return nil
+	}
+	pending := m.ledger.lifecycle.Pending[id] != ""
+	switch e.phase {
+	case prPhaseSent:
+		if sess.LastPrompt == e.prompt {
+			delete(pr.awaitingSend, id)
+			m.prSendSay("sent to "+e.name, false)
+		}
+	case prPhaseRestore:
+		if pending || sess.Archived {
+			return nil
+		}
+		return m.prNextStep(sess, e)
+	case prPhaseRevive:
+		if pending || sess.Status == status.Dead {
+			return nil
+		}
+		return m.prNextStep(sess, e)
+	case prPhaseRest:
+		if !pending && prAtRest(sess) {
+			return m.prQueueSend(sess, e)
+		}
+	}
+	return nil
+}
+
+// prNextStep starts the plan's next step for a session whose last one has
+// finished. A revive is skipped when the restore already brought the agent
+// back.
+func (m *Model) prNextStep(sess store.Session, e *prAwait) tea.Cmd {
+	if len(e.steps) > 0 && e.steps[0].Kind == action.Revive {
+		e.steps = e.steps[1:]
+		if sess.Status == status.Dead {
+			e.phase = prPhaseRevive
+			m.prSendSay("reviving "+e.name+"...", false)
+			cmd := m.queueLifecycle(uilifecycle.Target{Action: uilifecycle.Revive, Sessions: []store.Session{sess}}, false, "")
+			return tea.Batch(cmd, m.nextEffectCmd())
+		}
+	}
+	e.phase = prPhaseRest
+	if prAtRest(sess) {
+		return m.prQueueSend(sess, e)
+	}
+	return nil
+}
+
+// prAbandonSends drops every prompt still waiting and says so, so leaving
+// the view or quitting never sends one later. A prompt already handed to the
+// lane is past recall and is not mentioned.
+func (m *Model) prAbandonSends(reason string) {
+	pr := &m.workspace.pr
+	ids := make([]string, 0, len(pr.awaitingSend))
+	for id := range pr.awaitingSend {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	for _, id := range ids {
+		if e := pr.awaitingSend[id]; e.phase != prPhaseSent {
+			m.reportWarn(list.OneLine("not sent to " + e.name + ": " + reason))
+		}
+	}
+	pr.awaitingSend, pr.sending = nil, false
+	pr.sendChain++
+}
