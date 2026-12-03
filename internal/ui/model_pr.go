@@ -9,6 +9,7 @@ import (
 
 	"github.com/YoanWai/agent-manager/internal/keybind"
 	"github.com/YoanWai/agent-manager/internal/pr/classify"
+	"github.com/YoanWai/agent-manager/internal/pr/domain"
 	"github.com/YoanWai/agent-manager/internal/pr/exec"
 	"github.com/YoanWai/agent-manager/internal/pr/github"
 	"github.com/YoanWai/agent-manager/internal/pr/link"
@@ -48,6 +49,21 @@ type prState struct {
 	// heads are the checkouts of the last scan, matched against every
 	// fetch so a link survives until the next scan answers.
 	heads []link.Head
+	// store holds the links and handled marks, links is the last snapshot of
+	// its links, and resolved, adopt and drop are the last resolution of the
+	// rows against them. seen are the sessions that resolution used.
+	store        prLinkStore
+	pollerStore  prLinkStore
+	links        map[string]string
+	resolved     map[string]link.Resolution
+	adopt        link.Adoptions
+	drop         link.Drops
+	seen         []link.Session
+	resolvedOnce bool
+	// writing is what a link write in flight carries, so the next resolve
+	// does not send it again.
+	writing   map[string]string
+	stateWarn string
 	// reviewing is the generation whose diff review is still running, so a
 	// second press does not race the first to the review screen.
 	reviewing uint64
@@ -81,6 +97,11 @@ type prConfigMsg struct {
 	cfg      prconfig.Config
 	err      error
 	reload   bool
+	// store is nil when the state could not be opened at all; storeErr with a
+	// store means a file was moved aside and started empty.
+	store    prLinkStore
+	storeErr error
+	links    map[string]string
 }
 
 const prFetchTimeout = 2 * time.Minute
@@ -90,9 +111,9 @@ var (
 	prConfigPath = prconfig.DefaultPath
 	prTick       = tea.Tick
 	prNewRunner  = func() exec.Runner { return exec.OS{} }
-	prNewPoller  = func(cfg prconfig.Config) *refresh.Poller {
+	prNewPoller  = func(cfg prconfig.Config, handled func(domain.PR) classify.Mark) *refresh.Poller {
 		run := prNewRunner()
-		return refresh.NewPoller(github.NewReader(run), run, cfg)
+		return refresh.NewPoller(github.NewReader(run), run, cfg, refresh.WithHandled(handled))
 	}
 )
 
@@ -114,6 +135,7 @@ func (m *Model) prEnter() tea.Cmd {
 	m.workspace.pr.on = true
 	m.workspace.pr.gen++
 	m.workspace.pr.ticking = false
+	m.workspace.pr.stateWarn = ""
 	m.workspace.pr.savedFrame = m.layout.displayedRail
 	m.prStatusReset()
 	m.prSayLateError()
@@ -175,10 +197,15 @@ func (m *Model) prKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 func (m *Model) prConfigCmd(reload bool) tea.Cmd {
 	pr := &m.workspace.pr
 	pr.cfgSeq++
-	gen, seq, path := pr.gen, pr.cfgSeq, prConfigPath
+	gen, seq, path, open := pr.gen, pr.cfgSeq, prConfigPath, m.prStateOpener()
 	return func() tea.Msg {
 		cfg, err := prconfig.Load(path())
-		return prConfigMsg{gen: gen, seq: seq, cfg: cfg, err: err, reload: reload}
+		msg := prConfigMsg{gen: gen, seq: seq, cfg: cfg, err: err, reload: reload}
+		msg.store, msg.storeErr = open()
+		if msg.store != nil {
+			msg.links = msg.store.Links()
+		}
+		return msg
 	}
 }
 
@@ -203,7 +230,9 @@ func (m *Model) routePRMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		}
 		return m, m.prFetched(msg), true
 	case prHeadsMsg:
-		m.prHeadsArrived(msg)
+		return m, m.prHeadsArrived(msg), true
+	case prLinksMsg:
+		m.prLinksArrived(msg)
 		return m, nil, true
 	case prDiffMsg:
 		return m, m.prDiffArrived(msg), true
@@ -237,6 +266,10 @@ func (m *Model) prConfigLoaded(msg prConfigMsg) tea.Cmd {
 
 func (m *Model) prApplyConfig(msg prConfigMsg) bool {
 	pr := &m.workspace.pr
+	pr.store, pr.links = msg.store, msg.links
+	if msg.storeErr != nil {
+		pr.stateWarn = list.OneLine(prFirstLine(msg.storeErr.Error()))
+	}
 	if msg.err != nil {
 		pr.poller, pr.cfg, pr.cfgFailed = nil, prconfig.Config{}, true
 		pr.others, pr.own = nil, nil
@@ -245,8 +278,8 @@ func (m *Model) prApplyConfig(msg prConfigMsg) bool {
 		return false
 	}
 	pr.cfgFailed = false
-	if pr.poller == nil || !reflect.DeepEqual(pr.cfg, msg.cfg) {
-		pr.poller, pr.cfg = prNewPoller(msg.cfg), msg.cfg
+	if pr.poller == nil || !reflect.DeepEqual(pr.cfg, msg.cfg) || pr.pollerStore != pr.store {
+		pr.poller, pr.cfg, pr.pollerStore = prNewPoller(msg.cfg, prHandledFrom(pr.store)), msg.cfg, pr.store
 	}
 	pr.list.SetOptions(m.prOptions())
 	return true
@@ -276,7 +309,7 @@ func (m *Model) prFetched(msg prFetchMsg) tea.Cmd {
 		pr.banner = list.Banner{Warnings: msg.res.Warnings}
 	}
 	m.prSetData()
-	return m.prHeadsCmd()
+	return tea.Batch(m.prHeadsCmd(), m.prLinkCmd())
 }
 
 // prMouse leaves the divider to the code that drags it and takes every

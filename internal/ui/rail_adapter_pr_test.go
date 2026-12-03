@@ -166,7 +166,8 @@ func TestPRViewDetailPaintsGitHubTextInert(t *testing.T) {
 	hostile.Requests = []domain.Request{{User: "rev\x1b]8;;https://bad\x07iewer"}, {TeamOrg: "acme", TeamSlug: "plat\rform"}}
 	m.handleMsg(prHeadsMsg{gen: m.workspace.pr.gen, heads: []link.Head{{SessionID: prLinkedID, Repo: "acme/web", SHA: hostile.HeadOID}}})
 	m.workspace.sessions[prSessionIndex(t, m, prLinkedID)].Name = "sess\x1b]52;c;aGk=\x07ion\u009b"
-	m.workspace.pr.list.SetData(list.Data{Others: []classify.Item{{PR: hostile, State: classify.AwaitingHuman}}})
+	m.workspace.pr.others, m.workspace.pr.own = []classify.Item{{PR: hostile, State: classify.AwaitingHuman}}, nil
+	m.prSetData()
 	frame := preparedView(m)
 	for _, bad := range []string{"\x1b]52", "\x1b[2J", "\x1b]8;;https://bad", "\x07", "\r", "\u202e", "\u009b", "\x1b[31mone"} {
 		if strings.Contains(frame, bad) {

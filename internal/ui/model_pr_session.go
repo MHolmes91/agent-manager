@@ -3,16 +3,15 @@ package ui
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"time"
 
-	"github.com/YoanWai/agent-manager/internal/pr/classify"
 	"github.com/YoanWai/agent-manager/internal/pr/domain"
 	"github.com/YoanWai/agent-manager/internal/pr/link"
 	"github.com/YoanWai/agent-manager/internal/pr/list"
 	"github.com/YoanWai/agent-manager/internal/pr/prdiff"
 	"github.com/YoanWai/agent-manager/internal/sessioncmd"
-	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/store"
 	tea "github.com/charmbracelet/bubbletea"
 )
@@ -63,68 +62,39 @@ func (m *Model) prHeadsCmd() tea.Cmd {
 	}
 }
 
-func (m *Model) prHeadsArrived(msg prHeadsMsg) {
+func (m *Model) prHeadsArrived(msg prHeadsMsg) tea.Cmd {
 	pr := &m.workspace.pr
 	if msg.gen != pr.gen || !pr.on {
-		return
+		return nil
 	}
 	pr.heads = msg.heads
 	m.prSetData()
+	return m.prLinkCmd()
 }
 
 func (m *Model) prSetData() {
 	pr := &m.workspace.pr
+	m.prResolve()
+	banner := pr.banner
+	if pr.stateWarn != "" {
+		banner.Warnings = append(slices.Clone(banner.Warnings), pr.stateWarn)
+	}
 	pr.list.SetOptions(m.prOptions())
-	pr.list.SetData(list.Data{Others: pr.others, Own: pr.own, Sessions: m.prSessions(), Banner: pr.banner})
+	pr.list.SetData(list.Data{Others: pr.others, Own: pr.own, Sessions: m.prSessions(), Banner: banner})
 }
 
-func (m *Model) prSessions() map[string]list.SessionState {
-	pr := &m.workspace.pr
-	states := map[string]list.SessionState{}
-	for _, items := range [][]classify.Item{pr.others, pr.own} {
-		for _, item := range items {
-			if sess, ok := m.prSessionFor(item.PR); ok {
-				states[list.RowKey(item.PR)] = prSessionState(sess.Status)
-			}
-		}
-	}
-	return states
-}
-
-// prSessionFor matches only heads whose session is still live in the store,
-// so one archived or removed since the scan is never offered. A terminal
-// shares its agent's checkout, so a session with no parent is tried first.
+// prSessionFor offers only a session still live in the store, so one
+// archived or removed since the last resolve is never opened.
 func (m *Model) prSessionFor(pr domain.PR) (store.Session, bool) {
-	var parents, children []link.Head
-	for _, head := range m.workspace.pr.heads {
-		sess, ok := m.sessionByID(head.SessionID)
-		switch {
-		case !ok || sess.Archived:
-		case sess.ParentID == "":
-			parents = append(parents, head)
-		default:
-			children = append(children, head)
-		}
-	}
-	id, ok := link.Match(append(parents, children...), pr)
-	if !ok {
+	r := m.workspace.pr.resolved[list.RowKey(pr)]
+	if r.SessionID == "" {
 		return store.Session{}, false
 	}
-	return m.sessionByID(id)
-}
-
-func prSessionState(st string) list.SessionState {
-	switch st {
-	case status.Working:
-		return list.SessionWorking
-	case status.Waiting, status.Errored:
-		return list.SessionWaiting
-	case status.Idle, status.Finished:
-		return list.SessionIdle
-	case status.Dead:
-		return list.SessionDead
+	sess, ok := m.sessionByID(r.SessionID)
+	if !ok || sess.Archived {
+		return store.Session{}, false
 	}
-	return list.SessionLive
+	return sess, true
 }
 
 // prSelectedSession is the session that has the selected PR checked out, or

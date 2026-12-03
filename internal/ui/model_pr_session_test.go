@@ -374,9 +374,10 @@ func TestPRSessionStateFollowsTheStoreStatus(t *testing.T) {
 	for st, want := range map[string]list.SessionState{
 		status.Working: list.SessionWorking, status.Waiting: list.SessionWaiting, status.Errored: list.SessionWaiting,
 		status.Idle: list.SessionIdle, status.Finished: list.SessionIdle, status.Dead: list.SessionDead,
-		status.Starting: list.SessionLive,
+		status.Starting: list.SessionWorking,
 	} {
-		if got := prSessionState(st); got != want {
+		got := link.StateOf(prLinkSessionOf(store.Session{ID: "s", Status: st}))
+		if got != want {
 			t.Errorf("%s maps to %v, want %v", st, got, want)
 		}
 	}
@@ -492,6 +493,7 @@ func TestPRSessionForPrefersTheAgentOverItsTerminal(t *testing.T) {
 		t.Fatalf("two agents on one head chose %q %t, want the first, notes", sess.ID, ok)
 	}
 	m.workspace.sessions[prSessionIndex(t, m, "notes")].ParentID = prLinkedID
+	m.prRailFrame(40, 10)
 	if sess, ok := m.prSessionFor(item.PR); !ok || sess.ID != prLinkedID {
 		t.Fatalf("a terminal sorted before its agent chose %q %t, want the agent %s", sess.ID, ok, prLinkedID)
 	}

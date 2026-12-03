@@ -421,7 +421,9 @@ func prWire(t *testing.T, path string, rd github.Reader, run exec.Runner) {
 	}
 	prTick, prClockTick = now, now
 	prConfigPath = func() string { return path }
-	prNewPoller = func(cfg prconfig.Config) *refresh.Poller { return refresh.NewPoller(rd, run, cfg) }
+	prNewPoller = func(cfg prconfig.Config, _ func(domain.PR) classify.Mark) *refresh.Poller {
+		return refresh.NewPoller(rd, run, cfg)
+	}
 	t.Cleanup(func() { prConfigPath, prNewPoller, prTick, prClockTick = oldPath, oldNew, oldTick, oldClock })
 }
 

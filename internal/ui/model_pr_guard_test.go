@@ -39,7 +39,7 @@ func TestPRDefaultPollerReadsThroughPrNewRunner(t *testing.T) {
 	prNewRunner = func() exec.Runner { return fake }
 	t.Cleanup(func() { prNewRunner = old })
 	cfg := prconfig.Config{Login: "me-login", RefreshMinutes: 1, Repos: []prconfig.Repo{{Name: "acme/web", Path: "/tmp/acme-web"}}}
-	if _, err := prNewPoller(cfg).Refresh(context.Background(), time.Now(), true); err == nil {
+	if _, err := prNewPoller(cfg, nil).Refresh(context.Background(), time.Now(), true); err == nil {
 		t.Fatal("a read through a failing fake succeeded")
 	}
 	if len(fake.Calls) == 0 {

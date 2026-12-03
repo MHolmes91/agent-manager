@@ -17,6 +17,7 @@ import (
 // prRailFrame pre-paints each line in its own tone, as the rail does, so a
 // selected row keeps its fill under the column's panel.
 func (m *Model) prRailFrame(width, height int) uirail.Frame {
+	m.prSyncSessions()
 	l := m.workspace.pr.list
 	l.SetOptions(m.prOptions())
 	l.SetPalette(m.prPalette())
