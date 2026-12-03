@@ -154,3 +154,17 @@ func Superseded(c Check, all []Check) bool {
 	}
 	return false
 }
+
+func (c Check) Rerunnable() bool { return c.Kind == CheckRun && c.RunID > 0 }
+
+func RerunRunIDs(failed []Check) []int64 {
+	var out []int64
+	seen := map[int64]bool{}
+	for _, c := range failed {
+		if c.Rerunnable() && !seen[c.RunID] {
+			seen[c.RunID] = true
+			out = append(out, c.RunID)
+		}
+	}
+	return out
+}

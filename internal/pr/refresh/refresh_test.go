@@ -514,6 +514,10 @@ func TestReclassifyKeepsTheLastGoodRead(t *testing.T) {
 
 func (f *fakeReader) OpenInBrowser(context.Context, string, int) error { return nil }
 
+func (f *fakeReader) FetchPRs(context.Context, []github.Ref) ([]domain.PR, []string, error) {
+	return nil, nil, nil
+}
+
 // Reclassify classifies the read it already has: no gh call, no read.
 func TestReclassifyMakesNoRunnerCall(t *testing.T) {
 	rd := newReader()

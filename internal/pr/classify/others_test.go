@@ -1,6 +1,7 @@
 package classify
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -642,5 +643,82 @@ func TestOthers_NotRequestedRankBetweenSeenAndApproved(t *testing.T) {
 		if items[i].State != w.state || items[i].Rank != w.rank {
 			t.Errorf("item %d %s/%d, want %s/%d", i, items[i].State, items[i].Rank, w.state, w.rank)
 		}
+	}
+}
+
+func reviewedBy(pr *domain.PR, login, typ string) {
+	dt.ReviewBy(login, typ, "COMMENTED", base, "oid", "")(pr)
+}
+
+func reviewTargetsPR() domain.PR {
+	pr := dt.PR("acme/widgets", 5, dt.Author("me", "User"))
+	reviewedBy(&pr, "bob", "User")
+	reviewedBy(&pr, "me", "User")
+	reviewedBy(&pr, "copilot-pull-request-reviewer", "Bot")
+	reviewedBy(&pr, "alice", "User")
+	reviewedBy(&pr, "calm-minion", "User")
+	return pr
+}
+
+func targetLogins(rs []Reviewer) string {
+	var out []string
+	for _, r := range rs {
+		out = append(out, r.Login)
+	}
+	return strings.Join(out, ",")
+}
+
+func TestReReviewTargetsByMode(t *testing.T) {
+	rules := Rules{Login: "me", Bots: []string{"calm-minion"}}
+	pr := reviewTargetsPR()
+	for mode, want := range map[ReReviewMode]string{
+		ReReviewHumans:        "bob,alice",
+		ReReviewHumansAndBots: "bob,copilot-pull-request-reviewer,alice,calm-minion",
+		ReReviewBots:          "copilot-pull-request-reviewer,calm-minion",
+	} {
+		if got := targetLogins(ReReviewTargets(pr, rules, mode)); got != want {
+			t.Errorf("%s: %q, want %q", mode, got, want)
+		}
+	}
+}
+
+func TestReReviewTargetsDedupeAndExclusions(t *testing.T) {
+	rules := Rules{Login: "me"}
+	pr := dt.PR("acme/widgets", 5, dt.Author("pr-author", "User"), dt.RequestTeam("calm", "web"), dt.RequestUser("zed"))
+	for _, l := range []string{"bob", "Bob", "alice", "bob", "pr-author", "me", "ghost", ""} {
+		reviewedBy(&pr, l, "User")
+	}
+	if got := targetLogins(ReReviewTargets(pr, rules, ReReviewHumansAndBots)); got != "bob,alice" {
+		t.Errorf("targets %q, want bob,alice once each: no author, me, ghost, empty login, team or pending request", got)
+	}
+}
+
+func TestReReviewTargetsMarkBotsAndSuffixOnlyThem(t *testing.T) {
+	rules := Rules{Login: "me", Bots: []string{"calm-minion"}}
+	got := ReReviewTargets(reviewTargetsPR(), rules, ReReviewHumansAndBots)
+	sent := map[string]string{}
+	for _, r := range got {
+		sent[r.Login] = r.SentLogin()
+	}
+	want := map[string]string{"bob": "bob", "alice": "alice", "calm-minion": "calm-minion", "copilot-pull-request-reviewer": "copilot-pull-request-reviewer[bot]"}
+	for k, v := range want {
+		if sent[k] != v {
+			t.Errorf("%s sent as %q, want %q", k, sent[k], v)
+		}
+	}
+	if (Reviewer{Login: "x[bot]", Bot: true}).SentLogin() != "x[bot]" {
+		t.Error("a login that has the suffix got it twice")
+	}
+}
+
+func TestReReviewModeString(t *testing.T) {
+	for m, want := range map[ReReviewMode]string{ReReviewHumans: "humans", ReReviewHumansAndBots: "humans+bots", ReReviewBots: "bots only"} {
+		if m.String() != want {
+			t.Errorf("%d: %q, want %q", m, m.String(), want)
+		}
+	}
+	var zero ReReviewMode
+	if zero != ReReviewHumans {
+		t.Error("the zero mode is not humans")
 	}
 }

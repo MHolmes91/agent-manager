@@ -589,3 +589,65 @@ func fmtInts(ns []int) string {
 	}
 	return strings.Join(parts, ",")
 }
+
+func TestFetchPRsReadsByNodeID(t *testing.T) {
+	ctx := context.Background()
+	r := &route{search: searchPage(false, "", prNode(1, nil), prNode(2, nil))}
+	rd := github.NewReader(r.fake(t))
+	if _, err := rd.Fetch(ctx, "acme/widgets"); err != nil {
+		t.Fatal(err)
+	}
+	merged := prNode(2, map[string]any{"state": "MERGED"})
+	r.nodes = func([]string) []byte { return nodesPage(merged) }
+	r.calls, r.ids = nil, nil
+	prs, warns, err := rd.FetchPRs(ctx, []github.Ref{{Repo: "acme/widgets", ID: merged["id"].(string)}, {Repo: "acme/widgets"}})
+	if err != nil || len(warns) != 0 {
+		t.Fatal(err, warns)
+	}
+	if len(prs) != 1 || prs[0].State != "MERGED" || prs[0].Repo != "acme/widgets" {
+		t.Fatalf("PRs %+v, want the merged #2", prs)
+	}
+	if got := strings.Join(r.kinds(), ","); got != "nodes" || len(r.ids) != 1 || len(r.ids[0]) != 1 || r.ids[0][0] != merged["id"] {
+		t.Errorf("calls %s ids %v, want one nodes read of the one id: the empty id is not asked", got, r.ids)
+	}
+	r.list = listPage(false, "", prNode(1, nil), prNode(2, nil))
+	r.nodes = func([]string) []byte { return nodesPage(merged) }
+	r.calls = nil
+	res, err := rd.Update(ctx, "acme/widgets")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(r.kinds(), ","); got != "list,nodes" || len(res.PRs) != 1 {
+		t.Errorf("calls %s, PRs %v, want #2 read again (not cached) and dropped", got, numbers(res))
+	}
+}
+
+func TestFetchPRsNullNodeWarns(t *testing.T) {
+	ctx := context.Background()
+	r := &route{search: searchPage(false, "", prNode(1, nil))}
+	rd := github.NewReader(r.fake(t))
+	if _, err := rd.Fetch(ctx, "acme/widgets"); err != nil {
+		t.Fatal(err)
+	}
+	r.nodes = func([]string) []byte { return withErrors(nodesWith(nil), []any{"gone", "nodes", 0}) }
+	prs, warns, err := rd.FetchPRs(ctx, []github.Ref{{Repo: "acme/widgets", ID: "PR_B"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(prs) != 0 || len(warns) != 1 || !strings.Contains(warns[0], "acme/widgets#1: not re-read: gone") {
+		t.Errorf("PRs %v, warnings %v, want none and a warning naming #1", prs, warns)
+	}
+}
+
+func TestFetchPRsRefusesABadRepoBeforeAnyCall(t *testing.T) {
+	r := &route{}
+	rd := github.NewReader(r.fake(t))
+	for _, repo := range []string{"", "o", "-o/r", "o/r x"} {
+		if _, _, err := rd.FetchPRs(context.Background(), []github.Ref{{Repo: repo, ID: "PR_B"}}); err == nil {
+			t.Errorf("repo %q: no error", repo)
+		}
+	}
+	if len(r.calls) != 0 {
+		t.Errorf("calls = %v, want none", r.calls)
+	}
+}

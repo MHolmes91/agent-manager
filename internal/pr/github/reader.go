@@ -63,6 +63,12 @@ type RepoInfo struct {
 	Allowed            []string
 }
 
+// Ref names one PR for a targeted read: its repo and its GraphQL node id.
+type Ref struct {
+	Repo string
+	ID   string
+}
+
 type Result struct {
 	PRs      []domain.PR
 	Warnings []string
@@ -80,6 +86,9 @@ type Reader interface {
 	// A changed PR whose read returns nothing keeps its previous read and is listed in Unread, or
 	// in Unreadable from its unreadableAfter-th such update on.
 	Update(ctx context.Context, repo string) (Result, error)
+	// FetchPRs reads these PRs in full by node id (1 point each), closed and merged ones
+	// included, so the caller can drop them.
+	FetchPRs(ctx context.Context, refs []Ref) ([]domain.PR, []string, error)
 	Spent(window time.Duration) int
 	// OpenInBrowser opens the PR's page with gh pr view --web.
 	OpenInBrowser(ctx context.Context, repo string, n int) error
@@ -377,6 +386,53 @@ func (r *reader) Update(ctx context.Context, repo string) (Result, error) {
 		}
 	}
 	return res, nil
+}
+
+func (r *reader) FetchPRs(ctx context.Context, refs []Ref) ([]domain.PR, []string, error) {
+	byRepo := map[string][]string{}
+	var repos []string
+	for _, ref := range refs {
+		if ref.ID == "" {
+			continue
+		}
+		if !validRepo(ref.Repo) {
+			return nil, nil, fmt.Errorf("cannot read %q: not owner/name", ref.Repo)
+		}
+		if _, ok := byRepo[ref.Repo]; !ok {
+			repos = append(repos, ref.Repo)
+		}
+		byRepo[ref.Repo] = append(byRepo[ref.Repo], ref.ID)
+	}
+	var prs []domain.PR
+	var warnings []string
+	for _, repo := range repos {
+		fresh, missing, err := r.detail(ctx, repo, byRepo[repo])
+		if err != nil {
+			return nil, nil, err
+		}
+		r.mu.Lock()
+		for _, id := range byRepo[repo] {
+			e, ok := fresh[id]
+			if !ok {
+				if held, known := r.cache[id]; known {
+					warnings = append(warnings, notReread(repo, held.pr.Number, missing[id]))
+				} else {
+					warnings = append(warnings, strings.TrimSuffix(repo+" "+id+": not re-read: "+missing[id], ": "))
+				}
+				continue
+			}
+			delete(r.misses, id)
+			prs = append(prs, e.pr)
+			warnings = append(warnings, e.warns...)
+			if open(e.pr.State) {
+				r.cache[id] = e
+			} else {
+				delete(r.cache, id)
+			}
+		}
+		r.mu.Unlock()
+	}
+	return prs, warnings, nil
 }
 
 func (r *reader) list(ctx context.Context, repo string) ([]rawPR, []string, error) {

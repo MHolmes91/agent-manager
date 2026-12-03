@@ -426,3 +426,56 @@ func lessPR(a, b domain.PR) bool {
 	}
 	return a.Number < b.Number
 }
+
+type Reviewer struct {
+	Login string
+	Bot   bool
+}
+
+// SentLogin is the login as the re-request sends it: a Bot account takes the [bot] suffix.
+func (r Reviewer) SentLogin() string {
+	if r.Bot && !strings.HasSuffix(r.Login, "[bot]") {
+		return r.Login + "[bot]"
+	}
+	return r.Login
+}
+
+type ReReviewMode int
+
+const (
+	ReReviewHumans ReReviewMode = iota
+	ReReviewHumansAndBots
+	ReReviewBots
+)
+
+func (m ReReviewMode) String() string {
+	switch m {
+	case ReReviewHumansAndBots:
+		return "humans+bots"
+	case ReReviewBots:
+		return "bots only"
+	}
+	return "humans"
+}
+
+// ReReviewTargets are the reviewers who already left a review, without me, the author and ghost,
+// filtered by mode.
+func ReReviewTargets(pr domain.PR, rules Rules, mode ReReviewMode) []Reviewer {
+	var out []Reviewer
+	seen := map[string]bool{}
+	for _, rv := range pr.Reviews {
+		a := rv.Author
+		key := strings.ToLower(a.Login)
+		switch {
+		case a.Login == "", key == "ghost", seen[key]:
+			continue
+		case rules.IsMe(a), strings.EqualFold(a.Login, pr.Author.Login):
+			continue
+		case rules.IsBot(a) && mode == ReReviewHumans, !rules.IsBot(a) && mode == ReReviewBots:
+			continue
+		}
+		seen[key] = true
+		out = append(out, Reviewer{Login: a.Login, Bot: a.Type == "Bot"})
+	}
+	return out
+}
