@@ -177,3 +177,17 @@ func TestShortRefsNamesThisRepoFirstThenOthersWithoutTheOwner(t *testing.T) {
 		t.Fatalf("got %q, want %q", got, want)
 	}
 }
+
+func TestResolutionCarriesTheSessionNameAndWhetherItRuns(t *testing.T) {
+	pr := prAt(7)
+	dead := Session{ID: "d", Name: "my-name", Running: false, Archived: true}
+	res, _, _ := Resolve([]domain.PR{pr}, map[string]string{"acme/web#7": "d"}, []Session{dead}, nil)
+	if got := res["acme/web#7"]; got.Name != "my-name" || got.Running {
+		t.Fatalf("got %+v, want name my-name and not running", got)
+	}
+	live := Session{ID: "l", Name: "other", Running: true, Archived: true}
+	res, _, _ = Resolve([]domain.PR{pr}, map[string]string{"acme/web#7": "l"}, []Session{live}, nil)
+	if got := res["acme/web#7"]; got.Name != "other" || !got.Running {
+		t.Fatalf("got %+v, want name other and running", got)
+	}
+}

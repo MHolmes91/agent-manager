@@ -33,6 +33,14 @@ type Resolution struct {
 	SessionID string
 	State     list.SessionState
 	Source    Source
+	// Name and Running are the linked session's own, which the plan for a send needs to word itself:
+	// an archived session may still be running.
+	Name    string
+	Running bool
+}
+
+func resolved(s Session, src Source) Resolution {
+	return Resolution{SessionID: s.ID, State: StateOf(s), Source: src, Name: s.Name, Running: s.Running}
 }
 
 // Adoption is a name match the caller persists as an explicit link.
@@ -122,17 +130,17 @@ func Resolve(prs []domain.PR, links map[string]string, sessions []Session, heads
 				res[k] = Resolution{}
 				continue
 			}
-			res[k] = Resolution{SessionID: id, State: StateOf(byID[id]), Source: SourceExplicit}
+			res[k] = resolved(byID[id], SourceExplicit)
 			continue
 		}
 		if s, ok := adopt(pr, byName, linked, tagged); ok {
 			linked[s.ID] = true
 			adoptions = append(adoptions, Adoption{Key: k, SessionID: s.ID})
-			res[k] = Resolution{SessionID: s.ID, State: StateOf(s), Source: SourceName}
+			res[k] = resolved(s, SourceName)
 			continue
 		}
 		if s, ok := matchHead(pr, heads, byID); ok {
-			res[k] = Resolution{SessionID: s.ID, State: StateOf(s), Source: SourceHead}
+			res[k] = resolved(s, SourceHead)
 			continue
 		}
 		res[k] = Resolution{}
