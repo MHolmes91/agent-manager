@@ -46,7 +46,13 @@ type prState struct {
 	// others and own are the last good rows, re-sent under an error banner
 	// because SetData replaces the rows with whatever it is given.
 	others, own []classify.Item
-	banner      list.Banner
+	// login, repos and unreadable come with the last good read: who I am,
+	// the merge settings of each repo, and the PRs, as owner/name#number,
+	// that could not be read again. The write gates read them.
+	login      string
+	repos      map[string]github.RepoInfo
+	unreadable map[string]bool
+	banner     list.Banner
 	// heads are the checkouts of the last scan, matched against every
 	// fetch so a link survives until the next scan answers.
 	heads []link.Head
@@ -333,11 +339,16 @@ func (m *Model) prFetched(msg prFetchMsg) tea.Cmd {
 	if msg.err != nil {
 		pr.banner = list.Banner{Err: prFirstLine(msg.err.Error()), Stale: len(pr.others)+len(pr.own) > 0}
 	} else {
-		pr.others, pr.own = msg.res.Others, msg.res.Own
+		pr.takeRead(msg.res)
 		pr.banner = list.Banner{Warnings: msg.res.Warnings}
 	}
 	m.prSetData()
 	return tea.Batch(m.prHeadsCmd(), m.prLinkCmd())
+}
+
+func (pr *prState) takeRead(res refresh.Result) {
+	pr.others, pr.own = res.Others, res.Own
+	pr.login, pr.repos, pr.unreadable = res.Login, res.Repos, res.Unreadable
 }
 
 // prMouse leaves the divider to the code that drags it and takes every

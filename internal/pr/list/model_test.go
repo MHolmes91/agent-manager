@@ -637,3 +637,31 @@ func TestViewConcealedCountVisibleAndSelectedHidden(t *testing.T) {
 		t.Fatal("an empty list reads rows")
 	}
 }
+
+func TestFindReadsARowWhereverTheCursorSearchAndHideLeaveIt(t *testing.T) {
+	l := New(Options{}, testPalette)
+	l.SetData(Data{
+		Others: []classify.Item{item(classify.NewDirect, pr(1, "one", "a")), item(classify.NewDirect, pr(2, "two", "b")), item(classify.Handled, pr(3, "three", "c"))},
+		Own:    []classify.Item{item(classify.Quiet, pr(1, "mine", "me"))},
+		Hidden: map[string]bool{RowKey(pr(2, "", "")): true},
+	})
+	l.Key("/")
+	for _, r := range "zzz" {
+		l.Key(string(r))
+	}
+	got, hidden, ok := l.Find(Others, RowKey(pr(1, "", "")))
+	if !ok || hidden || got.PR.Title != "one" {
+		t.Fatalf("the unsearched row: %q hidden %t ok %t", got.PR.Title, hidden, ok)
+	}
+	for _, n := range []int{2, 3} {
+		if _, hidden, ok := l.Find(Others, RowKey(pr(n, "", ""))); !ok || !hidden {
+			t.Errorf("#%d: hidden %t ok %t, want a row only h shows", n, hidden, ok)
+		}
+	}
+	if own, _, ok := l.Find(Own, RowKey(pr(1, "", ""))); !ok || own.PR.Title != "mine" {
+		t.Errorf("the own view's #1 is %q ok %t", own.PR.Title, ok)
+	}
+	if _, _, ok := l.Find(Own, RowKey(pr(9, "", ""))); ok {
+		t.Error("found a row that is not there")
+	}
+}

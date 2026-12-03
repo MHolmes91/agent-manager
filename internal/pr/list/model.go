@@ -238,6 +238,17 @@ func (l *List) rowAt(v View, i int) (row, bool) {
 
 func (l *List) selectedRow() (row, bool) { return l.rowAt(l.view, l.cursor[l.view]) }
 
+// Find is the row of v with this key, wherever the cursor, a search and h leave it; onlyH is a
+// row that only h shows.
+func (l *List) Find(v View, key string) (item classify.Item, onlyH, ok bool) {
+	for _, r := range l.rows[v] {
+		if r.key == key {
+			return r.item, concealed(r), true
+		}
+	}
+	return classify.Item{}, false, false
+}
+
 func (l *List) Selected() (classify.Item, SessionState, bool) {
 	r, ok := l.selectedRow()
 	return r.item, r.session, ok

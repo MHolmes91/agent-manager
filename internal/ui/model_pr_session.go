@@ -83,6 +83,7 @@ func (m *Model) prSetData() {
 	}
 	pr.list.SetOptions(m.prOptions())
 	pr.list.SetData(list.Data{Others: pr.others, Own: pr.own, Sessions: m.prSessions(), Hidden: pr.hidden, Banner: banner})
+	m.prRefreshCards()
 }
 
 // prSessionFor offers only a session still live in the store, so one

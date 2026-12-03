@@ -45,6 +45,16 @@ type prConfirm struct {
 	Keys    []prConfirmKey
 	Run     func() tea.Cmd
 	Cancel  func()
+	// Hints replace the footer where prr orders its pairs its own way; Keys
+	// still answer them.
+	Hints [][2]string
+	// NoRun is a card whose run key has nothing to do, so it does nothing.
+	NoRun bool
+	// Done is set by a key's Run that confirms the card as the run key does.
+	Done bool
+	// Refresh runs when the view's data changes: it may rewrite the card, or
+	// ask for it to be dropped, saying why.
+	Refresh func(c *prConfirm) (drop bool, say string)
 }
 
 // prConfirmSurface is prr's confirm line as a card over the PR list: the
@@ -59,6 +69,18 @@ func (m *Model) prOpenConfirm(c prConfirm) tea.Cmd {
 	return nil
 }
 
+// prDropSurface takes a card off the stack wherever it sits.
+func (m *Model) prDropSurface(s uisurface.Surface) {
+	i := slices.Index(m.surfaces, s)
+	switch {
+	case i < 0:
+	case i == len(m.surfaces)-1:
+		m.Pop()
+	default:
+		m.surfaces = slices.Delete(m.surfaces, i, i+1)
+	}
+}
+
 func (s *prConfirmSurface) Key(h uisurface.Host, msg tea.KeyMsg) (bool, tea.Cmd) {
 	s.m.takeForeground()
 	name := keybind.Normalize(msg.String())
@@ -67,6 +89,8 @@ func (s *prConfirmSurface) Key(h uisurface.Host, msg tea.KeyMsg) (bool, tea.Cmd)
 		run, cancel = "y", []string{"n", "esc"}
 	}
 	switch {
+	case name == run && s.c.NoRun:
+		return true, nil
 	case name == run:
 		h.Pop()
 		if s.c.Run == nil {
@@ -83,13 +107,20 @@ func (s *prConfirmSurface) Key(h uisurface.Host, msg tea.KeyMsg) (bool, tea.Cmd)
 	}
 	for _, key := range s.c.Keys {
 		if key.Key == name && key.Run != nil {
-			return true, key.Run(&s.c)
+			cmd := key.Run(&s.c)
+			if s.c.Done {
+				s.m.prDropSurface(s)
+			}
+			return true, cmd
 		}
 	}
 	return true, nil
 }
 
 func (s *prConfirmSurface) hints() [][2]string {
+	if s.c.Hints != nil {
+		return s.c.Hints
+	}
 	var out [][2]string
 	if s.c.Kind == ConfirmY {
 		out = [][2]string{{"y", "confirm"}, {"n/esc", "cancel"}}

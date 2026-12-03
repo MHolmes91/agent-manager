@@ -82,6 +82,8 @@ type prRowState struct {
 	// Unread makes it the tier's alert.
 	Messages string
 	Unread   bool
+	// Env is what a write is gated by besides the row.
+	Env prWriteEnv
 }
 
 // prSpecs is the table every reader takes, so a test can read it as it will
@@ -262,6 +264,7 @@ func (m *Model) prRowState() prRowState {
 	s.Running = m.workspace.pr.resolved[list.RowKey(item.PR)].Running
 	s.Draft, s.Open = item.PR.IsDraft, item.PR.State == "OPEN"
 	s.Handled, s.Hidden = item.State == classify.Handled, l.SelectedHidden()
+	s.Env = m.prWriteEnvFor(item.PR)
 	return s
 }
 

@@ -70,7 +70,7 @@ func (m *Model) prMarked(msg prMarkMsg) {
 	}
 	pr.links, pr.hidden = msg.links, msg.hidden
 	if msg.reclassify && msg.poller == pr.poller {
-		pr.others, pr.own = msg.res.Others, msg.res.Own
+		pr.takeRead(msg.res)
 	}
 	m.prSetData()
 }

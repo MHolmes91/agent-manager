@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -27,6 +28,12 @@ type Result struct {
 	Others, Own []classify.Item
 	Warnings    []string
 	At          time.Time
+	// Login is the user's login, the configured one or the one gh answered.
+	Login string
+	// Repos are the merge settings of every repo read this time, and Unreadable the PRs, as
+	// owner/name#number, whose re-read keeps failing. Both are shared: callers read them only.
+	Repos      map[string]github.RepoInfo
+	Unreadable map[string]bool
 }
 
 type flight struct {
@@ -50,6 +57,8 @@ type Poller struct {
 	// Reclassify classifies again.
 	last         []domain.PR
 	lastWarnings []string
+	lastRepos    map[string]github.RepoInfo
+	lastUnread   map[string]bool
 	hasLast      bool
 
 	// onWait is a test seam, called when a caller starts waiting on a running refresh.
@@ -146,6 +155,7 @@ func (p *Poller) refresh(ctx context.Context, now time.Time, full bool) (Result,
 
 	var prs []domain.PR
 	var warnings []string
+	repos, unreadable := map[string]github.RepoInfo{}, map[string]bool{}
 	var firstErr error
 	failed := 0
 	for i, o := range outs {
@@ -160,15 +170,20 @@ func (p *Poller) refresh(ctx context.Context, now time.Time, full bool) (Result,
 		}
 		prs = append(prs, o.res.PRs...)
 		warnings = append(warnings, o.res.Warnings...)
+		name := p.cfg.Repos[i].Name
+		repos[name] = o.res.Repo
+		for _, n := range o.res.Unreadable {
+			unreadable[name+"#"+strconv.Itoa(n)] = true
+		}
 	}
 	if len(outs) > 0 && failed == len(outs) {
 		return Result{}, firstErr
 	}
 
 	p.mu.Lock()
-	p.last, p.lastWarnings, p.hasLast = prs, warnings, true
+	p.last, p.lastWarnings, p.lastRepos, p.lastUnread, p.hasLast = prs, warnings, repos, unreadable, true
 	p.mu.Unlock()
-	return p.classify(prs, login, warnings, now), nil
+	return p.classify(prs, login, warnings, repos, unreadable, now), nil
 }
 
 // Reclassify classifies the last successful read again with the current
@@ -177,22 +192,26 @@ func (p *Poller) refresh(ctx context.Context, now time.Time, full bool) (Result,
 func (p *Poller) Reclassify(now time.Time) (Result, bool) {
 	p.mu.Lock()
 	prs, warnings, login, ok := p.last, p.lastWarnings, p.login, p.hasLast
+	repos, unreadable := p.lastRepos, p.lastUnread
 	p.mu.Unlock()
 	if !ok {
 		return Result{}, false
 	}
-	return p.classify(prs, login, warnings, now), true
+	return p.classify(prs, login, warnings, repos, unreadable, now), true
 }
 
-func (p *Poller) classify(prs []domain.PR, login string, warnings []string, now time.Time) Result {
+func (p *Poller) classify(prs []domain.PR, login string, warnings []string, repos map[string]github.RepoInfo, unreadable map[string]bool, now time.Time) Result {
 	rules := p.cfg.Rules()
 	rules.Login = login
 	rules.Handled = p.handled
 	return Result{
-		Others:   classify.Others(prs, rules),
-		Own:      classify.Own(prs, rules),
-		Warnings: slices.Clone(warnings),
-		At:       now,
+		Others:     classify.Others(prs, rules),
+		Own:        classify.Own(prs, rules),
+		Warnings:   slices.Clone(warnings),
+		At:         now,
+		Login:      login,
+		Repos:      repos,
+		Unreadable: unreadable,
 	}
 }
 

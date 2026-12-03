@@ -29,16 +29,19 @@ type fakeReader struct {
 	// hang names repos whose read blocks until its context ends.
 	hang map[string]bool
 	hung chan struct{}
+	// info and unreadable are what a repo's read reports besides its PRs.
+	info       map[string]github.RepoInfo
+	unreadable map[string][]int
 }
 
 func newReader() *fakeReader {
-	return &fakeReader{fetches: map[string]int{}, updates: map[string]int{}, prs: map[string][]domain.PR{}, errs: map[string]error{}}
+	return &fakeReader{fetches: map[string]int{}, updates: map[string]int{}, prs: map[string][]domain.PR{}, errs: map[string]error{}, info: map[string]github.RepoInfo{}, unreadable: map[string][]int{}}
 }
 
 func (f *fakeReader) read(ctx context.Context, repo string, counts map[string]int) (github.Result, error) {
 	f.mu.Lock()
 	counts[repo]++
-	prs, err := f.prs[repo], f.errs[repo]
+	prs, err, info, unreadable := f.prs[repo], f.errs[repo], f.info[repo], f.unreadable[repo]
 	started, release, hang := f.started, f.release, f.hang[repo]
 	f.mu.Unlock()
 	if hang {
@@ -53,7 +56,7 @@ func (f *fakeReader) read(ctx context.Context, repo string, counts map[string]in
 	if err != nil {
 		return github.Result{}, err
 	}
-	return github.Result{PRs: prs}, nil
+	return github.Result{PRs: prs, Repo: info, Unreadable: unreadable}, nil
 }
 
 func (f *fakeReader) Fetch(ctx context.Context, repo string) (github.Result, error) {
@@ -567,5 +570,52 @@ func TestReclassifyAppliesMarksToMyPRs(t *testing.T) {
 	}
 	if !ok || states[1] != classify.Handled || states[2] == classify.Handled {
 		t.Fatalf("ok %t, own states = %v", ok, states)
+	}
+}
+
+func TestRefreshCarriesLoginRepoInfoAndUnreadablePRs(t *testing.T) {
+	rd := newReader()
+	rd.prs["acme/a"] = []domain.PR{pr("acme/a", 1, "user-1"), pr("acme/a", 2, "user-2")}
+	rd.info["acme/a"] = github.RepoInfo{MergeQueue: true, DefaultBranch: "main", Allowed: []string{"squash"}}
+	rd.unreadable["acme/a"] = []int{2}
+	rd.prs["acme/b"] = []domain.PR{pr("acme/b", 3, "user-3")}
+	p := NewPoller(rd, &exec.Fake{}, config("acme/a", "acme/b"))
+	res, err := p.Refresh(context.Background(), t0, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(res Result) {
+		t.Helper()
+		if res.Login != "me-login" {
+			t.Errorf("login %q", res.Login)
+		}
+		if got := res.Repos["acme/a"]; !got.MergeQueue || got.DefaultBranch != "main" {
+			t.Errorf("repo info %+v", got)
+		}
+		if _, ok := res.Repos["acme/b"]; !ok {
+			t.Error("a repo read without info is not marked as read")
+		}
+		if len(res.Unreadable) != 1 || !res.Unreadable["acme/a#2"] {
+			t.Errorf("unreadable %v", res.Unreadable)
+		}
+	}
+	check(res)
+	again, ok := p.Reclassify(t0.Add(time.Minute))
+	if !ok {
+		t.Fatal("Reclassify had nothing")
+	}
+	check(again)
+}
+
+func TestRefreshLeavesAFailedReposInfoOut(t *testing.T) {
+	rd := newReader()
+	rd.prs["acme/a"] = []domain.PR{pr("acme/a", 1, "user-1")}
+	rd.errs["acme/b"] = errors.New("offline")
+	res, err := NewPoller(rd, &exec.Fake{}, config("acme/a", "acme/b")).Refresh(context.Background(), t0, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := res.Repos["acme/b"]; ok || len(res.Repos) != 1 {
+		t.Fatalf("repos %v", res.Repos)
 	}
 }
