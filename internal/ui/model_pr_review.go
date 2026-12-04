@@ -60,9 +60,10 @@ type prWorktreeWork struct {
 	number                             int
 }
 
-// run prepares the worktree and points the session's review at it in the
-// store itself: the mailbox is applied only on the next poll, after the
-// diff has opened on the old repo.
+// run prepares the worktree and stores its base and the branch scope itself:
+// the mailbox is applied only on the next poll, after the diff has opened.
+// The repo is not stored, since the tree is thrown away; prDiffArrived picks
+// it for the open review alone.
 func (w prWorktreeWork) run(ctx context.Context) (string, error) {
 	if w.store == nil {
 		return "", errors.New("the session store is not open")
@@ -91,7 +92,6 @@ func (w prWorktreeWork) run(ctx context.Context) (string, error) {
 		name string
 		call func() error
 	}{
-		{"review-repo", func() error { return w.store.SetReviewRepo(w.sessionID, key) }},
 		{"review-base", func() error { return w.store.SetReviewBase(w.sessionID, key, wt.BaseRef) }},
 		{"review-scope", func() error { return w.store.SetReviewScope(w.sessionID, "branch") }},
 	} {
@@ -100,4 +100,49 @@ func (w prWorktreeWork) run(ctx context.Context) (string, error) {
 		}
 	}
 	return key, nil
+}
+
+// prReviewPick is the session whose open review a PR worktree was picked
+// for, and the pick it had before, put back once that review closes.
+type prReviewPick struct {
+	on                         bool
+	sessionID, worktree, prior string
+	hadPrior                   bool
+}
+
+// prPickWorktree picks the worktree for sess's review, which outranks the
+// stored repo without replacing it.
+func (m *Model) prPickWorktree(sessionID, worktree string) {
+	m.prRestorePick()
+	picks := &m.ledger.lifecycle.PickedRepos
+	prior, had := (*picks)[sessionID]
+	if *picks == nil {
+		*picks = map[string]string{}
+	}
+	(*picks)[sessionID] = worktree
+	m.workspace.pr.reviewPick = prReviewPick{on: true, sessionID: sessionID, worktree: worktree, prior: prior, hadPrior: had}
+}
+
+// prPickFollow puts the session's own pick back once the review the
+// worktree was picked for is no longer the base screen.
+func (m *Model) prPickFollow() {
+	p := m.workspace.pr.reviewPick
+	if p.on && (m.base != baseReview || m.review.SessionID() != p.sessionID) {
+		m.prRestorePick()
+	}
+}
+
+// prRestorePick leaves a pick the user made during the review alone.
+func (m *Model) prRestorePick() {
+	p := m.workspace.pr.reviewPick
+	m.workspace.pr.reviewPick = prReviewPick{}
+	picks := m.ledger.lifecycle.PickedRepos
+	if !p.on || picks[p.sessionID] != p.worktree {
+		return
+	}
+	if p.hadPrior {
+		picks[p.sessionID] = p.prior
+		return
+	}
+	delete(picks, p.sessionID)
 }

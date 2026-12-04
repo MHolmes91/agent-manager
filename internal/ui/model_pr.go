@@ -78,6 +78,8 @@ type prState struct {
 	// reviewing is the generation whose diff review is still running, so a
 	// second press does not race the first to the review screen.
 	reviewing uint64
+	// reviewPick is the repo pick a PR worktree review holds until it closes.
+	reviewPick prReviewPick
 
 	// inflight counts the work in flight that shows the clock, and reading
 	// every poller read in flight, quiet or not, so r can tell one runs.
@@ -268,6 +270,7 @@ func (m *Model) prTickCmd() tea.Cmd {
 // routePRMsg is prRoute, then the checks popup following whatever the message
 // did to the row it is pinned to.
 func (m *Model) routePRMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
+	m.prPickFollow()
 	model, cmd, ok := m.prRoute(msg)
 	if !ok {
 		return model, cmd, false

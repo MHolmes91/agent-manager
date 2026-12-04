@@ -321,9 +321,7 @@ func (m *Model) prDiffArrived(msg prDiffMsg) tea.Cmd {
 	}
 	pr.list.SetStatus("")
 	if msg.worktree != "" {
-		// A repo picked by hand outranks the stored one, and would open the
-		// diff somewhere other than the PR worktree.
-		delete(m.ledger.lifecycle.PickedRepos, sess.ID)
+		m.prPickWorktree(sess.ID, msg.worktree)
 	}
 	cmd := m.openDiff()
 	if m.base == baseReview {

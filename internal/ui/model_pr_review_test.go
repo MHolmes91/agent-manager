@@ -256,7 +256,7 @@ func TestLinkedSessionNotAtHeadOpensTheDiffThroughAWorktree(t *testing.T) {
 	if msg.err != nil {
 		t.Fatalf("the review failed: %v", msg.err)
 	}
-	want := prStoredReview{repo: r.key(), base: "refs/am-pr/101/base", scope: "branch"}
+	want := prStoredReview{base: "refs/am-pr/101/base", scope: "branch"}
 	if got := r.stored(t); got != want {
 		t.Fatalf("stored %+v, want %+v", got, want)
 	}
@@ -272,6 +272,9 @@ func TestLinkedSessionNotAtHeadOpensTheDiffThroughAWorktree(t *testing.T) {
 	_, cmd := r.m.handleMsg(msg)
 	if !r.m.workspace.pr.on || r.m.base != baseReview || r.m.review.SessionID() != prLinkedID || railSelectedSession(r.m).ID != prLinkedID {
 		t.Fatalf("the diff did not open for the session: PR view %t, base %v, review %q", r.m.workspace.pr.on, r.m.base, r.m.review.SessionID())
+	}
+	if got := r.m.ledger.lifecycle.PickedRepos[prLinkedID]; got != r.key() {
+		t.Fatalf("the review picks %q, want the worktree", got)
 	}
 	prefs := prMsgOf[uireviewsource.PreferencesMsg](t, cmd)
 	if prefs.Preferred != r.key() || prefs.Scope != git.ScopeBranch {
@@ -315,7 +318,7 @@ func TestStoreIsWrittenBeforeTheDiffOpens(t *testing.T) {
 	if r.m.base != baseList || r.m.review.Active() {
 		t.Fatal("the diff opened before its answer arrived")
 	}
-	if got := r.stored(t); got.repo != r.key() || got.base != "refs/am-pr/101/base" || got.scope != "branch" {
+	if got := r.stored(t); got.base != "refs/am-pr/101/base" || got.scope != "branch" {
 		t.Fatalf("stored %+v before the diff opens", got)
 	}
 	_, cmd := r.m.handleMsg(msg)
@@ -419,14 +422,14 @@ func TestNoStoreWriteOnUpdatePath(t *testing.T) {
 		t.Fatalf("the update path ran git %v", r.git.calls)
 	}
 	msg := r.diffMsg(t, cmd)
-	if got := r.stored(t); got.repo != r.key() {
+	if got := r.stored(t); got.base != "refs/am-pr/101/base" {
 		t.Fatalf("the command stored %+v", got)
 	}
-	if err := r.st.SetReviewRepo(prLinkedID, ""); err != nil {
+	if err := r.st.SetReviewScope(prLinkedID, ""); err != nil {
 		t.Fatal(err)
 	}
 	r.m.handleMsg(msg)
-	if got := r.stored(t); got.repo != "" {
+	if got := r.stored(t); got.scope != "" || got.repo != "" {
 		t.Fatalf("delivering the answer wrote the store: %+v", got)
 	}
 }
@@ -479,7 +482,7 @@ func TestLinkedSessionOutsideARepoUsesTheConfiguredClone(t *testing.T) {
 	r.git.allow(prLinkedSession(t, r.m).Cwd)
 	r.m.workspace.pr.cfg.Repos[0].Path = r.repo
 	msg := r.diffMsg(t, r.prepare(t))
-	if msg.err != nil || r.stored(t).repo != r.key() {
+	if msg.err != nil || msg.worktree != r.key() || r.stored(t).base != "refs/am-pr/101/base" {
 		t.Fatalf("err %v, stored %+v", msg.err, r.stored(t))
 	}
 }
@@ -538,14 +541,128 @@ func TestReviewThatFindsTheHeadMovedSinceTheScanUsesTheWorktree(t *testing.T) {
 	}
 }
 
-func TestPrDiffArrivedDropsAHandPickedRepoForTheWorktree(t *testing.T) {
+func TestPrDiffArrivedOutranksAHandPickedRepoWithTheWorktree(t *testing.T) {
 	r := prWorktreeSetup(t)
 	r.m.ledger.lifecycle.PickedRepos = map[string]string{prLinkedID: r.repo}
 	_, cmd := r.m.handleMsg(r.diffMsg(t, r.prepare(t)))
-	if _, picked := r.m.ledger.lifecycle.PickedRepos[prLinkedID]; picked {
-		t.Fatal("the hand-picked repo still outranks the PR worktree")
+	if got := r.m.ledger.lifecycle.PickedRepos[prLinkedID]; got != r.key() {
+		t.Fatalf("the review picks %q, want the worktree", got)
 	}
 	if prefs := prMsgOf[uireviewsource.PreferencesMsg](t, cmd); prefs.Preferred != r.key() {
 		t.Fatalf("the review opens on %q, want the worktree", prefs.Preferred)
+	}
+}
+
+// prOtherMsg is a message no route claims, standing in for the next tick
+// after the review closes.
+type prOtherMsg struct{}
+
+func (r *prWorktreeRig) pick() (string, bool) {
+	got, ok := r.m.ledger.lifecycle.PickedRepos[prLinkedID]
+	return got, ok
+}
+
+func TestPRWorktreeReviewLeavesTheStoredRepoAlone(t *testing.T) {
+	r := prWorktreeSetup(t)
+	if err := r.st.SetReviewRepo(prLinkedID, r.repo); err != nil {
+		t.Fatal(err)
+	}
+	_, cmd := r.m.handleMsg(r.diffMsg(t, r.prepare(t)))
+	if got := r.stored(t).repo; got != r.repo {
+		t.Fatalf("the stored review repo is %q, want the session's own %q", got, r.repo)
+	}
+	if prefs := prMsgOf[uireviewsource.PreferencesMsg](t, cmd); prefs.Preferred != r.key() {
+		t.Fatalf("the review opens on %q, want the worktree", prefs.Preferred)
+	}
+}
+
+func TestPRWorktreeAnswerDroppedSetsNoPick(t *testing.T) {
+	r := prWorktreeSetup(t)
+	if err := r.st.SetReviewRepo(prLinkedID, r.repo); err != nil {
+		t.Fatal(err)
+	}
+	msg := r.diffMsg(t, r.prepare(t))
+	r.m.handleKey(runeKey("?"))
+	if _, ok := surfaceOf[*prHelpSurface](r.m); !ok {
+		t.Fatal("test setup: ? opened no key map")
+	}
+	r.m.handleMsg(msg)
+	if r.m.base != baseList || r.m.review.Active() {
+		t.Fatal("a dropped answer opened the diff")
+	}
+	if got, ok := r.pick(); ok {
+		t.Fatalf("a dropped answer picked %q", got)
+	}
+	if got := r.stored(t).repo; got != r.repo {
+		t.Fatalf("a dropped answer stored the review repo %q", got)
+	}
+}
+
+func TestPRWorktreePriorPickIsRestoredOnEsc(t *testing.T) {
+	r := prWorktreeSetup(t)
+	r.m.ledger.lifecycle.PickedRepos = map[string]string{prLinkedID: r.repo}
+	r.m.handleMsg(r.diffMsg(t, r.prepare(t)))
+	r.m.handleKey(key("esc"))
+	r.m.handleMsg(prOtherMsg{})
+	if r.m.base != baseList || !r.m.prActive() {
+		t.Fatal("test setup: esc did not close the review")
+	}
+	if got, _ := r.pick(); got != r.repo {
+		t.Fatalf("after the review the session picks %q, want its own %q", got, r.repo)
+	}
+}
+
+func TestPRWorktreePickIsDeletedWhenThereWasNone(t *testing.T) {
+	r := prWorktreeSetup(t)
+	r.m.handleMsg(r.diffMsg(t, r.prepare(t)))
+	r.m.handleKey(key("esc"))
+	r.m.handleMsg(prOtherMsg{})
+	if got, ok := r.pick(); ok {
+		t.Fatalf("after the review the session still picks %q", got)
+	}
+}
+
+func TestPRWorktreePickIsRestoredWhenTheReviewClosesAnotherWay(t *testing.T) {
+	r := prWorktreeSetup(t)
+	r.m.ledger.lifecycle.PickedRepos = map[string]string{prLinkedID: r.repo}
+	r.m.handleMsg(r.diffMsg(t, r.prepare(t)))
+	r.m.closeDiff()
+	r.m.handleMsg(prOtherMsg{})
+	if got, _ := r.pick(); got != r.repo {
+		t.Fatalf("after closeDiff the session picks %q, want %q", got, r.repo)
+	}
+}
+
+func TestPRWorktreePickDoesNotLeakAcrossTwoOpens(t *testing.T) {
+	r := prWorktreeSetup(t)
+	r.m.ledger.lifecycle.PickedRepos = map[string]string{prLinkedID: r.repo}
+	r.m.handleMsg(r.diffMsg(t, r.prepare(t)))
+	r.m.handleKey(key("esc"))
+	r.m.handleMsg(r.diffMsg(t, r.prepare(t)))
+	if got, _ := r.pick(); got != r.key() || r.m.base != baseReview {
+		t.Fatalf("the second open picks %q, base %v", got, r.m.base)
+	}
+	r.m.closeDiff()
+	// A second answer delivered with no message between the close and it
+	// must still put back the session's own pick, not the first worktree.
+	r.m.prDiffArrived(prDiffMsg{gen: r.m.workspace.pr.gen, sessionID: prLinkedID, number: 101, worktree: "/elsewhere/acme-web-101", notice: "PR 101"})
+	if got, _ := r.pick(); got != "/elsewhere/acme-web-101" {
+		t.Fatalf("the third open picks %q", got)
+	}
+	r.m.closeDiff()
+	r.m.handleMsg(prOtherMsg{})
+	if got, _ := r.pick(); got != r.repo {
+		t.Fatalf("after three opens the session picks %q, want its own %q", got, r.repo)
+	}
+}
+
+func TestPRWorktreeRestoreKeepsAPickMadeDuringTheReview(t *testing.T) {
+	r := prWorktreeSetup(t)
+	r.m.handleMsg(r.diffMsg(t, r.prepare(t)))
+	r.m.ledger.lifecycle.PickedRepos[prLinkedID] = "/picked/by/hand"
+	r.m.closeDiff()
+	r.m.handleMsg(prOtherMsg{})
+	if got, _ := r.pick(); got != "/picked/by/hand" {
+		t.Fatalf("the restore overwrote a pick made in the review: %q", got)
 	}
 }
