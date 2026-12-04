@@ -121,7 +121,7 @@ func prKeySpecs() []prKeySpec {
 		{Key: "space", Label: "send", Row: true, Also: []string{"space"}, Show: row, Run: prRunSpace, LabelFor: prSpaceLabel,
 			Help: "start a session for this PR in the New Session form, or send its prompt to its session, reviving or restoring it first when needed (enter sends, esc cancels)"},
 		{Key: "ctrl+r", Label: "review", Row: true, Actions: []string{keybind.Review}, Also: []string{"ctrl+r"},
-			Show: linked, Run: prRunReview, Refuse: prNoSessionRefuse, Help: "review this PR's diff in the session that has it checked out"},
+			Show: linked, Run: prRunReview, Refuse: prNoSessionRefuse, Help: "review this PR's diff for its session, on a throwaway worktree when the session does not have it checked out"},
 		{Key: "o", Label: "open", Row: true, Show: row, Run: prRunBrowser, Help: "open in browser"},
 		{Key: "l", Label: "link", Row: true, Show: row, Run: prRunLink, Help: "link to an existing session"},
 		{Key: "u", Label: "unlink", Row: true, Show: linked, Run: prRunUnlink, Refuse: prNoLink, Help: "unlink the session"},
@@ -249,11 +249,11 @@ func prRunOpen(m *Model, _ prRowState) (tea.Cmd, bool) {
 	return m.prOpen(), true
 }
 
-func prRunReview(m *Model, _ prRowState) (tea.Cmd, bool) {
+func prRunReview(m *Model, s prRowState) (tea.Cmd, bool) {
 	if m.workspace.pr.list.Key("ctrl+r").Intent != list.Review {
 		return nil, false
 	}
-	return m.prReviewCmd(), true
+	return m.prReviewCmd(s), true
 }
 
 func prRunMove(m *Model, s prRowState) (tea.Cmd, bool) {

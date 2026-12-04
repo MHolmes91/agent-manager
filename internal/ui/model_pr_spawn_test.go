@@ -634,24 +634,32 @@ func TestNoSessionHasCheckedOutErrorIsGone(t *testing.T) {
 		m.handleKey(prSpaceKey)
 		gone(t, "space", say(m))
 	})
-	for name, mod := range map[string]func(*Model){
-		"linked, not checked out": func(m *Model) { m.workspace.pr.heads = nil; m.prSetData() },
-		"linked, archived": func(m *Model) {
+	for name, c := range map[string]struct {
+		mod       func(*Model)
+		reviewing bool
+	}{
+		// Not checked out goes on to a PR worktree, which these tests never
+		// run.
+		"linked, not checked out": {func(m *Model) { m.workspace.pr.heads = nil; m.prSetData() }, true},
+		"linked, archived": {func(m *Model) {
 			prLinkedSession(t, m).Archived = true
 			m.workspace.pr.heads = nil
 			m.prSetData()
-		},
+		}, false},
 	} {
 		t.Run("ctrl+r, "+name, func(t *testing.T) {
 			m := prSpaceModel(t, nil)
-			mod(m)
+			c.mod(m)
 			prReviewScan(t, nil)
 			if _, cmd := m.handleKey(prCtrlR); cmd != nil {
 				m.handleMsg(cmd())
 			}
 			gone(t, name, say(m))
-			if m.workspace.pr.reviewing != 0 {
-				t.Fatal("the review ran")
+			if strings.Contains(say(m), "gh pr checkout") {
+				t.Fatalf("%s still asks for a checkout: %q", name, say(m))
+			}
+			if got := m.workspace.pr.reviewing != 0; got != c.reviewing {
+				t.Fatalf("reviewing %t, want %t", got, c.reviewing)
 			}
 		})
 	}
@@ -686,26 +694,24 @@ func prReviewScan(t *testing.T, heads []link.Head) *int {
 	return &reads
 }
 
-const prNotCheckedOutText = "#101 is not checked out in add-rate-limiting yet: ask the agent to run gh pr checkout 101 --detach"
-
-func TestReviewWithoutACheckoutSaysHowToGetOneOnlyWhenAFreshScanSaysSo(t *testing.T) {
+func TestReviewWithoutACheckoutScansAfreshThenPreparesAWorktree(t *testing.T) {
 	m := prSpaceModel(t, nil)
 	m.workspace.pr.heads = nil
 	m.prSetData()
 	reads := prReviewScan(t, nil)
 	_, cmd := m.handleKey(prCtrlR)
-	if cmd == nil || prStatus(m) == prNotCheckedOutText {
+	if cmd == nil || strings.Contains(prStatus(m), "not checked out") {
 		t.Fatalf("ctrl+r refused from a cache that has no answer: cmd %t, status %q", cmd != nil, prStatus(m))
 	}
 	if *reads != 0 {
 		t.Fatal("the scan ran on the update path")
 	}
-	m.handleMsg(cmd())
-	if prStatus(m) != prNotCheckedOutText || *reads != 1 {
-		t.Fatalf("status %q after %d reads, want the refusal after one fresh read", prStatus(m), *reads)
+	_, prepare := m.handleMsg(cmd())
+	if prepare == nil || *reads != 1 || strings.Contains(prStatus(m), "not checked out") {
+		t.Fatalf("status %q after %d reads, prepare %t; want a worktree prepared after one fresh read", prStatus(m), *reads, prepare != nil)
 	}
-	if m.errBar.text != "" || m.workspace.pr.reviewing != 0 || len(m.surfaces) != 0 || !m.prActive() {
-		t.Fatalf("notice %q, reviewing %d, %d surfaces", m.errBar.text, m.workspace.pr.reviewing, len(m.surfaces))
+	if m.workspace.pr.reviewing != m.workspace.pr.gen || len(m.surfaces) != 0 || !m.prActive() {
+		t.Fatalf("reviewing %d, %d surfaces", m.workspace.pr.reviewing, len(m.surfaces))
 	}
 }
 
@@ -748,9 +754,9 @@ func TestReviewScanThatFailsDoesNotClaimTheCheckoutIsMissing(t *testing.T) {
 	prReadHeads = func(ctx context.Context, _ []link.Dir) []link.Head { <-ctx.Done(); return nil }
 	t.Cleanup(func() { prReadHeads = oldRead })
 	_, cmd := m.handleKey(prCtrlR)
-	m.handleMsg(cmd())
-	if strings.Contains(prStatus(m), "not checked out") || !strings.Contains(prStatus(m), "could not") || m.workspace.pr.reviewing != 0 {
-		t.Fatalf("status %q, reviewing %d", prStatus(m), m.workspace.pr.reviewing)
+	_, prepare := m.handleMsg(cmd())
+	if strings.Contains(prStatus(m), "not checked out") || prepare == nil || m.workspace.pr.reviewing != m.workspace.pr.gen {
+		t.Fatalf("status %q, prepare %t, reviewing %d; want a PR worktree prepared", prStatus(m), prepare != nil, m.workspace.pr.reviewing)
 	}
 }
 

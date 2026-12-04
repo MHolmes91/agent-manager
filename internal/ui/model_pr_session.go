@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -31,7 +32,10 @@ type prDiffMsg struct {
 	sessionID string
 	number    int
 	notice    string
-	err       error
+	// worktree is the throwaway PR worktree the review opens on, empty when
+	// it opens on the session's own checkout.
+	worktree string
+	err      error
 }
 
 var (
@@ -114,13 +118,6 @@ func prResName(res link.Resolution) string {
 	return list.OneLine(res.Name)
 }
 
-// prNotCheckedOut is what ctrl+r says about a linked session that does not
-// have the PR at its head.
-func prNotCheckedOut(p domain.PR, res link.Resolution) string {
-	n := strconv.Itoa(p.Number)
-	return "#" + n + " is not checked out in " + prResName(res) + " yet: ask the agent to run gh pr checkout " + n + " --detach"
-}
-
 // prLinkedArchived is whether the row's linked session is archived, which
 // space restores.
 func (m *Model) prLinkedArchived(p domain.PR) bool {
@@ -137,6 +134,7 @@ func prArchivedText(res link.Resolution) string {
 // cursor's row.
 type prReviewHeadsMsg struct {
 	gen   uint64
+	state prRowState
 	pr    domain.PR
 	res   link.Resolution
 	heads []link.Head
@@ -202,18 +200,18 @@ func (m *Model) prShowFailed(sess store.Session) tea.Cmd {
 
 // prReviewCmd is ctrl+r. A session the last scan found at the PR's head is
 // reviewed at once; for any other the checkout is read afresh first, since the
-// scan is old by the time an agent has run gh pr checkout, and the refusal is
-// said only when that read finds the session elsewhere.
-func (m *Model) prReviewCmd() tea.Cmd {
+// scan is old by the time an agent has run gh pr checkout, and only a session
+// that read does not find at the head is reviewed on a PR worktree.
+func (m *Model) prReviewCmd(s prRowState) tea.Cmd {
 	pr := &m.workspace.pr
 	if pr.reviewing == pr.gen {
 		m.reportWarn("a PR diff is already being prepared")
 		return nil
 	}
-	item, _, ok := pr.list.Selected()
-	if !ok {
+	if !s.Row {
 		return nil
 	}
+	item := s.Item
 	res := pr.resolved[list.RowKey(item.PR)]
 	if res.SessionID == "" {
 		m.prSay(prNoSession)
@@ -225,10 +223,10 @@ func (m *Model) prReviewCmd() tea.Cmd {
 		m.prSay(prArchivedText(res))
 		return nil
 	case !live:
-		m.prSay(prNotCheckedOut(item.PR, res))
+		m.prSay(prNoSession)
 		return nil
 	case item.PR.HeadOID == "" || m.prCheckedOut(item.PR, sess.ID):
-		return m.prStartReview(sess, item.PR)
+		return m.prStartReview(sess, s)
 	}
 	pr.reviewing = pr.gen
 	m.prSay("checking " + prResName(res) + " for #" + strconv.Itoa(item.PR.Number) + "...")
@@ -237,7 +235,7 @@ func (m *Model) prReviewCmd() tea.Cmd {
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 		heads := read(ctx, []link.Dir{dir})
-		msg := prReviewHeadsMsg{gen: gen, pr: item.PR, res: res, heads: heads}
+		msg := prReviewHeadsMsg{gen: gen, state: s, pr: item.PR, res: res, heads: heads}
 		if ctx.Err() != nil {
 			msg.heads, msg.err = nil, ctx.Err()
 		}
@@ -246,7 +244,8 @@ func (m *Model) prReviewCmd() tea.Cmd {
 }
 
 // prReviewHeadsArrived acts on the fresh read for the PR and session the
-// press captured, while the view is still the one that asked.
+// press captured, while the view is still the one that asked. A read that
+// failed is answered like one that found another head.
 func (m *Model) prReviewHeadsArrived(msg prReviewHeadsMsg) tea.Cmd {
 	pr := &m.workspace.pr
 	if msg.gen != pr.gen || !pr.on {
@@ -259,29 +258,33 @@ func (m *Model) prReviewHeadsArrived(msg prReviewHeadsMsg) tea.Cmd {
 		return nil
 	case !live || sess.Archived || pr.resolved[list.RowKey(msg.pr)].SessionID != sess.ID:
 		m.prSay("the PR view changed: no diff was prepared")
-	case msg.err != nil:
-		m.prSay("could not read " + prResName(msg.res) + "'s checkout: " + prFirstLine(msg.err.Error()))
-	case !slices.ContainsFunc(msg.heads, func(h link.Head) bool {
+		return nil
+	case msg.err == nil && slices.ContainsFunc(msg.heads, func(h link.Head) bool {
 		return h.SessionID == sess.ID && h.SHA == msg.pr.HeadOID && strings.EqualFold(h.Repo, msg.pr.Repo)
 	}):
-		m.prSay(prNotCheckedOut(msg.pr, msg.res))
-	default:
-		return m.prStartReview(sess, msg.pr)
+		return m.prStartReview(sess, msg.state)
 	}
-	return nil
+	return m.prReviewWorktreeCmd(msg.state, sess)
 }
 
 // prStartReview runs the review while the view is still on, so a review
-// that fails leaves the user in the PR list; only a success leaves it.
-func (m *Model) prStartReview(sess store.Session, p domain.PR) tea.Cmd {
+// that fails leaves the user in the PR list; only a success leaves it. A
+// session whose HEAD is not the PR head after all, which the scan or an
+// unknown head could not tell, is reviewed on a PR worktree instead.
+func (m *Model) prStartReview(sess store.Session, s prRowState) tea.Cmd {
 	pr := &m.workspace.pr
+	p := s.Item.PR
 	pr.reviewing = pr.gen
 	m.reportDone("preparing the diff for " + list.OneLine(p.Repo) + "#" + strconv.Itoa(p.Number))
 	deps, gen, id, cwd, number, timeout := prReviewDeps(m.services.configDir), pr.gen, sess.ID, m.sessionDir(sess), p.Number, prReviewTimeout
+	worktree := m.prWorktreeJob(p, sess)
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 		notice, err := prdiff.Review(ctx, deps, id, cwd, number, "")
+		if notAt := (*prdiff.NotAtHeadError)(nil); errors.As(err, &notAt) {
+			return worktree(ctx)
+		}
 		return prDiffMsg{gen: gen, sessionID: id, number: number, notice: notice, err: err}
 	}
 }
@@ -317,6 +320,11 @@ func (m *Model) prDiffArrived(msg prDiffMsg) tea.Cmd {
 		return cmd
 	}
 	pr.list.SetStatus("")
+	if msg.worktree != "" {
+		// A repo picked by hand outranks the stored one, and would open the
+		// diff somewhere other than the PR worktree.
+		delete(m.ledger.lifecycle.PickedRepos, sess.ID)
+	}
 	cmd := m.openDiff()
 	if m.base == baseReview {
 		m.reportDone(list.OneLine(prFirstLine(msg.notice)))

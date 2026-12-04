@@ -105,3 +105,33 @@ echo '{"baseRefName":"main","headRefOid":"0123456789abcdef0123456789abcdef012345
 		t.Fatalf("gh ran %q in %q", lines[0], lines[1])
 	}
 }
+
+func TestRepoRootReadsTheTopLevelThroughDepsGit(t *testing.T) {
+	fake := &prexec.Fake{Script: []prexec.Result{{Out: []byte("/repo/top\n")}}}
+	got, err := RepoRoot(context.Background(), Deps{Git: fake}, "/repo/top/sub")
+	if err != nil || got != "/repo/top" {
+		t.Fatalf("RepoRoot = %q, %v", got, err)
+	}
+	if want := "git -C /repo/top/sub rev-parse --show-toplevel"; len(fake.Calls) != 1 || fake.Calls[0].Name+" "+strings.Join(fake.Calls[0].Args, " ") != want {
+		t.Fatalf("calls = %+v, want one %q", fake.Calls, want)
+	}
+}
+
+func TestRepoRootRefusesARelativeDirAndANonRepository(t *testing.T) {
+	for name, dir := range map[string]string{"empty": "", "relative": "sub"} {
+		fake := &prexec.Fake{}
+		if _, err := RepoRoot(context.Background(), Deps{Git: fake}, dir); err == nil || len(fake.Calls) != 0 {
+			t.Errorf("%s: err %v after %d calls, want a refusal before git", name, err, len(fake.Calls))
+		}
+	}
+	for name, res := range map[string]prexec.Result{
+		"not a repo": {Err: prexec.Failure("fatal: not a git repository")},
+		"no output":  {},
+		"relative":   {Out: []byte("top\n")},
+	} {
+		fake := &prexec.Fake{Script: []prexec.Result{res}}
+		if _, err := RepoRoot(context.Background(), Deps{Git: fake}, "/somewhere"); err == nil || err.Error() != "not inside a git repository: /somewhere" {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+}

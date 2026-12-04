@@ -64,7 +64,7 @@ func ReviewFor(ctx context.Context, d Deps, sessionID, cwd string, number int, l
 		return "", err
 	}
 	if got := strings.TrimSpace(out); code != 0 || !strings.EqualFold(got, head) {
-		return "", fmt.Errorf("worktree is not at the head of PR %d; run `gh pr checkout %d` in %s first", number, number, root)
+		return "", &NotAtHeadError{Number: number, Root: root}
 	}
 
 	base, err := Choose(ctx, root, refs.Base, "HEAD", last)
@@ -99,6 +99,17 @@ func ReviewFor(ctx context.Context, d Deps, sessionID, cwd string, number int, l
 		}
 	}
 	return strings.Join(lines, "\n"), nil
+}
+
+// NotAtHeadError is Review finding root's HEAD somewhere other than the PR
+// head, which a caller can answer with a PR worktree instead.
+type NotAtHeadError struct {
+	Number int
+	Root   string
+}
+
+func (e *NotAtHeadError) Error() string {
+	return fmt.Sprintf("worktree is not at the head of PR %d; run `gh pr checkout %d` in %s first", e.Number, e.Number, e.Root)
 }
 
 // fetchPR asks gh about PR number of repo, fetches it from remote, and

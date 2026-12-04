@@ -239,6 +239,7 @@ func prWireReview(t *testing.T, m *Model, f *prFakeReview) string {
 				return prdiff.Refs{Head: "HEAD", Base: "HEAD"}, nil
 			},
 			Mailbox: &f.box,
+			Git:     failingRunner{},
 		}
 	}
 	t.Cleanup(func() { prReviewDeps = old })

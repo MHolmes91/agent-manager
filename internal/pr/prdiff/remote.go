@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -64,6 +65,23 @@ func RemoteFor(ctx context.Context, d Deps, root, repo string) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("no remote of %s points at %s", root, repo)
+}
+
+// RepoRoot is the top of the git repository holding dir, read through
+// Deps.Git.
+func RepoRoot(ctx context.Context, d Deps, dir string) (string, error) {
+	if !filepath.IsAbs(dir) {
+		return "", fmt.Errorf("not inside a git repository: %q is not absolute", dir)
+	}
+	out, err := d.git().Run(ctx, "git", "-C", dir, "rev-parse", "--show-toplevel")
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	root := strings.TrimSpace(string(out))
+	if err != nil || !filepath.IsAbs(root) {
+		return "", fmt.Errorf("not inside a git repository: %s", dir)
+	}
+	return filepath.Clean(root), nil
 }
 
 func (d Deps) git() prexec.Runner {

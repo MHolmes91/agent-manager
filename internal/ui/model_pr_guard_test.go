@@ -21,8 +21,9 @@ func (failingRunner) Run(_ context.Context, name string, args ...string) ([]byte
 	panic(fmt.Sprintf("internal/ui test reached the production runner: %s", strings.TrimSpace(name+" "+strings.Join(args, " "))))
 }
 
-// init also keeps the review's PR read off GitHub: a test that reaches it
-// without its own deps dies naming gh pr view.
+// init also keeps the review's PR read off GitHub and its git seam off the
+// disk: a test that reaches either without its own deps dies naming the
+// command.
 func init() {
 	prNewRunner = func() exec.Runner { return failingRunner{} }
 	real := prReviewDeps
@@ -31,6 +32,7 @@ func init() {
 		d.Info = func(_ context.Context, _, _ string, number int) (prdiff.Info, error) {
 			panic(fmt.Sprintf("internal/ui test reached the production gh pr view %d", number))
 		}
+		d.Git = failingRunner{}
 		return d
 	}
 }
@@ -71,4 +73,33 @@ func TestTheGuardReviewDepsNeverAskGitHub(t *testing.T) {
 	}()
 	_, _ = prReviewDeps("").Info(ctx, t.TempDir(), "", 1)
 	t.Fatal("the guard review deps returned instead of panicking")
+}
+
+func TestTheGuardReviewDepsNeverRunGit(t *testing.T) {
+	defer func() {
+		if got := fmt.Sprint(recover()); !strings.Contains(got, "production runner: git -C") {
+			t.Fatalf("recovered %q, want a panic naming git", got)
+		}
+	}()
+	_, _ = prdiff.RepoRoot(context.Background(), prReviewDeps(""), t.TempDir())
+	t.Fatal("the guard review deps ran git")
+}
+
+func TestTheGuardStopsTheWorktreePathBeforeAnyGit(t *testing.T) {
+	m := prSpaceModel(t, nil)
+	m.workspace.pr.heads = nil
+	m.prSetData()
+	m.services.configDir = t.TempDir()
+	m.services.store = openTestStore(t, t.TempDir()+"/state.db")
+	t.Cleanup(func() { m.services.store.Close() })
+	prReviewScan(t, nil)
+	_, scan := m.handleKey(prCtrlR)
+	_, cmd := m.handleMsg(scan())
+	defer func() {
+		if got := fmt.Sprint(recover()); !strings.Contains(got, "production runner: git -C") {
+			t.Fatalf("recovered %q, want the guard to stop the first git call", got)
+		}
+	}()
+	cmd()
+	t.Fatal("the worktree path ran without reaching the guard")
 }

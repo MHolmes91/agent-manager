@@ -153,6 +153,10 @@ func TestReviewHeadMismatchWritesNothing(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "gh pr checkout 12") {
 		t.Fatalf("err = %v, want mention of gh pr checkout 12", err)
 	}
+	var notAt *NotAtHeadError
+	if !errors.As(err, &notAt) || notAt.Number != 12 {
+		t.Fatalf("err = %#v, want a NotAtHeadError for 12", err)
+	}
 	if len(f.mb.calls) != 0 {
 		t.Fatalf("mailbox calls = %q, want none", f.mb.calls)
 	}
