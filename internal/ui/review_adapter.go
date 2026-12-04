@@ -230,7 +230,7 @@ func (m *Model) diffSession() (store.Session, bool) {
 			return sess, true
 		}
 	}
-	return store.Session{}, false
+	return m.prReviewSession()
 }
 
 func (m *Model) closeDiff() tea.Cmd {

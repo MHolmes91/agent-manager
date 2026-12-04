@@ -135,3 +135,16 @@ func TestRepoRootRefusesARelativeDirAndANonRepository(t *testing.T) {
 		}
 	}
 }
+
+func TestValidRepoTakesOnlyAPlainOwnerAndName(t *testing.T) {
+	for _, good := range []string{"acme/web", "Acme/web.go", "a-b/c_d"} {
+		if err := ValidRepo(good); err != nil {
+			t.Errorf("%q: %v", good, err)
+		}
+	}
+	for _, bad := range []string{"", "acme", "acme/", "../web", "acme/..", "./web", "-acme/web", "acme/web/x", "acme/web#1", "a b/c"} {
+		if err := ValidRepo(bad); err == nil {
+			t.Errorf("%q was accepted", bad)
+		}
+	}
+}

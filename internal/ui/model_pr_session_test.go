@@ -164,12 +164,17 @@ func TestPROpenAttachesASessionArchivedAfterTheScan(t *testing.T) {
 	}
 }
 
-func TestPRReviewOnAnArchivedSessionSaysSpaceRestoresIt(t *testing.T) {
+func TestPRReviewOnAnArchivedSessionUsesTheCloneOrSaysToSetOne(t *testing.T) {
 	m := prSpaceModel(t, func(s *store.Session) { s.Archived = true })
-	if _, cmd := m.handleKey(tea.KeyMsg{Type: tea.KeyCtrlR}); cmd != nil {
-		t.Fatal("ctrl+r on an archived session started work")
+	if _, cmd := m.handleKey(tea.KeyMsg{Type: tea.KeyCtrlR}); cmd == nil || m.workspace.pr.reviewing != m.workspace.pr.gen {
+		t.Fatalf("ctrl+r on an archived session with a clone started no prepare; status %q", prStatus(m))
 	}
-	if want := prLinkedID + " is archived: space restores it"; prStatus(m) != want {
+	m = prSpaceModel(t, func(s *store.Session) { s.Archived = true })
+	m.workspace.pr.cfg.Repos[0].Path = ""
+	if _, cmd := m.handleKey(tea.KeyMsg{Type: tea.KeyCtrlR}); cmd != nil {
+		t.Fatal("ctrl+r on an archived session with no clone started work")
+	}
+	if want := prNoClone("acme/web"); prStatus(m) != want {
 		t.Fatalf("ctrl+r on an archived session says %q, want %q", prStatus(m), want)
 	}
 	m.prefs.fullLayout = false

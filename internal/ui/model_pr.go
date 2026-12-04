@@ -80,6 +80,10 @@ type prState struct {
 	reviewing uint64
 	// reviewPick is the repo pick a PR worktree review holds until it closes.
 	reviewPick prReviewPick
+	// review is the PR review open with no session, and reviewDone the
+	// closed ones whose rows and worktree are still to clear.
+	review     prSessionless
+	reviewDone []prSessionless
 
 	// inflight counts the work in flight that shows the clock, and reading
 	// every poller read in flight, quiet or not, so r can tell one runs.
@@ -211,6 +215,16 @@ func (m *Model) prLeave() {
 // back. The keys it runs are prKeySpecs', the table the footer and the ?
 // help read, and only while the footer would offer them.
 func (m *Model) prKey(msg tea.KeyMsg) (tea.Cmd, bool) {
+	cmd, ok := m.prKeyPress(msg)
+	if ok {
+		// routePRMsg cannot hand back a command for a key it does not
+		// claim, so the key clears a PR review the last key closed.
+		cmd = tea.Batch(cmd, m.prReviewClear())
+	}
+	return cmd, ok
+}
+
+func (m *Model) prKeyPress(msg tea.KeyMsg) (tea.Cmd, bool) {
 	name := keybind.Normalize(msg.String())
 	action, _ := m.services.listKeys.ActionFor(name)
 	if !m.prActive() {
@@ -271,11 +285,12 @@ func (m *Model) prTickCmd() tea.Cmd {
 // did to the row it is pinned to.
 func (m *Model) routePRMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 	m.prPickFollow()
+	m.prReviewFollow()
 	model, cmd, ok := m.prRoute(msg)
 	if !ok {
 		return model, cmd, false
 	}
-	return model, tea.Batch(cmd, m.prChecksFollow()), true
+	return model, tea.Batch(cmd, m.prChecksFollow(), m.prReviewClear()), true
 }
 
 func (m *Model) prRoute(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
@@ -308,6 +323,11 @@ func (m *Model) prRoute(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		return m, nil, true
 	case prDiffMsg:
 		return m, m.prDiffArrived(msg), true
+	case prSessionlessMsg:
+		return m, m.prSessionlessArrived(msg), true
+	case prSessionlessClearedMsg:
+		m.prSessionlessCleared(msg)
+		return m, nil, true
 	case prSendTickMsg:
 		return m, m.prSendTicked(msg), true
 	case prReviewHeadsMsg:

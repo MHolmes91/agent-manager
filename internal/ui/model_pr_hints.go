@@ -71,6 +71,9 @@ type prRowState struct {
 	// Running is whether the linked session's agent is alive, which tells
 	// an archived session that needs a revive from one that does not.
 	Running bool
+	// Clone is whether the PR's repo has a configured clone, which ctrl+r
+	// reviews from when no session is live.
+	Clone bool
 
 	ShowHidden bool
 	// Searching is a query being typed; Query is the one applied or typed.
@@ -121,7 +124,8 @@ func prKeySpecs() []prKeySpec {
 		{Key: "space", Label: "send", Row: true, Also: []string{"space"}, Show: row, Run: prRunSpace, LabelFor: prSpaceLabel,
 			Help: "start a session for this PR in the New Session form, or send its prompt to its session, reviving or restoring it first when needed (enter sends, esc cancels)"},
 		{Key: "ctrl+r", Label: "review", Row: true, Actions: []string{keybind.Review}, Also: []string{"ctrl+r"},
-			Show: linked, Run: prRunReview, Refuse: prNoSessionRefuse, Help: "review this PR's diff for its session, on a throwaway worktree when the session does not have it checked out"},
+			Show: prReviews, Run: prRunReview, Refuse: prNoCloneRefuse,
+			Help: "review this PR's diff for its session, on a throwaway worktree when the session does not have it checked out, or from the configured clone when no session is live"},
 		{Key: "o", Label: "open", Row: true, Show: row, Run: prRunBrowser, Help: "open in browser"},
 		{Key: "l", Label: "link", Row: true, Show: row, Run: prRunLink, Help: "link to an existing session"},
 		{Key: "u", Label: "unlink", Row: true, Show: linked, Run: prRunUnlink, Refuse: prNoLink, Help: "unlink the session"},
@@ -208,12 +212,25 @@ func prKeySpecs() []prKeySpec {
 	return append(specs, prTypingSpecs()...)
 }
 
-// prNoSessionRefuse is what enter and ctrl+r say on a row with no session.
+// prNoSessionRefuse is what enter says on a row with no session.
 func prNoSessionRefuse(s prRowState) string {
 	if !s.Row {
 		return ""
 	}
 	return prNoSession
+}
+
+// prReviews is whether ctrl+r has a tree to diff: the linked session's, or,
+// with no live session, the configured clone's.
+func prReviews(s prRowState) bool {
+	return s.Row && (s.Clone || (s.HasSession && s.Session != list.SessionArchived))
+}
+
+func prNoCloneRefuse(s prRowState) string {
+	if !s.Row {
+		return ""
+	}
+	return prNoClone(list.OneLine(s.Item.PR.Repo))
 }
 
 // prEnterLabel names what enter does with the row's session.
@@ -284,6 +301,8 @@ func (m *Model) prRowState() prRowState {
 	s.Busy = m.workspace.pr.busy[list.RowKey(item.PR)] != ""
 	s.Handled, s.Hidden = item.State == classify.Handled, l.SelectedHidden()
 	s.Env = m.prWriteEnvFor(item.PR)
+	clone, _ := m.workspace.pr.cfg.RepoByName(item.PR.Repo)
+	s.Clone = clone.Path != ""
 	return s
 }
 

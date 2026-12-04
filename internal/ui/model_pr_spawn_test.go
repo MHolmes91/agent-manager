@@ -623,7 +623,11 @@ func TestNoSessionHasCheckedOutErrorIsGone(t *testing.T) {
 			m := prModel(t)
 			m.handleKey(msg)
 			gone(t, name, say(m))
-			if prStatus(m) != "no session: space starts one" || m.errBar.text != "" {
+			want := "no session: space starts one"
+			if name == "ctrl+r" {
+				want = prNoClone("acme/web")
+			}
+			if prStatus(m) != want || m.errBar.text != "" {
 				t.Fatalf("%s says %q, notice %q", name, prStatus(m), m.errBar.text)
 			}
 		})

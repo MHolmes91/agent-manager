@@ -436,14 +436,22 @@ func TestNoStoreWriteOnUpdatePath(t *testing.T) {
 
 func TestCtrlRHintMatchesWhatItDoes(t *testing.T) {
 	hinted := func(m *Model) bool { return strings.Contains(ansi.Strip(m.footer().Text), "ctrl+r review") }
-	t.Run("no session", func(t *testing.T) {
+	t.Run("no session, no clone", func(t *testing.T) {
 		m := prModel(t)
+		m.workspace.pr.cfg.Repos = nil
 		if hinted(m) {
-			t.Fatal("a row with no session hints ctrl+r")
+			t.Fatal("a row with no session and no clone hints ctrl+r")
 		}
-		if _, cmd := m.handleKey(tea.KeyMsg{Type: tea.KeyCtrlR}); cmd != nil || prStatus(m) != prNoSession {
+		if _, cmd := m.handleKey(tea.KeyMsg{Type: tea.KeyCtrlR}); cmd != nil || prStatus(m) != prNoClone("acme/web") {
 			t.Fatalf("cmd %t, status %q", cmd != nil, prStatus(m))
 		}
+	})
+	t.Run("no session, a clone", func(t *testing.T) {
+		r := prSessionlessSetup(t)
+		if !hinted(r.m) {
+			t.Fatal("no ctrl+r hint")
+		}
+		r.opened(t)
 	})
 	t.Run("linked, at the head", func(t *testing.T) {
 		m := prLinkedModel(t)
@@ -514,12 +522,12 @@ func TestUnreadableHeadUsesTheWorktree(t *testing.T) {
 	}
 }
 
-func TestRemovedSessionSaysNoSession(t *testing.T) {
+func TestRemovedSessionReviewsFromTheClone(t *testing.T) {
 	m := prSpaceModel(t, nil)
 	m.workspace.pr.heads = nil
 	m.prSetData()
 	m.workspace.sessions[prSessionIndex(t, m, prLinkedID)].ID = "gone"
-	if _, cmd := m.handleKey(tea.KeyMsg{Type: tea.KeyCtrlR}); cmd != nil || prStatus(m) != prNoSession {
+	if _, cmd := m.handleKey(tea.KeyMsg{Type: tea.KeyCtrlR}); cmd == nil || m.workspace.pr.reviewing != m.workspace.pr.gen {
 		t.Fatalf("cmd %t, status %q", cmd != nil, prStatus(m))
 	}
 }

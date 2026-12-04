@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strconv"
 
@@ -44,7 +45,7 @@ func (m *Model) prWorktreeJob(p domain.PR, sess store.Session) func(context.Cont
 	gen := m.workspace.pr.gen
 	return func(ctx context.Context) prDiffMsg {
 		msg := prDiffMsg{gen: gen, sessionID: w.sessionID, number: w.number}
-		msg.worktree, msg.err = w.run(ctx)
+		msg.worktree, _, msg.err = w.run(ctx)
 		if msg.err == nil {
 			msg.notice = fmt.Sprintf("PR %d: showing the full PR diff in a throwaway worktree", w.number)
 		}
@@ -58,48 +59,71 @@ type prWorktreeWork struct {
 	configDir, sessionDir, clone, repo string
 	sessionID                          string
 	number                             int
+	// storeRepo also stores the worktree as the review repo, for a target
+	// that is only ever reviewed on it.
+	storeRepo bool
 }
 
 // run prepares the worktree and stores its base and the branch scope itself:
 // the mailbox is applied only on the next poll, after the diff has opened.
-// The repo is not stored, since the tree is thrown away; prDiffArrived picks
-// it for the open review alone.
-func (w prWorktreeWork) run(ctx context.Context) (string, error) {
+// A session's repo is not stored, since the tree is thrown away;
+// prDiffArrived picks it for the open review alone. It answers the
+// worktree's resolved path and the prepare's count in prWorktreeLedger,
+// the path also when a store write failed after the tree was made.
+func (w prWorktreeWork) run(ctx context.Context) (string, uint64, error) {
 	if w.store == nil {
-		return "", errors.New("the session store is not open")
+		return "", 0, errors.New("the session store is not open")
 	}
 	if !filepath.IsAbs(w.configDir) {
-		return "", errors.New("no config directory for the PR worktree")
+		return "", 0, errors.New("no config directory for the PR worktree")
 	}
 	root, err := prdiff.RepoRoot(ctx, w.deps, w.sessionDir)
-	if err != nil && w.clone != "" && ctx.Err() == nil {
+	if err != nil && prIsDir(w.clone) && ctx.Err() == nil {
 		root, err = prdiff.RepoRoot(ctx, w.deps, w.clone)
 	}
 	if err != nil {
 		if ctx.Err() != nil {
-			return "", ctx.Err()
+			return "", 0, ctx.Err()
 		}
-		return "", errors.New(prNoClone(w.repo))
+		return "", 0, errors.New(prNoClone(w.repo))
 	}
-	wt, err := prdiff.PrepareWorktree(ctx, w.deps, filepath.Join(w.configDir, "pr", "worktrees"), root, w.repo, w.number)
+	dir := filepath.Join(w.configDir, "pr", "worktrees")
+	prWorktreeLedger.Lock()
+	defer prWorktreeLedger.Unlock()
+	wt, err := prdiff.PrepareWorktree(ctx, w.deps, dir, root, w.repo, w.number)
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
+	epoch := prWorktreeLedger.prepared(dir, w.sessionID)
 	// The review looks the base up under the resolved path of the repo it
 	// opens.
 	key := uireviewsource.Canonical(wt.Path)
-	for _, step := range []struct {
-		name string
-		call func() error
-	}{
+	steps := []prStoreStep{
 		{"review-base", func() error { return w.store.SetReviewBase(w.sessionID, key, wt.BaseRef) }},
 		{"review-scope", func() error { return w.store.SetReviewScope(w.sessionID, "branch") }},
-	} {
+	}
+	if w.storeRepo {
+		steps = append(steps, prStoreStep{"review-repo", func() error { return w.store.SetReviewRepo(w.sessionID, key) }})
+	}
+	for _, step := range steps {
 		if err := step.call(); err != nil {
-			return "", fmt.Errorf("%s: %w", step.name, err)
+			return key, epoch, fmt.Errorf("%s: %w", step.name, err)
 		}
 	}
-	return key, nil
+	return key, epoch, nil
+}
+
+type prStoreStep struct {
+	name string
+	call func() error
+}
+
+func prIsDir(path string) bool {
+	if path == "" {
+		return false
+	}
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
 }
 
 // prReviewPick is the session whose open review a PR worktree was picked

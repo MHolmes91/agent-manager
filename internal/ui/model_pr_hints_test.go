@@ -12,6 +12,7 @@ import (
 	"github.com/YoanWai/agent-manager/internal/pr/classify"
 	"github.com/YoanWai/agent-manager/internal/pr/link"
 	"github.com/YoanWai/agent-manager/internal/pr/list"
+	"github.com/YoanWai/agent-manager/internal/pr/prconfig"
 	"github.com/YoanWai/agent-manager/internal/pr/refresh"
 	"github.com/YoanWai/agent-manager/internal/status"
 	uiframe "github.com/YoanWai/agent-manager/internal/ui/frame"
@@ -24,8 +25,11 @@ import (
 // of prHintAxes: a task that adds a key adds the axis or value that shows
 // it, and every test here walks it.
 type prHintCase struct {
-	view     list.View
-	session  string
+	view    list.View
+	session string
+	// clone configures a local clone of the PR's repo, which ctrl+r opens
+	// the diff from when there is no session.
+	clone    bool
 	draft    bool
 	closed   bool
 	readOnly bool
@@ -55,6 +59,7 @@ var prHintAxes = []struct {
 	{"view", []prHintValue{{"others", nil}, {"own", func(c *prHintCase) { c.view = list.Own }}}},
 	{"session", []prHintValue{
 		{"none", nil},
+		{"none with a clone", func(c *prHintCase) { c.clone = true }},
 		{"working", func(c *prHintCase) { c.session = status.Working }},
 		{"waiting", func(c *prHintCase) { c.session = status.Waiting }},
 		{"idle", func(c *prHintCase) { c.session = status.Idle }},
@@ -161,6 +166,9 @@ func prHintModel(t *testing.T, c prHintCase) *Model {
 	}
 	m.workspace.pr.cfg.ReadOnly = c.readOnly
 	m.release.FeedPending = c.pending
+	if c.clone {
+		m.workspace.pr.cfg.Repos = append(m.workspace.pr.cfg.Repos, prconfig.Repo{Name: "acme/web", Path: "/nonexistent/acme-web"})
+	}
 	selected := prTestPR(301, "The selected PR")
 	selected.HeadOID, selected.IsDraft, selected.State = prTestSHA, c.draft, "OPEN"
 	if c.closed {
@@ -493,7 +501,11 @@ func TestFooterRowKeysFollowPrrRules(t *testing.T) {
 		{"others, read_only", landed, row(func(s *prRowState) { s.ReadOnly = true }),
 			"space start  o open  l link  c checks  d handled  H hide"},
 		{"archived session", landed, row(func(s *prRowState) { s.Session, s.HasSession = list.SessionArchived, true }),
+			"↵ attach  space restore+revive+send  o open  l link  u unlink  a approve  C request changes  m merge  x close  c checks  d handled  H hide"},
+		{"archived session, a clone", landed, row(func(s *prRowState) { s.Session, s.HasSession, s.Clone = list.SessionArchived, true, true }),
 			"↵ attach  space restore+revive+send  ctrl+r review  o open  l link  u unlink  a approve  C request changes  m merge  x close  c checks  d handled  H hide"},
+		{"others, no session, a clone", landed, row(func(s *prRowState) { s.Clone = true }),
+			"space start  ctrl+r review  o open  l link  a approve  C request changes  m merge  x close  c checks  d handled  H hide"},
 		{"today, no session", prKeySpecs(), row(func(*prRowState) {}), "space start  o open  l link  a approve  C request changes  m merge  x close  c checks  d handled  H hide"},
 		{"today, idle session, handled, hidden", prKeySpecs(), row(func(s *prRowState) {
 			s.Session, s.HasSession, s.Handled, s.Hidden = list.SessionIdle, true, true, true

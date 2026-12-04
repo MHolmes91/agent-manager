@@ -201,7 +201,8 @@ func (m *Model) prShowFailed(sess store.Session) tea.Cmd {
 // prReviewCmd is ctrl+r. A session the last scan found at the PR's head is
 // reviewed at once; for any other the checkout is read afresh first, since the
 // scan is old by the time an agent has run gh pr checkout, and only a session
-// that read does not find at the head is reviewed on a PR worktree.
+// that read does not find at the head is reviewed on a PR worktree. A row
+// with no live session, archived or none, is reviewed from the clone.
 func (m *Model) prReviewCmd(s prRowState) tea.Cmd {
 	pr := &m.workspace.pr
 	if pr.reviewing == pr.gen {
@@ -213,18 +214,10 @@ func (m *Model) prReviewCmd(s prRowState) tea.Cmd {
 	}
 	item := s.Item
 	res := pr.resolved[list.RowKey(item.PR)]
-	if res.SessionID == "" {
-		m.prSay(prNoSession)
-		return nil
-	}
 	sess, live := m.prSessionFor(item.PR)
 	switch {
-	case !live && m.prLinkedArchived(item.PR):
-		m.prSay(prArchivedText(res))
-		return nil
 	case !live:
-		m.prSay(prNoSession)
-		return nil
+		return m.prOpenSessionlessReview(s)
 	case item.PR.HeadOID == "" || m.prCheckedOut(item.PR, sess.ID):
 		return m.prStartReview(sess, s)
 	}

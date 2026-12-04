@@ -28,6 +28,13 @@ func splitRepo(repo string) (owner, name string, err error) {
 	return owner, name, nil
 }
 
+// ValidRepo refuses any repository name but a plain owner/name, before it
+// reaches an id, a path or an argv.
+func ValidRepo(repo string) error {
+	_, _, err := splitRepo(repo)
+	return err
+}
+
 func validRemote(name string) bool {
 	return remotePattern.MatchString(name) && !strings.HasPrefix(name, "-")
 }
