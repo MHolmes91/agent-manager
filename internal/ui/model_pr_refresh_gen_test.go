@@ -85,7 +85,7 @@ func TestRDoesNotDropAPendingReviewOrWriteResult(t *testing.T) {
 				t.Fatalf("status %q after r, want %q", got, c.want)
 			}
 			m.handleMsg(rig.diff)
-			if m.workspace.pr.on || m.base != baseReview || m.review.SessionID() != prLinkedID {
+			if !m.workspace.pr.on || m.base != baseReview || m.review.SessionID() != prLinkedID {
 				t.Fatalf("the review did not open after r: PR view %t, base %v, review %q", m.workspace.pr.on, m.base, m.review.SessionID())
 			}
 		})

@@ -287,7 +287,9 @@ func (m *Model) prStartReview(sess store.Session, p domain.PR) tea.Cmd {
 }
 
 // prDiffArrived refuses a result under a card, since openDiff would close
-// the card the user opened over the view.
+// the card the user opened over the view. It keeps the PR view on beneath the
+// review, so esc there comes back to the list as it was left; the view's
+// answers and ticks find a base that is not the list and wait.
 func (m *Model) prDiffArrived(msg prDiffMsg) tea.Cmd {
 	pr := &m.workspace.pr
 	current := msg.gen == pr.gen && m.prActive() && len(m.surfaces) == 0
@@ -309,10 +311,12 @@ func (m *Model) prDiffArrived(msg prDiffMsg) tea.Cmd {
 		m.reportErr(fmt.Sprintf("the session for PR %d is no longer live", msg.number))
 		return nil
 	}
-	m.prLeave()
 	if !m.prShow(sess) {
-		return m.prShowFailed(sess)
+		cmd := m.nextEffectCmd()
+		m.reportErr(list.OneLine(sess.Name) + " is not listed in the sidebar")
+		return cmd
 	}
+	pr.list.SetStatus("")
 	cmd := m.openDiff()
 	if m.base == baseReview {
 		m.reportDone(list.OneLine(prFirstLine(msg.notice)))

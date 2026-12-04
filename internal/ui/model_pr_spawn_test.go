@@ -732,8 +732,8 @@ func TestReviewAfterACheckoutTheCacheDoesNotShowRunsTheReviewOnce(t *testing.T) 
 		t.Fatalf("review err %v, reviewed %v", msg.err, f.calls())
 	}
 	m.handleMsg(msg)
-	if m.workspace.pr.on || m.base != baseReview {
-		t.Fatal("the diff did not open")
+	if !m.workspace.pr.on || m.base != baseReview {
+		t.Fatal("the diff did not open over the PR view")
 	}
 }
 

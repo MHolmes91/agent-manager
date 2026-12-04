@@ -267,8 +267,8 @@ func TestPRReviewKeyRunsPrdiffReviewForTheMatchedSession(t *testing.T) {
 		t.Fatalf("mailbox got session %q cwd %q ref %q", f.box.sessionID, f.box.cwd, f.box.ref)
 	}
 	m.handleMsg(msg)
-	if m.workspace.pr.on || m.base != baseReview || m.review.SessionID() != prLinkedID {
-		t.Fatalf("the diff did not open: PR view %t, base %v, review %q", m.workspace.pr.on, m.base, m.review.SessionID())
+	if !m.workspace.pr.on || m.base != baseReview || m.review.SessionID() != prLinkedID {
+		t.Fatalf("the diff did not open over the PR view: PR view %t, base %v, review %q", m.workspace.pr.on, m.base, m.review.SessionID())
 	}
 	if m.errBar.text != "PR 101: showing the full PR diff" || !m.errBar.worked() {
 		t.Fatalf("notice %q (worked %t)", m.errBar.text, m.errBar.worked())
@@ -325,12 +325,16 @@ func TestPRReviewResultForAnUnlistedSessionStaysInPRMode(t *testing.T) {
 	m.workspace.sessions[i].ID = "unlisted"
 	m.workspace.sessions[i].Name = "un\x1b]52;c;aGk=\x07listed\u009b"
 	before, beforeOK := m.rail.Selected()
+	gen := m.workspace.pr.gen
 	m.handleMsg(prDiffMsg{gen: m.workspace.pr.gen, sessionID: "unlisted", number: 101, notice: "PR 101: showing the full PR diff"})
 	if m.base != baseList || m.review.Active() || !m.prActive() {
 		t.Fatalf("a review for an unlisted session: base %v, review %t, PR view %t", m.base, m.review.Active(), m.prActive())
 	}
 	if after, ok := m.rail.Selected(); after != before || ok != beforeOK {
 		t.Fatalf("the rail selection moved from %+v to %+v", before, after)
+	}
+	if m.workspace.pr.gen != gen {
+		t.Fatalf("the refused review re-entered the view: gen %d, was %d", m.workspace.pr.gen, gen)
 	}
 	if m.errBar.text != "unlisted is not listed in the sidebar" {
 		t.Fatalf("notice %q, want the session named inert", m.errBar.text)
