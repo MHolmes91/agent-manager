@@ -34,9 +34,9 @@ type prSessionless struct {
 }
 
 type prSessionlessMsg struct {
-	gen    uint64
-	target prSessionless
-	err    error
+	gen, seq uint64
+	target   prSessionless
+	err      error
 }
 
 type prSessionlessClearedMsg struct{ err error }
@@ -155,7 +155,7 @@ func (m *Model) prOpenSessionlessReview(s prRowState) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
-		msg := prSessionlessMsg{gen: gen, target: target}
+		msg := prSessionlessMsg{gen: gen, seq: w.seq, target: target}
 		msg.target.path, msg.target.epoch, msg.err = w.run(ctx)
 		return msg
 	}
@@ -170,10 +170,13 @@ func (m *Model) prSessionlessArrived(msg prSessionlessMsg) tea.Cmd {
 	if msg.gen == pr.gen {
 		pr.reviewing = 0
 	}
-	if errors.Is(msg.err, errPRSuperseded) {
+	t := msg.target
+	if errors.Is(msg.err, errPRSuperseded) || m.prOvertaken(msg.seq) {
+		if t.path != "" {
+			pr.reviewDone = append(pr.reviewDone, t)
+		}
 		return nil
 	}
-	t := msg.target
 	if t.path != "" && (msg.err != nil || !current || m.effects.Quitting) {
 		pr.reviewDone = append(pr.reviewDone, t)
 	}
@@ -297,6 +300,12 @@ func (m *Model) prSessionlessCleared(msg prSessionlessClearedMsg) {
 }
 
 var errPRSuperseded = errors.New("superseded by a newer request")
+
+// prOvertaken is whether a newer open or sweep took over from the request
+// seq answers, which then has nothing to say about the view as it is now.
+func (m *Model) prOvertaken(seq uint64) bool {
+	return seq != 0 && !prWorktreeLedger.current(prWorktreesDir(m.services.configDir), seq)
+}
 
 func prWorktreesDir(configDir string) string { return filepath.Join(configDir, "pr", "worktrees") }
 

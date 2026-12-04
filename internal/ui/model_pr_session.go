@@ -28,7 +28,10 @@ type prHeadsMsg struct {
 // runs while the view is still on: the answer is fenced like a fetch, and a
 // refused one can still say which PR it was for.
 type prDiffMsg struct {
-	gen       uint64
+	gen uint64
+	// seq is the request number in prWorktreeLedger the reply answers; zero
+	// for a reply no worktree request stands behind.
+	seq       uint64
 	sessionID string
 	number    int
 	notice    string
@@ -279,7 +282,7 @@ func (m *Model) prStartReview(sess store.Session, s prRowState) tea.Cmd {
 		if notAt := (*prdiff.NotAtHeadError)(nil); errors.As(err, &notAt) {
 			return worktree(ctx)
 		}
-		return prDiffMsg{gen: gen, sessionID: id, number: number, notice: notice, err: err}
+		return prDiffMsg{gen: gen, seq: seq, sessionID: id, number: number, notice: notice, err: err}
 	}
 }
 
@@ -307,7 +310,7 @@ func (m *Model) prDiffArrived(msg prDiffMsg) tea.Cmd {
 		pr.reviewing = 0
 	}
 	switch {
-	case m.effects.Quitting, errors.Is(msg.err, errPRSuperseded):
+	case m.effects.Quitting, errors.Is(msg.err, errPRSuperseded), m.prOvertaken(msg.seq):
 		return nil
 	case msg.err != nil:
 		m.reportErr(list.OneLine(prFirstLine(msg.err.Error())))

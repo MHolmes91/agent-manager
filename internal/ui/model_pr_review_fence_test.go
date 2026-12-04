@@ -1,13 +1,17 @@
 package ui
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/YoanWai/agent-manager/internal/pr/exec"
+	"github.com/YoanWai/agent-manager/internal/pr/link"
+	"github.com/YoanWai/agent-manager/internal/pr/prdiff"
 )
 
 // prLeaveAndEnter is the user leaving the PR view and coming back, which
@@ -351,4 +355,206 @@ func TestAStaleRequestWhoseCloneIsGoneIsStillSuperseded(t *testing.T) {
 			t.Fatalf("the dropped answer changed things: notice %q, base %v", r.m.errBar.text, r.m.base)
 		}
 	})
+}
+
+// prHoldFetch makes the first PR fetch wait for release, answering fail
+// when it is not nil, so a review can be held while it holds the ledger.
+func prHoldFetch(t *testing.T, fail error) (started <-chan struct{}, release func()) {
+	t.Helper()
+	begun, free := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	base := prReviewDeps
+	prReviewDeps = func(dir string) prdiff.Deps {
+		d := base(dir)
+		inner := d.Fetch
+		d.Fetch = func(ctx context.Context, root, repo string, n int, remote string) (prdiff.Refs, error) {
+			once.Do(func() { close(begun) })
+			<-free
+			if fail != nil {
+				return prdiff.Refs{}, fail
+			}
+			return inner(ctx, root, repo, n, remote)
+		}
+		return d
+	}
+	t.Cleanup(func() { prReviewDeps = base })
+	var freed sync.Once
+	return begun, func() { freed.Do(func() { close(free) }) }
+}
+
+func prDirectModel(t *testing.T) (*Model, *prFakeReview) {
+	t.Helper()
+	m := prLinkedModel(t)
+	f := &prFakeReview{}
+	prWireReview(t, m, f)
+	m.services.configDir = t.TempDir()
+	return m, f
+}
+
+func prReissue(t *testing.T, m *Model) {
+	t.Helper()
+	m.prLeave()
+	m.prEnter()
+	if _, cmd := m.handleKey(prCtrlR); cmd == nil {
+		t.Fatalf("the newer ctrl+r returned no command; status %q", prStatus(m))
+	}
+}
+
+func TestAReviewHeldInItsFetchAnswersNothingOverANewerRequest(t *testing.T) {
+	for name, fail := range map[string]error{"failure": errors.New("fetch PR 101: git exited 128: fatal: boom"), "success": nil} {
+		t.Run(name, func(t *testing.T) {
+			m, _ := prDirectModel(t)
+			started, release := prHoldFetch(t, fail)
+			_, old := m.handleKey(prCtrlR)
+			if old == nil {
+				t.Fatalf("ctrl+r returned no review; status %q", prStatus(m))
+			}
+			answer := make(chan prDiffMsg, 1)
+			go func() { answer <- old().(prDiffMsg) }()
+			<-started
+			prReissue(t, m)
+			status := m.errBar.text
+			release()
+			msg := <-answer
+			if errors.Is(msg.err, errPRSuperseded) {
+				t.Fatal("test setup: the held review was already refused")
+			}
+			if _, cmd := m.handleMsg(msg); cmd != nil || m.errBar.text != status || m.base != baseList {
+				t.Fatalf("the overtaken answer changed things: notice %q (was %q), base %v", m.errBar.text, status, m.base)
+			}
+		})
+	}
+}
+
+func TestAReviewThatFinishedBeforeANewerRequestAnswersNothingAfterIt(t *testing.T) {
+	m, _ := prDirectModel(t)
+	_, old := m.handleKey(prCtrlR)
+	msg := old().(prDiffMsg)
+	if msg.err != nil {
+		t.Fatal(msg.err)
+	}
+	prReissue(t, m)
+	status := m.errBar.text
+	if _, cmd := m.handleMsg(msg); cmd != nil || m.errBar.text != status || m.base != baseList {
+		t.Fatalf("the overtaken answer changed things: notice %q (was %q), base %v", m.errBar.text, status, m.base)
+	}
+}
+
+func TestAnErrorOfARequestOvertakenBeforeItsDeliveryIsNotReported(t *testing.T) {
+	t.Run("session-less", func(t *testing.T) {
+		r := prSessionlessSetup(t)
+		gone := t.TempDir()
+		r.git.allow(gone)
+		r.m.workspace.pr.cfg.Repos[0].Path = gone
+		_, old := r.m.handleKey(prCtrlR)
+		msg := old().(prSessionlessMsg)
+		if msg.err == nil || errors.Is(msg.err, errPRSuperseded) {
+			t.Fatalf("test setup: the request answered %v", msg.err)
+		}
+		prLeaveAndEnter(r)
+		r.m.workspace.pr.cfg.Repos[0].Path = r.repo
+		if _, cmd := r.m.handleKey(prCtrlR); cmd == nil {
+			t.Fatalf("the newer ctrl+r returned no prepare; status %q", prStatus(r.m))
+		}
+		status := r.m.errBar.text
+		if _, cmd := r.m.handleMsg(msg); cmd != nil || r.m.errBar.text != status {
+			t.Fatalf("the overtaken error was reported: %q (was %q)", r.m.errBar.text, status)
+		}
+	})
+	t.Run("linked session", func(t *testing.T) {
+		r := prWorktreeSetup(t)
+		gone := t.TempDir()
+		r.git.allow(gone)
+		prLinkedSession(t, r.m).Cwd = gone
+		stale := r.diffMsg(t, r.prepare(t))
+		if stale.err == nil || errors.Is(stale.err, errPRSuperseded) {
+			t.Fatalf("test setup: the request answered %v", stale.err)
+		}
+		prLinkedSession(t, r.m).Cwd = r.repo
+		prLeaveAndEnter(r)
+		r.prepare(t)
+		status := r.m.errBar.text
+		if _, cmd := r.m.handleMsg(stale); cmd != nil || r.m.errBar.text != status {
+			t.Fatalf("the overtaken error was reported: %q (was %q)", r.m.errBar.text, status)
+		}
+	})
+}
+
+func TestASessionlessPrepareOvertakenAtDeliveryStillClearsWhatItMade(t *testing.T) {
+	r := prSessionlessSetup(t)
+	_, old := r.m.handleKey(prCtrlR)
+	msg := old().(prSessionlessMsg)
+	prLeaveAndEnter(r)
+	r.m.handleKey(prCtrlR)
+	status := r.m.errBar.text
+	_, cmd := r.m.handleMsg(msg)
+	if r.m.base != baseList || r.m.errBar.text != status {
+		t.Fatalf("the overtaken answer opened or spoke: base %v, notice %q", r.m.base, r.m.errBar.text)
+	}
+	if cleared := prMsgOf[prSessionlessClearedMsg](t, cmd); cleared.err != nil {
+		t.Fatal(cleared.err)
+	}
+	if got := r.storedFor(t, prSyntheticID); got != (prStoredReview{}) || prDirEntries(t, r.dir()) != nil {
+		t.Fatalf("the overtaken prepare left %+v and %v", got, prDirEntries(t, r.dir()))
+	}
+}
+
+func TestTheFallbackChecksItsRequestAgainAfterARealNotAtHead(t *testing.T) {
+	r := prWorktreeSetup(t)
+	r.m.handleMsg(prHeadsMsg{gen: r.m.workspace.pr.gen, heads: []link.Head{{SessionID: prLinkedID, Repo: "acme/web", SHA: prTestSHA}}})
+	var mu sync.Mutex
+	fetched, fired := false, false
+	base := prReviewDeps
+	prReviewDeps = func(dir string) prdiff.Deps {
+		d := base(dir)
+		fetch, inner := d.Fetch, d.Git
+		d.Fetch = func(ctx context.Context, root, repo string, n int, remote string) (prdiff.Refs, error) {
+			refs, err := fetch(ctx, root, repo, n, remote)
+			mu.Lock()
+			fetched = true
+			mu.Unlock()
+			return refs, err
+		}
+		d.Git = prGitHook{inner: inner, before: func() {
+			mu.Lock()
+			defer mu.Unlock()
+			if fetched && !fired {
+				fired = true
+				prWorktreeLedger.request(prWorktreesDir(r.config))
+			}
+		}}
+		return d
+	}
+	t.Cleanup(func() { prReviewDeps = base })
+	_, cmd := r.m.handleKey(prCtrlR)
+	if cmd == nil {
+		t.Fatalf("ctrl+r returned no review; status %q", prStatus(r.m))
+	}
+	msg := r.diffMsg(t, cmd)
+	if !fired {
+		t.Fatal("test setup: the direct review never reached the fallback")
+	}
+	if !errors.Is(msg.err, errPRSuperseded) || msg.worktree != "" {
+		t.Fatalf("the fallback answered err %v, worktree %q", msg.err, msg.worktree)
+	}
+	if r.fetches != 1 || prDirEntries(t, r.dir()) != nil || prWorktreeCount(t, r.repo) != 1 {
+		t.Fatalf("the fallback prepared: fetches %d, trees %v", r.fetches, prDirEntries(t, r.dir()))
+	}
+	if got := r.stored(t); got != (prStoredReview{}) || r.mailboxUsed() {
+		t.Fatalf("the fallback wrote rows %+v or the mailbox", got)
+	}
+	status := r.m.errBar.text
+	if _, next := r.m.handleMsg(msg); next != nil || r.m.errBar.text != status {
+		t.Fatalf("the dropped answer changed things: notice %q (was %q)", r.m.errBar.text, status)
+	}
+}
+
+type prGitHook struct {
+	inner  exec.Runner
+	before func()
+}
+
+func (g prGitHook) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
+	g.before()
+	return g.inner.Run(ctx, name, args...)
 }

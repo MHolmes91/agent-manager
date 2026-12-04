@@ -46,7 +46,7 @@ func (m *Model) prWorktreeJob(p domain.PR, sess store.Session) (func(context.Con
 	}
 	gen := m.workspace.pr.gen
 	return func(ctx context.Context) prDiffMsg {
-		msg := prDiffMsg{gen: gen, sessionID: w.sessionID, number: w.number}
+		msg := prDiffMsg{gen: gen, seq: w.seq, sessionID: w.sessionID, number: w.number}
 		msg.worktree, _, msg.err = w.run(ctx)
 		if msg.err == nil {
 			msg.notice = fmt.Sprintf("PR %d: showing the full PR diff in a throwaway worktree", w.number)
