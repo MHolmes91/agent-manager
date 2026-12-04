@@ -293,7 +293,7 @@ func (m *Model) prDiffArrived(msg prDiffMsg) tea.Cmd {
 		pr.reviewing = 0
 	}
 	switch {
-	case m.effects.Quitting:
+	case m.effects.Quitting, errors.Is(msg.err, errPRSuperseded):
 		return nil
 	case msg.err != nil:
 		m.reportErr(list.OneLine(prFirstLine(msg.err.Error())))

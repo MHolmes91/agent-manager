@@ -13,21 +13,40 @@ import (
 // worktreeName is <owner>-<name>-<n>, the only entry name a sweep removes.
 var worktreeName = regexp.MustCompile(`^[A-Za-z0-9_.-]+-[1-9][0-9]*$`)
 
-// checkWorktreeDir refuses any dir but an absolute <config dir>/pr/worktrees,
-// so a wrong argument cannot point the sweep at a root or a home directory.
+// checkWorktreeDir refuses any dir but an absolute, already clean
+// <config dir>/pr/worktrees that neither it nor its pr parent redirects, so
+// a wrong argument cannot point the sweep at a root, a home directory or a
+// tree outside the profile. Callers go on to use dir itself, never a
+// cleaned or resolved copy, so what was checked is what is touched.
 func checkWorktreeDir(dir string) error {
 	if !filepath.IsAbs(dir) {
 		return fmt.Errorf("worktree directory %q is not absolute", dir)
 	}
 	clean := filepath.Clean(dir)
+	if dir != clean {
+		return fmt.Errorf("worktree directory %q is not in its clean form %q", dir, clean)
+	}
 	if filepath.Dir(clean) == clean {
 		return fmt.Errorf("worktree directory %q is a filesystem root", dir)
 	}
 	if home, err := os.UserHomeDir(); err == nil && home != "" && clean == filepath.Clean(home) {
 		return fmt.Errorf("worktree directory %q is the home directory", dir)
 	}
-	if filepath.Base(clean) != "worktrees" || filepath.Base(filepath.Dir(clean)) != "pr" {
+	parent := filepath.Dir(clean)
+	if filepath.Base(clean) != "worktrees" || filepath.Base(parent) != "pr" {
 		return fmt.Errorf("worktree directory %q does not end in pr/worktrees", dir)
+	}
+	for _, p := range []string{parent, clean} {
+		info, err := os.Lstat(p)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() {
+			return fmt.Errorf("%s is not a directory or is a symlink", p)
+		}
 	}
 	return nil
 }
@@ -97,23 +116,17 @@ func PrepareWorktree(ctx context.Context, d Deps, dir, repoRoot, repo string, n 
 // SweepWorktrees removes every directory directly under dir named
 // <owner>-<name>-<n>, through git when it is a worktree so its repository
 // forgets it, and by deleting it otherwise. Symlinks, files and other names
-// are left alone. dir must be an absolute .../pr/worktrees that is not a
-// symlink. It tries every entry and returns the first error.
+// are left alone. dir must be an absolute, clean .../pr/worktrees that, like
+// its pr parent, is not a symlink. It tries every entry and returns the first
+// error.
 func SweepWorktrees(ctx context.Context, d Deps, dir string) error {
 	if err := checkWorktreeDir(dir); err != nil {
 		return err
 	}
-	info, err := os.Lstat(dir)
+	list, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
-	if err != nil {
-		return err
-	}
-	if !info.IsDir() {
-		return fmt.Errorf("%s is not a directory", dir)
-	}
-	list, err := os.ReadDir(dir)
 	if err != nil {
 		return err
 	}

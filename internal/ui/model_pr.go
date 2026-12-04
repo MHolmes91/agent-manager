@@ -190,7 +190,7 @@ func (m *Model) prEnter() tea.Cmd {
 	m.prSayLateError()
 	m.mouse.pressed = clickTarget{}
 	m.takeForeground()
-	return tea.Batch(m.prConfigCmd(false), m.prHeadsCmd())
+	return tea.Batch(m.prConfigCmd(false), m.prHeadsCmd(), m.prSweepCmd())
 }
 
 func (m *Model) prLeave() {
@@ -327,6 +327,9 @@ func (m *Model) prRoute(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		return m, m.prSessionlessArrived(msg), true
 	case prSessionlessClearedMsg:
 		m.prSessionlessCleared(msg)
+		return m, nil, true
+	case prSweepMsg:
+		m.prSwept(msg)
 		return m, nil, true
 	case prSendTickMsg:
 		return m, m.prSendTicked(msg), true

@@ -41,6 +41,7 @@ func (m *Model) prWorktreeJob(p domain.PR, sess store.Session) func(context.Cont
 	w := prWorktreeWork{
 		deps: prReviewDeps(m.services.configDir), store: m.services.store, configDir: m.services.configDir,
 		sessionDir: m.sessionDir(sess), clone: clone.Path, repo: p.Repo, number: p.Number, sessionID: sess.ID,
+		seq: prWorktreeLedger.request(prWorktreesDir(m.services.configDir)),
 	}
 	gen := m.workspace.pr.gen
 	return func(ctx context.Context) prDiffMsg {
@@ -59,6 +60,8 @@ type prWorktreeWork struct {
 	configDir, sessionDir, clone, repo string
 	sessionID                          string
 	number                             int
+	// seq is the request number the update path took in prWorktreeLedger.
+	seq uint64
 	// storeRepo also stores the worktree as the review repo, for a target
 	// that is only ever reviewed on it.
 	storeRepo bool
@@ -68,8 +71,10 @@ type prWorktreeWork struct {
 // the mailbox is applied only on the next poll, after the diff has opened.
 // A session's repo is not stored, since the tree is thrown away;
 // prDiffArrived picks it for the open review alone. It answers the
-// worktree's resolved path and the prepare's count in prWorktreeLedger,
-// the path also when a store write failed after the tree was made.
+// worktree's resolved path and the request's number in prWorktreeLedger,
+// the path also when a store write failed after the tree was made. A
+// request a newer one overtook while it waited answers errPRSuperseded and
+// has touched nothing.
 func (w prWorktreeWork) run(ctx context.Context) (string, uint64, error) {
 	if w.store == nil {
 		return "", 0, errors.New("the session store is not open")
@@ -87,14 +92,17 @@ func (w prWorktreeWork) run(ctx context.Context) (string, uint64, error) {
 		}
 		return "", 0, errors.New(prNoClone(w.repo))
 	}
-	dir := filepath.Join(w.configDir, "pr", "worktrees")
+	dir := prWorktreesDir(w.configDir)
 	prWorktreeLedger.Lock()
 	defer prWorktreeLedger.Unlock()
+	if !prWorktreeLedger.current(dir, w.seq) {
+		return "", 0, errPRSuperseded
+	}
 	wt, err := prdiff.PrepareWorktree(ctx, w.deps, dir, root, w.repo, w.number)
 	if err != nil {
 		return "", 0, err
 	}
-	epoch := prWorktreeLedger.prepared(dir, w.sessionID)
+	epoch := prWorktreeLedger.prepared(dir, w.sessionID, w.seq)
 	// The review looks the base up under the resolved path of the repo it
 	// opens.
 	key := uireviewsource.Canonical(wt.Path)

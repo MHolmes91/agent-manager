@@ -566,3 +566,113 @@ func TestPrepareWorktreeStopsWhenTheSweepFails(t *testing.T) {
 		t.Fatalf("the clone has %d worktrees, want 1", n)
 	}
 }
+
+// victimTree is a worktree-named directory a refused sweep must leave.
+func victimTree(t *testing.T, dir string) string {
+	t.Helper()
+	victim := filepath.Join(dir, "acme-widgets-3")
+	if err := os.MkdirAll(victim, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(victim, "keep.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Join(victim, "keep.txt")
+}
+
+// refusedDirs are the shapes of one pr/worktrees that must all be refused
+// untouched: each is a dir another path component redirects, or spells
+// differently from its clean form.
+func refusedDirs(t *testing.T) (dirs map[string]string, kept []string) {
+	t.Helper()
+	real := wtDir(t)
+	kept = append(kept, victimTree(t, real))
+
+	target := t.TempDir()
+	kept = append(kept, victimTree(t, target))
+	linked := wtDir(t)
+	if err := os.MkdirAll(filepath.Dir(linked), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, linked); err != nil {
+		t.Fatal(err)
+	}
+
+	elsewhere := t.TempDir()
+	kept = append(kept, victimTree(t, filepath.Join(elsewhere, "worktrees")))
+	parentLinked := filepath.Join(t.TempDir(), "pr")
+	if err := os.Symlink(elsewhere, parentLinked); err != nil {
+		t.Fatal(err)
+	}
+
+	dirs = map[string]string{"symlinked pr parent": filepath.Join(parentLinked, "worktrees")}
+	sep := string(filepath.Separator)
+	for name, dir := range map[string]string{"real": real, "symlinked worktrees": linked} {
+		dirs[name+" with a trailing separator"] = dir + sep
+		dirs[name+" with a trailing dot"] = dir + sep + "."
+		dirs[name+" with a dotdot"] = dir + sep + "x" + sep + ".."
+	}
+	return dirs, kept
+}
+
+func TestSweepRefusesAnUncleanOrRedirectedDir(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need privileges on Windows")
+	}
+	dirs, kept := refusedDirs(t)
+	for name, dir := range dirs {
+		fake := &prexec.Fake{}
+		if err := SweepWorktrees(context.Background(), Deps{Git: fake}, dir); err == nil {
+			t.Errorf("%s: SweepWorktrees(%q) succeeded, want a refusal", name, dir)
+		}
+		if len(fake.Calls) != 0 {
+			t.Errorf("%s: git calls = %+v", name, fake.Calls)
+		}
+	}
+	for _, p := range kept {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("%s is gone: %v", p, err)
+		}
+	}
+}
+
+func TestPrepareWorktreeRefusesABadDirBeforeAnyCall(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need privileges on Windows")
+	}
+	dirs, kept := refusedDirs(t)
+	file := filepath.Join(t.TempDir(), "pr", "worktrees")
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dirs["a file"] = file
+
+	fake := &prexec.Fake{}
+	d := Deps{
+		Git: fake,
+		Info: func(context.Context, string, string, int) (Info, error) {
+			t.Error("gh was asked")
+			return Info{}, nil
+		},
+		Fetch: func(context.Context, string, string, int, string) (Refs, error) {
+			t.Error("the fetch ran")
+			return Refs{}, nil
+		},
+	}
+	for name, dir := range dirs {
+		if _, err := PrepareWorktree(context.Background(), d, dir, t.TempDir(), "acme/widgets", 3); err == nil {
+			t.Errorf("%s: PrepareWorktree(%q) succeeded, want a refusal", name, dir)
+		}
+	}
+	if len(fake.Calls) != 0 {
+		t.Fatalf("a refused dir ran git: %+v", fake.Calls)
+	}
+	for _, p := range kept {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("%s is gone: %v", p, err)
+		}
+	}
+}
