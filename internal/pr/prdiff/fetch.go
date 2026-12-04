@@ -16,11 +16,18 @@ const fetchTimeout = 30 * time.Second
 
 var branchPattern = regexp.MustCompile(`^[A-Za-z0-9._/@-]+$`)
 
-// Fetch writes the PR head and its base branch to refs/am-pr/<number>/head
-// and refs/am-pr/<number>/base, touching no other ref and not the work tree.
-func Fetch(ctx context.Context, repoRoot string, number int, baseBranch string) (Refs, error) {
+// FetchFunc fetches PR number from remote; Fetch is the production one.
+type FetchFunc func(ctx context.Context, repoRoot, remote string, number int, baseBranch string) (Refs, error)
+
+// Fetch writes the PR head and its base branch, both read from remote, to
+// refs/am-pr/<number>/head and refs/am-pr/<number>/base, touching no other
+// ref and not the work tree.
+func Fetch(ctx context.Context, repoRoot, remote string, number int, baseBranch string) (Refs, error) {
 	if number <= 0 {
 		return Refs{}, fmt.Errorf("invalid PR number %d", number)
+	}
+	if !validRemote(remote) {
+		return Refs{}, fmt.Errorf("invalid remote %q", remote)
 	}
 	if !branchPattern.MatchString(baseBranch) || strings.HasPrefix(baseBranch, "-") {
 		return Refs{}, fmt.Errorf("invalid base branch %q", baseBranch)
@@ -32,9 +39,9 @@ func Fetch(ctx context.Context, repoRoot string, number int, baseBranch string) 
 	}
 	ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
 	defer cancel()
-	// An empty refmap stops a configured remote.origin.fetch from also
-	// updating refs/remotes/origin/<base>.
-	_, stderr, code, err := runGitStderr(ctx, repoRoot, "fetch", "--no-tags", "--refmap=", "origin",
+	// An empty refmap stops a configured remote.<remote>.fetch from also
+	// updating refs/remotes/<remote>/<base>.
+	_, stderr, code, err := runGitStderr(ctx, repoRoot, "fetch", "--no-tags", "--refmap=", remote,
 		fmt.Sprintf("+refs/pull/%d/head:%s", number, refs.Head),
 		fmt.Sprintf("+refs/heads/%s:%s", baseBranch, refs.Base),
 	)

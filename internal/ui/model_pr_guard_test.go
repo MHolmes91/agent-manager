@@ -28,7 +28,7 @@ func init() {
 	real := prReviewDeps
 	prReviewDeps = func(configDir string) prdiff.Deps {
 		d := real(configDir)
-		d.Info = func(_ context.Context, _ string, number int) (prdiff.Info, error) {
+		d.Info = func(_ context.Context, _, _ string, number int) (prdiff.Info, error) {
 			panic(fmt.Sprintf("internal/ui test reached the production gh pr view %d", number))
 		}
 		return d
@@ -69,6 +69,6 @@ func TestTheGuardReviewDepsNeverAskGitHub(t *testing.T) {
 			t.Fatalf("recovered %q, want a panic naming gh pr view", got)
 		}
 	}()
-	_, _ = prReviewDeps("").Info(ctx, t.TempDir(), 1)
+	_, _ = prReviewDeps("").Info(ctx, t.TempDir(), "", 1)
 	t.Fatal("the guard review deps returned instead of panicking")
 }

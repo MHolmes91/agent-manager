@@ -95,11 +95,11 @@ func TestPRDiffCallsReview(t *testing.T) {
 			var gotNumber int
 			mailbox := &recordingMailbox{}
 			deps := prdiff.Deps{
-				Info: func(_ context.Context, _ string, number int) (prdiff.Info, error) {
+				Info: func(_ context.Context, _, _ string, number int) (prdiff.Info, error) {
 					gotNumber = number
 					return prdiff.Info{BaseBranch: "main", HeadSHA: head}, nil
 				},
-				Fetch: func(_ context.Context, repoRoot string, number int, _ string) (prdiff.Refs, error) {
+				Fetch: func(_ context.Context, repoRoot, _ string, number int, _ string) (prdiff.Refs, error) {
 					refs := prdiff.Refs{Head: fmt.Sprintf("refs/am-pr/%d/head", number), Base: fmt.Sprintf("refs/am-pr/%d/base", number)}
 					prGit(t, repoRoot, "update-ref", refs.Head, head)
 					prGit(t, repoRoot, "update-ref", refs.Base, last)

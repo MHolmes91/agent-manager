@@ -229,13 +229,13 @@ func prWireReview(t *testing.T, m *Model, f *prFakeReview) string {
 	old := prReviewDeps
 	prReviewDeps = func(string) prdiff.Deps {
 		return prdiff.Deps{
-			Info: func(_ context.Context, _ string, number int) (prdiff.Info, error) {
+			Info: func(_ context.Context, _, _ string, number int) (prdiff.Info, error) {
 				f.mu.Lock()
 				defer f.mu.Unlock()
 				f.numbers = append(f.numbers, number)
 				return prdiff.Info{BaseBranch: "main", HeadSHA: head}, f.infoErr
 			},
-			Fetch: func(context.Context, string, int, string) (prdiff.Refs, error) {
+			Fetch: func(context.Context, string, string, int, string) (prdiff.Refs, error) {
 				return prdiff.Refs{Head: "HEAD", Base: "HEAD"}, nil
 			},
 			Mailbox: &f.box,

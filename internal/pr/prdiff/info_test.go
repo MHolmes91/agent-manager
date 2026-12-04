@@ -35,7 +35,7 @@ echo '{"baseRefName":"main","headRefOid":"0123456789abcdef0123456789abcdef012345
 		t.Fatal(err)
 	}
 
-	got, err := GHInfo(context.Background(), repo, 12)
+	got, err := GHInfo(context.Background(), repo, "", 12)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +60,7 @@ echo '{"baseRefName":"main","headRefOid":"0123456789abcdef0123456789abcdef012345
 func TestGHInfoFailureNamesGH(t *testing.T) {
 	fakeGH(t, "echo 'not logged in' >&2\nexit 1\n")
 
-	_, err := GHInfo(context.Background(), t.TempDir(), 12)
+	_, err := GHInfo(context.Background(), t.TempDir(), "", 12)
 	if err == nil {
 		t.Fatal("expected error")
 	}
@@ -74,7 +74,7 @@ func TestGHInfoFailureNamesGH(t *testing.T) {
 func TestGHInfoMissingGH(t *testing.T) {
 	t.Setenv("PATH", "")
 
-	_, err := GHInfo(context.Background(), t.TempDir(), 12)
+	_, err := GHInfo(context.Background(), t.TempDir(), "", 12)
 	if err == nil {
 		t.Fatal("expected error")
 	}

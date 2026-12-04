@@ -69,7 +69,7 @@ func head(ctx context.Context, d Dir) *Head {
 	if !ok {
 		return nil
 	}
-	repo, ok := parseRepo(remote)
+	repo, ok := ParseRepo(remote)
 	if !ok {
 		return nil
 	}
@@ -91,8 +91,8 @@ func Match(heads []Head, pr domain.PR) (sessionID string, ok bool) {
 	return "", false
 }
 
-// parseRepo extracts "owner/name" from a GitHub-style remote URL.
-func parseRepo(remote string) (string, bool) {
+// ParseRepo extracts "owner/name" from a GitHub-style remote URL.
+func ParseRepo(remote string) (string, bool) {
 	remote = strings.TrimSpace(remote)
 	var path string
 	if strings.Contains(remote, "://") {

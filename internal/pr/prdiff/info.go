@@ -16,12 +16,21 @@ type Info struct {
 	HeadSHA    string `json:"headRefOid"`
 }
 
-// InfoFunc reads Info for a PR; GHInfo is the production implementation.
-type InfoFunc func(ctx context.Context, repoRoot string, number int) (Info, error)
+// InfoFunc reads Info for a PR of repo ("owner/name"); GHInfo is the
+// production implementation.
+type InfoFunc func(ctx context.Context, repoRoot, repo string, number int) (Info, error)
 
-// GHInfo asks gh for the PR's base branch and head commit.
-func GHInfo(ctx context.Context, repoRoot string, number int) (Info, error) {
-	cmd := exec.CommandContext(ctx, "gh", "pr", "view", strconv.Itoa(number), "--json", "baseRefName,headRefOid")
+// GHInfo asks gh for the PR's base branch and head commit. An empty repo
+// lets gh pick the repository from repoRoot's remotes.
+func GHInfo(ctx context.Context, repoRoot, repo string, number int) (Info, error) {
+	args := []string{"pr", "view", strconv.Itoa(number)}
+	if repo != "" {
+		if _, _, err := splitRepo(repo); err != nil {
+			return Info{}, err
+		}
+		args = append(args, "--repo", repo)
+	}
+	cmd := exec.CommandContext(ctx, "gh", append(args, "--json", "baseRefName,headRefOid")...)
 	cmd.Dir = repoRoot
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout

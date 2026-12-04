@@ -82,7 +82,10 @@ func runGitStderr(ctx context.Context, root string, args ...string) (stdout, std
 // gitCommand turns git's prompts off, since nothing can answer a
 // credential or ssh prompt here, so git fails instead.
 func gitCommand(ctx context.Context, root string, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", root}, args...)...)
+	return promptless(exec.CommandContext(ctx, "git", append([]string{"-C", root}, args...)...))
+}
+
+func promptless(cmd *exec.Cmd) *exec.Cmd {
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "SSH_ASKPASS_REQUIRE=never")
 	cmd.WaitDelay = time.Second
 	detachTerminal(cmd)

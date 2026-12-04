@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"strings"
+
+	prexec "github.com/YoanWai/agent-manager/internal/pr/exec"
 )
 
 // Mailbox is the part of sessioncmd.Mailbox that points the review screen.
@@ -15,14 +17,30 @@ type Mailbox interface {
 
 type Deps struct {
 	Info    InfoFunc
-	Fetch   func(ctx context.Context, repoRoot string, number int, baseBranch string) (Refs, error)
+	Fetch   FetchFunc
 	Mailbox Mailbox
+	// Git runs the git calls of RemoteFor, PrepareWorktree and
+	// SweepWorktrees; nil runs git with its prompts off.
+	Git prexec.Runner
+}
+
+// ReviewOptions are Review's optional inputs.
+type ReviewOptions struct {
+	// Repo is the PR's "owner/name". Empty fetches from origin and lets gh
+	// pick the repository, as phase 1 did.
+	Repo string
 }
 
 // Review points the session's review screen at PR number, diffing from last
 // when it is still an ancestor of the PR head. Nothing is written to the
 // mailbox unless the worktree is checked out at the PR head.
 func Review(ctx context.Context, d Deps, sessionID, cwd string, number int, last string) (string, error) {
+	return ReviewFor(ctx, d, sessionID, cwd, number, last, ReviewOptions{})
+}
+
+// ReviewFor is Review for the PR of o.Repo, fetched from the remote that
+// points at it.
+func ReviewFor(ctx context.Context, d Deps, sessionID, cwd string, number int, last string, o ReviewOptions) (string, error) {
 	out, code, err := runGit(ctx, cwd, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return "", err
@@ -32,30 +50,20 @@ func Review(ctx context.Context, d Deps, sessionID, cwd string, number int, last
 		return "", fmt.Errorf("not inside a git repository: %s", cwd)
 	}
 
-	info, err := d.Info(ctx, root, number)
+	remote, err := RemoteFor(ctx, d, root, o.Repo)
 	if err != nil {
 		return "", err
 	}
-	if info.BaseBranch == "" || info.HeadSHA == "" {
-		return "", fmt.Errorf("gh pr view %d returned no base branch or head commit", number)
-	}
-
-	refs, err := d.Fetch(ctx, root, number, info.BaseBranch)
+	refs, head, err := fetchPR(ctx, d, root, o.Repo, remote, number)
 	if err != nil {
 		return "", err
-	}
-
-	if fetched, err := revParse(ctx, root, refs.Head); err != nil {
-		return "", err
-	} else if !strings.EqualFold(fetched, info.HeadSHA) {
-		return "", fmt.Errorf("origin's pull/%d/head is %s but gh reports %s; re-run, or check that origin is the PR's repository", number, shortSHA(fetched), shortSHA(info.HeadSHA))
 	}
 
 	out, code, err = runGit(ctx, root, "rev-parse", "HEAD")
 	if err != nil {
 		return "", err
 	}
-	if head := strings.TrimSpace(out); code != 0 || !strings.EqualFold(head, info.HeadSHA) {
+	if got := strings.TrimSpace(out); code != 0 || !strings.EqualFold(got, head) {
 		return "", fmt.Errorf("worktree is not at the head of PR %d; run `gh pr checkout %d` in %s first", number, number, root)
 	}
 
@@ -91,6 +99,30 @@ func Review(ctx context.Context, d Deps, sessionID, cwd string, number int, last
 		}
 	}
 	return strings.Join(lines, "\n"), nil
+}
+
+// fetchPR asks gh about PR number of repo, fetches it from remote, and
+// fails closed unless the fetched head is the commit gh reported.
+func fetchPR(ctx context.Context, d Deps, root, repo, remote string, number int) (Refs, string, error) {
+	info, err := d.Info(ctx, root, repo, number)
+	if err != nil {
+		return Refs{}, "", err
+	}
+	if info.BaseBranch == "" || info.HeadSHA == "" {
+		return Refs{}, "", fmt.Errorf("gh pr view %d returned no base branch or head commit", number)
+	}
+	refs, err := d.Fetch(ctx, root, remote, number, info.BaseBranch)
+	if err != nil {
+		return Refs{}, "", err
+	}
+	fetched, err := revParse(ctx, root, refs.Head)
+	if err != nil {
+		return Refs{}, "", err
+	}
+	if !strings.EqualFold(fetched, info.HeadSHA) {
+		return Refs{}, "", fmt.Errorf("%s's pull/%d/head is %s but gh reports %s; re-run, or check that %s is the PR's repository", remote, number, shortSHA(fetched), shortSHA(info.HeadSHA), remote)
+	}
+	return refs, fetched, nil
 }
 
 func revParse(ctx context.Context, root, ref string) (string, error) {

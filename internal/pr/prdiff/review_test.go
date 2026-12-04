@@ -36,10 +36,10 @@ func newReviewFixture(t *testing.T, headSHA string) reviewFixture {
 	return reviewFixture{
 		mb: mb,
 		deps: Deps{
-			Info: func(context.Context, string, int) (Info, error) {
+			Info: func(context.Context, string, string, int) (Info, error) {
 				return Info{BaseBranch: "main", HeadSHA: headSHA}, nil
 			},
-			Fetch: func(_ context.Context, repoRoot string, number int, _ string) (Refs, error) {
+			Fetch: func(_ context.Context, repoRoot, _ string, number int, _ string) (Refs, error) {
 				refs := Refs{
 					Head: fmt.Sprintf("refs/am-pr/%d/head", number),
 					Base: fmt.Sprintf("refs/am-pr/%d/base", number),
@@ -58,7 +58,7 @@ func TestReviewIncremental(t *testing.T) {
 	last := commit("a")
 	head := commit("b")
 	f := newReviewFixture(t, head)
-	f.deps.Fetch = func(_ context.Context, repoRoot string, number int, _ string) (Refs, error) {
+	f.deps.Fetch = func(_ context.Context, repoRoot, _ string, number int, _ string) (Refs, error) {
 		gitIn(t, repoRoot, "update-ref", "refs/am-pr/12/head", head)
 		gitIn(t, repoRoot, "update-ref", "refs/am-pr/12/base", last)
 		return Refs{Head: "refs/am-pr/12/head", Base: "refs/am-pr/12/base"}, nil
@@ -143,7 +143,7 @@ func TestReviewHeadMismatchWritesNothing(t *testing.T) {
 	b := commit("b")
 	gitIn(t, root, "reset", "-q", "--hard", "HEAD~1")
 	f := newReviewFixture(t, b)
-	f.deps.Fetch = func(_ context.Context, repoRoot string, _ int, _ string) (Refs, error) {
+	f.deps.Fetch = func(_ context.Context, repoRoot, _ string, _ int, _ string) (Refs, error) {
 		gitIn(t, repoRoot, "update-ref", "refs/am-pr/12/head", b)
 		gitIn(t, repoRoot, "update-ref", "refs/am-pr/12/base", b)
 		return Refs{Head: "refs/am-pr/12/head", Base: "refs/am-pr/12/base"}, nil
@@ -163,7 +163,7 @@ func TestReviewFetchedHeadDiffersFromGH(t *testing.T) {
 	a := commit("a")
 	head := commit("b")
 	f := newReviewFixture(t, head)
-	f.deps.Fetch = func(_ context.Context, repoRoot string, _ int, _ string) (Refs, error) {
+	f.deps.Fetch = func(_ context.Context, repoRoot, _ string, _ int, _ string) (Refs, error) {
 		gitIn(t, repoRoot, "update-ref", "refs/am-pr/12/head", a)
 		gitIn(t, repoRoot, "update-ref", "refs/am-pr/12/base", a)
 		return Refs{Head: "refs/am-pr/12/head", Base: "refs/am-pr/12/base"}, nil
@@ -188,7 +188,7 @@ func TestReviewComparesHeadsIgnoringCase(t *testing.T) {
 	last := commit("a")
 	head := commit("b")
 	f := newReviewFixture(t, strings.ToUpper(head))
-	f.deps.Fetch = func(_ context.Context, repoRoot string, _ int, _ string) (Refs, error) {
+	f.deps.Fetch = func(_ context.Context, repoRoot, _ string, _ int, _ string) (Refs, error) {
 		gitIn(t, repoRoot, "update-ref", "refs/am-pr/12/head", head)
 		gitIn(t, repoRoot, "update-ref", "refs/am-pr/12/base", last)
 		return Refs{Head: "refs/am-pr/12/head", Base: "refs/am-pr/12/base"}, nil
@@ -238,7 +238,7 @@ func TestReviewInfoErrorWritesNothing(t *testing.T) {
 	root, commit := newRepo(t)
 	commit("a")
 	f := newReviewFixture(t, "")
-	f.deps.Info = func(context.Context, string, int) (Info, error) { return Info{}, errors.New("gh blew up") }
+	f.deps.Info = func(context.Context, string, string, int) (Info, error) { return Info{}, errors.New("gh blew up") }
 
 	_, err := Review(context.Background(), f.deps, "s1", root, 12, "")
 	if err == nil || !strings.Contains(err.Error(), "gh blew up") {
@@ -258,9 +258,9 @@ func TestReviewRejectsEmptyInfo(t *testing.T) {
 			root, commit := newRepo(t)
 			commit("a")
 			f := newReviewFixture(t, "")
-			f.deps.Info = func(context.Context, string, int) (Info, error) { return info, nil }
+			f.deps.Info = func(context.Context, string, string, int) (Info, error) { return info, nil }
 			fetched := false
-			f.deps.Fetch = func(context.Context, string, int, string) (Refs, error) {
+			f.deps.Fetch = func(context.Context, string, string, int, string) (Refs, error) {
 				fetched = true
 				return Refs{}, nil
 			}
@@ -287,5 +287,40 @@ func TestReviewOutsideRepo(t *testing.T) {
 	}
 	if len(f.mb.calls) != 0 {
 		t.Fatalf("mailbox calls = %q, want none", f.mb.calls)
+	}
+}
+
+func TestPhase1DiffCommandUnchanged(t *testing.T) {
+	f := newFetchFixture(t)
+	gitIn(t, f.clone, "fetch", "-q", "origin", "refs/pull/7/head")
+	gitIn(t, f.clone, "checkout", "-q", "--detach", "FETCH_HEAD")
+	var asked []string
+	mb := &recordingMailbox{}
+	d := Deps{
+		Info: func(_ context.Context, _, repo string, number int) (Info, error) {
+			asked = append(asked, fmt.Sprintf("%q %d", repo, number))
+			return Info{BaseBranch: "main", HeadSHA: f.prSHA}, nil
+		},
+		Fetch:   Fetch,
+		Mailbox: mb,
+	}
+
+	msg, err := Review(context.Background(), d, "s1", f.clone, 7, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{`"" 7`}; strings.Join(asked, "|") != strings.Join(want, "|") {
+		t.Fatalf("gh asked %q, want %q (no --repo)", asked, want)
+	}
+	if got := gitIn(t, f.clone, "rev-parse", "refs/am-pr/7/head"); got != f.prSHA {
+		t.Fatalf("refs/am-pr/7/head = %s, want %s from origin", got, f.prSHA)
+	}
+	top := gitIn(t, f.clone, "rev-parse", "--show-toplevel")
+	want := []string{"repo s1 " + top, "base s1 " + f.clone + " refs/am-pr/7/base", "scope s1 branch"}
+	if strings.Join(mb.calls, "|") != strings.Join(want, "|") {
+		t.Fatalf("calls = %q, want %q", mb.calls, want)
+	}
+	if !strings.HasPrefix(msg, "PR 7: showing the full PR diff") {
+		t.Fatalf("message = %q", msg)
 	}
 }

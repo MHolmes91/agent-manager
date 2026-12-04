@@ -205,12 +205,12 @@ func TestParseRepo(t *testing.T) {
 		{"https://github.com/acme/web/extra", "", false},
 		{"", "", false},
 	} {
-		got, ok := parseRepo(tc.remote)
+		got, ok := ParseRepo(tc.remote)
 		if got != tc.want || ok != tc.ok {
-			t.Errorf("parseRepo(%q) = %q, %t; want %q, %t", tc.remote, got, ok, tc.want, tc.ok)
+			t.Errorf("ParseRepo(%q) = %q, %t; want %q, %t", tc.remote, got, ok, tc.want, tc.ok)
 		}
 		if strings.Contains(got, "token") || strings.Contains(got, "user") {
-			t.Errorf("parseRepo(%q) = %q carries the credentials", tc.remote, got)
+			t.Errorf("ParseRepo(%q) = %q carries the credentials", tc.remote, got)
 		}
 	}
 }
