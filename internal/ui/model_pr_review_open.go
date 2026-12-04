@@ -301,8 +301,8 @@ var errPRSuperseded = errors.New("superseded by a newer request")
 func prWorktreesDir(configDir string) string { return filepath.Join(configDir, "pr", "worktrees") }
 
 type prSweepMsg struct {
-	gen uint64
-	err error
+	gen, seq uint64
+	err      error
 }
 
 // prSweepCmd clears the worktrees a closed review left behind, when the PR
@@ -322,14 +322,15 @@ func (m *Model) prSweepCmd() tea.Cmd {
 		prWorktreeLedger.Lock()
 		defer prWorktreeLedger.Unlock()
 		if !prWorktreeLedger.current(dir, seq) {
-			return prSweepMsg{gen: gen, err: errPRSuperseded}
+			return prSweepMsg{gen: gen, seq: seq, err: errPRSuperseded}
 		}
-		return prSweepMsg{gen: gen, err: prdiff.SweepWorktrees(ctx, d, dir)}
+		return prSweepMsg{gen: gen, seq: seq, err: prdiff.SweepWorktrees(ctx, d, dir)}
 	}
 }
 
 func (m *Model) prSwept(msg prSweepMsg) {
-	if msg.err != nil && !errors.Is(msg.err, errPRSuperseded) && msg.gen == m.workspace.pr.gen && !m.effects.Quitting {
+	if msg.err != nil && !errors.Is(msg.err, errPRSuperseded) && msg.gen == m.workspace.pr.gen && !m.effects.Quitting &&
+		prWorktreeLedger.current(prWorktreesDir(m.services.configDir), msg.seq) {
 		m.reportWarn("clearing the PR worktrees: " + list.OneLine(prErrText(msg.err)))
 	}
 }

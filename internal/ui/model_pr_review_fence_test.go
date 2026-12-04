@@ -222,15 +222,133 @@ func TestAPrepareDelayedPastANewerSweepIsSuperseded(t *testing.T) {
 
 func TestASweepFailureShowsAndASupersededOrStaleOneDoesNot(t *testing.T) {
 	r := prSweepRig(t)
-	gen := r.m.workspace.pr.gen
-	r.m.handleMsg(prSweepMsg{gen: gen, err: errPRSuperseded})
-	r.m.handleMsg(prSweepMsg{gen: gen - 1, err: errors.New("stale failure")})
-	r.m.handleMsg(prSweepMsg{gen: gen})
+	done := r.m.prSweepCmd()().(prSweepMsg)
+	failed := func(err error) prSweepMsg { m := done; m.err = err; return m }
+	stale := failed(errors.New("stale failure"))
+	stale.gen--
+	r.m.handleMsg(failed(errPRSuperseded))
+	r.m.handleMsg(stale)
+	r.m.handleMsg(done)
 	if r.m.errBar.text != "" {
 		t.Fatalf("notice %q", r.m.errBar.text)
 	}
-	r.m.handleMsg(prSweepMsg{gen: gen, err: errors.New("clear /x: remove failed\nsecond line")})
+	r.m.handleMsg(failed(errors.New("clear /x: remove failed\nsecond line")))
 	if !strings.Contains(r.m.errBar.text, "remove failed") || strings.Contains(r.m.errBar.text, "second line") {
 		t.Fatalf("notice %q", r.m.errBar.text)
 	}
+}
+
+func TestACompletedSweepFailureDoesNotReplaceANewerRequestsStatus(t *testing.T) {
+	r := prSweepRig(t)
+	failed := r.m.prSweepCmd()().(prSweepMsg)
+	failed.err = errors.New("clear /x: remove failed")
+	if _, cmd := r.m.handleKey(prCtrlR); cmd == nil {
+		t.Fatalf("ctrl+r started no prepare; status %q", prStatus(r.m))
+	}
+	status := r.m.errBar.text
+	if !strings.Contains(status, "preparing a worktree") {
+		t.Fatalf("test setup: notice %q", status)
+	}
+	r.m.handleMsg(failed)
+	if r.m.errBar.text != status {
+		t.Fatalf("the old sweep's failure replaced the notice: %q", r.m.errBar.text)
+	}
+}
+
+func TestAStaleDirectReviewLeavesTheOpenReviewAlone(t *testing.T) {
+	m := prLinkedModel(t)
+	f := &prFakeReview{}
+	prWireReview(t, m, f)
+	m.services.configDir = t.TempDir()
+	_, old := m.handleKey(prCtrlR)
+	if old == nil {
+		t.Fatalf("ctrl+r returned no review; status %q", prStatus(m))
+	}
+	m.prLeave()
+	m.prEnter()
+	_, fresh := m.handleKey(prCtrlR)
+	if fresh == nil {
+		t.Fatalf("the second ctrl+r returned no review; status %q", prStatus(m))
+	}
+	msg := fresh().(prDiffMsg)
+	if msg.err != nil {
+		t.Fatal(msg.err)
+	}
+	m.handleMsg(msg)
+	if m.base != baseReview || m.review.SessionID() != prLinkedID {
+		t.Fatalf("the diff did not open: base %v", m.base)
+	}
+	calls, box, status := f.calls(), f.box.sessionID, m.errBar.text
+	f.box.sessionID = ""
+
+	stale := old().(prDiffMsg)
+	if !errors.Is(stale.err, errPRSuperseded) {
+		t.Fatalf("the old review answered err %v, notice %q", stale.err, stale.notice)
+	}
+	if got := f.calls(); len(got) != len(calls) {
+		t.Fatalf("the old review asked gh and fetched: %v, was %v", got, calls)
+	}
+	if f.box.sessionID != "" || box == "" {
+		t.Fatalf("the old review wrote the mailbox for %q (the new one wrote for %q)", f.box.sessionID, box)
+	}
+	_, cmd := m.handleMsg(stale)
+	if cmd != nil || m.errBar.text != status || m.base != baseReview {
+		t.Fatalf("the dropped answer changed things: cmd %v, notice %q, base %v", cmd != nil, m.errBar.text, m.base)
+	}
+}
+
+func TestADirectReviewThatFallsBackStillChecksItsRequestAgain(t *testing.T) {
+	r := prWorktreeSetup(t)
+	old := r.prepare(t)
+	prLeaveAndEnter(r)
+	fresh := r.prepare(t)
+	r.m.handleMsg(r.diffMsg(t, fresh))
+	marker := prMark(t, r.worktree())
+	fetches := r.fetches
+	if stale := r.diffMsg(t, old); !errors.Is(stale.err, errPRSuperseded) || r.fetches != fetches {
+		t.Fatalf("err %v, fetches %d (was %d)", stale.err, r.fetches, fetches)
+	}
+	prExists(t, marker)
+}
+
+func TestAStaleRequestWhoseCloneIsGoneIsStillSuperseded(t *testing.T) {
+	t.Run("session-less", func(t *testing.T) {
+		r := prSessionlessSetup(t)
+		gone := t.TempDir()
+		r.git.allow(gone)
+		r.m.workspace.pr.cfg.Repos[0].Path = gone
+		_, old := r.m.handleKey(prCtrlR)
+		if old == nil {
+			t.Fatalf("ctrl+r returned no prepare; status %q", prStatus(r.m))
+		}
+		prLeaveAndEnter(r)
+		r.m.workspace.pr.cfg.Repos[0].Path = r.repo
+		r.opened(t)
+		status := r.m.errBar.text
+		msg := old().(prSessionlessMsg)
+		if !errors.Is(msg.err, errPRSuperseded) {
+			t.Fatalf("the old prepare answered err %v", msg.err)
+		}
+		if _, cmd := r.m.handleMsg(msg); cmd != nil || r.m.errBar.text != status || r.m.base != baseReview {
+			t.Fatalf("the dropped answer changed things: notice %q, base %v", r.m.errBar.text, r.m.base)
+		}
+	})
+	t.Run("linked session", func(t *testing.T) {
+		r := prWorktreeSetup(t)
+		gone := t.TempDir()
+		r.git.allow(gone)
+		prLinkedSession(t, r.m).Cwd = gone
+		old := r.prepare(t)
+		prLinkedSession(t, r.m).Cwd = r.repo
+		prLeaveAndEnter(r)
+		r.m.handleMsg(r.diffMsg(t, r.prepare(t)))
+		status := r.m.errBar.text
+		stale := r.diffMsg(t, old)
+		if !errors.Is(stale.err, errPRSuperseded) {
+			t.Fatalf("the old prepare answered err %v", stale.err)
+		}
+		if _, cmd := r.m.handleMsg(stale); cmd != nil || r.m.errBar.text != status || r.m.base != baseReview {
+			t.Fatalf("the dropped answer changed things: notice %q, base %v", r.m.errBar.text, r.m.base)
+		}
+	})
 }

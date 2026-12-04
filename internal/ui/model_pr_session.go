@@ -270,16 +270,30 @@ func (m *Model) prStartReview(sess store.Session, s prRowState) tea.Cmd {
 	pr.reviewing = pr.gen
 	m.reportDone("preparing the diff for " + list.OneLine(p.Repo) + "#" + strconv.Itoa(p.Number))
 	deps, gen, id, cwd, number, timeout := prReviewDeps(m.services.configDir), pr.gen, sess.ID, m.sessionDir(sess), p.Number, prReviewTimeout
-	worktree := m.prWorktreeJob(p, sess)
+	worktree, seq := m.prWorktreeJob(p, sess)
+	dir := prWorktreesDir(m.services.configDir)
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
-		notice, err := prdiff.Review(ctx, deps, id, cwd, number, "")
+		notice, err := prReviewFenced(ctx, deps, dir, seq, id, cwd, number)
 		if notAt := (*prdiff.NotAtHeadError)(nil); errors.As(err, &notAt) {
 			return worktree(ctx)
 		}
 		return prDiffMsg{gen: gen, sessionID: id, number: number, notice: notice, err: err}
 	}
+}
+
+// prReviewFenced is prdiff.Review under the worktree ledger: its fetch writes
+// refs in the session's repository and its mailbox lines are writes too, so
+// a request a newer one overtook must not start them. The lock is let go
+// before the caller's worktree fallback, which takes it again.
+func prReviewFenced(ctx context.Context, deps prdiff.Deps, dir string, seq uint64, id, cwd string, number int) (string, error) {
+	prWorktreeLedger.Lock()
+	defer prWorktreeLedger.Unlock()
+	if !prWorktreeLedger.current(dir, seq) {
+		return "", errPRSuperseded
+	}
+	return prdiff.Review(ctx, deps, id, cwd, number, "")
 }
 
 // prDiffArrived refuses a result under a card, since openDiff would close

@@ -25,7 +25,8 @@ func (m *Model) prReviewWorktreeCmd(s prRowState, sess store.Session) tea.Cmd {
 	pr.reviewing = pr.gen
 	p := s.Item.PR
 	m.reportDone("preparing a worktree for " + list.OneLine(p.Repo) + "#" + strconv.Itoa(p.Number))
-	job, timeout := m.prWorktreeJob(p, sess), prReviewTimeout
+	job, _ := m.prWorktreeJob(p, sess)
+	timeout := prReviewTimeout
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
@@ -35,8 +36,8 @@ func (m *Model) prReviewWorktreeCmd(s prRowState, sess store.Session) tea.Cmd {
 
 // prWorktreeJob captures, on the update path, all that preparing the PR
 // worktree for sess reads from the model, and returns the work the command
-// runs, store writes included.
-func (m *Model) prWorktreeJob(p domain.PR, sess store.Session) func(context.Context) prDiffMsg {
+// runs, store writes included, with the request number it took.
+func (m *Model) prWorktreeJob(p domain.PR, sess store.Session) (func(context.Context) prDiffMsg, uint64) {
 	clone, _ := m.workspace.pr.cfg.RepoByName(p.Repo)
 	w := prWorktreeWork{
 		deps: prReviewDeps(m.services.configDir), store: m.services.store, configDir: m.services.configDir,
@@ -51,7 +52,7 @@ func (m *Model) prWorktreeJob(p domain.PR, sess store.Session) func(context.Cont
 			msg.notice = fmt.Sprintf("PR %d: showing the full PR diff in a throwaway worktree", w.number)
 		}
 		return msg
-	}
+	}, w.seq
 }
 
 type prWorktreeWork struct {
@@ -86,13 +87,16 @@ func (w prWorktreeWork) run(ctx context.Context) (string, uint64, error) {
 	if err != nil && prIsDir(w.clone) && ctx.Err() == nil {
 		root, err = prdiff.RepoRoot(ctx, w.deps, w.clone)
 	}
+	dir := prWorktreesDir(w.configDir)
 	if err != nil {
+		if !prWorktreeLedger.current(dir, w.seq) {
+			return "", 0, errPRSuperseded
+		}
 		if ctx.Err() != nil {
 			return "", 0, ctx.Err()
 		}
 		return "", 0, errors.New(prNoClone(w.repo))
 	}
-	dir := prWorktreesDir(w.configDir)
 	prWorktreeLedger.Lock()
 	defer prWorktreeLedger.Unlock()
 	if !prWorktreeLedger.current(dir, w.seq) {
