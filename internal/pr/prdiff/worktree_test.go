@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -63,6 +64,12 @@ func ghSays(asked *[]string, heads map[string]string) InfoFunc {
 	}
 }
 
+// wtDir is a fresh, not yet created <config dir>/pr/worktrees.
+func wtDir(t *testing.T) string {
+	t.Helper()
+	return filepath.Join(t.TempDir(), "pr", "worktrees")
+}
+
 func worktreeCount(t *testing.T, root string) int {
 	t.Helper()
 	return strings.Count(gitIn(t, root, "worktree", "list", "--porcelain"), "worktree ")
@@ -86,7 +93,7 @@ func entries(t *testing.T, dir string) []string {
 
 func TestPrepareWorktreeIsDetachedAtThePRHead(t *testing.T) {
 	r := newPRRepo(t, "acme/widgets", 7)
-	dir := filepath.Join(t.TempDir(), "worktrees")
+	dir := wtDir(t)
 	var asked []string
 	d := Deps{Info: ghSays(&asked, map[string]string{"acme/widgets": strings.ToUpper(r.prSHA)}), Fetch: Fetch}
 	head, branch := gitIn(t, r.clone, "rev-parse", "HEAD"), gitIn(t, r.clone, "symbolic-ref", "HEAD")
@@ -141,7 +148,7 @@ func TestPrepareWorktreeRunsNoCheckoutHook(t *testing.T) {
 
 	var asked []string
 	d := Deps{Info: ghSays(&asked, map[string]string{"acme/widgets": r.prSHA}), Fetch: Fetch}
-	if _, err := PrepareWorktree(context.Background(), d, filepath.Join(t.TempDir(), "wt"), r.clone, "acme/widgets", 7); err != nil {
+	if _, err := PrepareWorktree(context.Background(), d, wtDir(t), r.clone, "acme/widgets", 7); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
@@ -162,7 +169,7 @@ func TestPrepareWorktreeNameComesFromValidatedPartsOnly(t *testing.T) {
 			return Refs{}, nil
 		},
 	}
-	dir := filepath.Join(t.TempDir(), "wt")
+	dir := wtDir(t)
 	root := t.TempDir()
 	type call struct {
 		dir, root, repo string
@@ -177,6 +184,9 @@ func TestPrepareWorktreeNameComesFromValidatedPartsOnly(t *testing.T) {
 		call{dir, root, "acme/widgets", -1},
 		call{"wt", root, "acme/widgets", 7},
 		call{"", root, "acme/widgets", 7},
+		call{string(filepath.Separator), root, "acme/widgets", 7},
+		call{t.TempDir(), root, "acme/widgets", 7},
+		call{filepath.Join(t.TempDir(), "worktrees"), root, "acme/widgets", 7},
 		call{dir, "clone", "acme/widgets", 7},
 	)
 	for _, c := range calls {
@@ -194,10 +204,12 @@ func TestPrepareWorktreeNameComesFromValidatedPartsOnly(t *testing.T) {
 
 func TestPrepareWorktreeFailsClosedWhenTheHeadMoved(t *testing.T) {
 	r := newPRRepo(t, "acme/widgets", 7)
-	dir := filepath.Join(t.TempDir(), "wt")
+	dir := wtDir(t)
 	moved := strings.Repeat("1", 40)
 	var asked []string
 	d := Deps{Info: ghSays(&asked, map[string]string{"acme/widgets": moved}), Fetch: Fetch}
+	previous := filepath.Join(dir, "acme-widgets-6")
+	gitIn(t, r.clone, "worktree", "add", "-q", "--detach", previous, "HEAD")
 
 	_, err := PrepareWorktree(context.Background(), d, dir, r.clone, "acme/widgets", 7)
 	if err == nil {
@@ -208,11 +220,11 @@ func TestPrepareWorktreeFailsClosedWhenTheHeadMoved(t *testing.T) {
 			t.Errorf("err = %v, lacks %q", err, s)
 		}
 	}
-	if got := entries(t, dir); len(got) != 0 {
-		t.Fatalf("dir holds %q, want nothing", got)
+	if got := strings.Join(entries(t, dir), " "); got != "acme-widgets-6" {
+		t.Fatalf("dir holds %q, want the previous worktree kept", got)
 	}
-	if n := worktreeCount(t, r.clone); n != 1 {
-		t.Fatalf("the clone has %d worktrees, want 1", n)
+	if n := worktreeCount(t, r.clone); n != 2 {
+		t.Fatalf("the clone has %d worktrees, want the main one and the previous one", n)
 	}
 }
 
@@ -222,11 +234,11 @@ func TestSweepRemovesOnlyDirectoriesUnderDir(t *testing.T) {
 	}
 	r := newPRRepo(t, "acme/widgets", 7)
 	parent := t.TempDir()
-	dir := filepath.Join(parent, "wt")
+	dir := filepath.Join(parent, "pr", "worktrees")
 	sibling := filepath.Join(parent, "sibling")
 	outside := t.TempDir()
 	keep := filepath.Join(outside, "keep.txt")
-	for _, p := range []string{filepath.Join(sibling, "s.txt"), keep, filepath.Join(dir, "stale", "x.txt"), filepath.Join(dir, "note")} {
+	for _, p := range []string{filepath.Join(sibling, "s.txt"), keep, filepath.Join(dir, "stale-3", "x.txt"), filepath.Join(dir, "keepme", "x.txt"), filepath.Join(dir, "x-0", "x.txt"), filepath.Join(dir, "note")} {
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -234,12 +246,12 @@ func TestSweepRemovesOnlyDirectoriesUnderDir(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(dir, "stale", ".git"), []byte("gitdir: /nonexistent/repo/.git/worktrees/stale\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "stale-3", ".git"), []byte("gitdir: /nonexistent/repo/.git/worktrees/stale-3\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	wt := filepath.Join(dir, "acme-widgets-7")
 	gitIn(t, r.clone, "worktree", "add", "-q", "--detach", wt, "HEAD")
-	for _, link := range []string{filepath.Join(dir, "link"), filepath.Join(wt, "escape"), filepath.Join(dir, "stale", "escape")} {
+	for _, link := range []string{filepath.Join(dir, "link"), filepath.Join(wt, "escape"), filepath.Join(dir, "stale-3", "escape")} {
 		if err := os.Symlink(outside, link); err != nil {
 			t.Fatal(err)
 		}
@@ -248,8 +260,8 @@ func TestSweepRemovesOnlyDirectoriesUnderDir(t *testing.T) {
 	if err := SweepWorktrees(context.Background(), Deps{}, dir); err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(entries(t, dir), " "); got != "link note" {
-		t.Fatalf("dir holds %q, want the symlink and the file untouched", got)
+	if got := strings.Join(entries(t, dir), " "); got != "keepme link note x-0" {
+		t.Fatalf("dir holds %q, want the symlink, the file and the directories not named by us untouched", got)
 	}
 	for _, p := range []string{keep, filepath.Join(sibling, "s.txt")} {
 		if _, err := os.Stat(p); err != nil {
@@ -268,7 +280,7 @@ func TestSweepRefusesARelativeOrSymlinkedDir(t *testing.T) {
 	if err := SweepWorktrees(context.Background(), Deps{Git: &prexec.Fake{}}, "wt"); err == nil {
 		t.Fatal("a relative dir was swept")
 	}
-	if err := SweepWorktrees(context.Background(), Deps{Git: &prexec.Fake{}}, filepath.Join(t.TempDir(), "missing")); err != nil {
+	if err := SweepWorktrees(context.Background(), Deps{Git: &prexec.Fake{}}, wtDir(t)); err != nil {
 		t.Fatalf("a missing dir: %v", err)
 	}
 	if runtime.GOOS == "windows" {
@@ -278,7 +290,10 @@ func TestSweepRefusesARelativeOrSymlinkedDir(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(outside, "victim"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	link := filepath.Join(t.TempDir(), "wt")
+	link := wtDir(t)
+	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Symlink(outside, link); err != nil {
 		t.Fatal(err)
 	}
@@ -292,7 +307,7 @@ func TestSweepRefusesARelativeOrSymlinkedDir(t *testing.T) {
 
 func TestSweepSurvivesALockedOrDirtyWorktree(t *testing.T) {
 	r := newPRRepo(t, "acme/widgets", 7)
-	dir := filepath.Join(t.TempDir(), "wt")
+	dir := wtDir(t)
 	locked, dirty := filepath.Join(dir, "acme-widgets-7"), filepath.Join(dir, "acme-widgets-8")
 	gitIn(t, r.clone, "worktree", "add", "-q", "--detach", locked, "HEAD")
 	gitIn(t, r.clone, "worktree", "lock", locked)
@@ -320,7 +335,7 @@ func TestSweepSurvivesALockedOrDirtyWorktree(t *testing.T) {
 
 func TestTwoPRsInDifferentReposDoNotCollide(t *testing.T) {
 	a, b := newPRRepo(t, "acme/widgets", 7), newPRRepo(t, "other/widgets", 7)
-	dir := filepath.Join(t.TempDir(), "wt")
+	dir := wtDir(t)
 	var asked []string
 	d := Deps{Info: ghSays(&asked, map[string]string{"acme/widgets": a.prSHA, "other/widgets": b.prSHA}), Fetch: Fetch}
 	ctx := context.Background()
@@ -358,5 +373,196 @@ func TestTwoPRsInDifferentReposDoNotCollide(t *testing.T) {
 	}
 	if n := worktreeCount(t, b.clone); n != 1 {
 		t.Fatalf("the second clone has %d worktrees, want 1", n)
+	}
+}
+
+func TestSameNamedReposReplaceEachOther(t *testing.T) {
+	a, b := newPRRepo(t, "a-b/c", 7), newPRRepo(t, "a/b-c", 7)
+	dir := wtDir(t)
+	var asked []string
+	d := Deps{Info: ghSays(&asked, map[string]string{"a-b/c": a.prSHA, "a/b-c": b.prSHA}), Fetch: Fetch}
+	ctx := context.Background()
+
+	pa, err := PrepareWorktree(ctx, d, dir, a.clone, "a-b/c", 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pb, err := PrepareWorktree(ctx, d, dir, b.clone, "a/b-c", 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pa.Path != pb.Path {
+		t.Fatalf("paths %q and %q, want the same name", pa.Path, pb.Path)
+	}
+	if got := gitIn(t, pb.Path, "rev-parse", "HEAD"); got != b.prSHA {
+		t.Fatalf("worktree HEAD = %s, want the second PR's %s", got, b.prSHA)
+	}
+	if n := worktreeCount(t, a.clone); n != 1 {
+		t.Fatalf("the first clone has %d worktrees, want 1", n)
+	}
+	if got := entries(t, dir); len(got) != 1 {
+		t.Fatalf("dir holds %q, want one worktree", got)
+	}
+}
+
+func TestSweepRefusesRootAndHome(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	for _, name := range []string{"Documents", "acme-widgets-7"} {
+		if err := os.MkdirAll(filepath.Join(home, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A filesystem root is only ever checked, never swept, so a broken
+	// check cannot delete anything outside the test's temp directories.
+	roots := []string{string(filepath.Separator)}
+	if v := filepath.VolumeName(home); v != "" {
+		roots = append(roots, v+string(filepath.Separator))
+	}
+	for _, root := range roots {
+		if err := checkWorktreeDir(root); err == nil {
+			t.Errorf("checkWorktreeDir(%q) accepted a filesystem root", root)
+		}
+	}
+	if err := checkWorktreeDir(filepath.Join(home, ".config", "agent-manager", "pr", "worktrees")); err != nil {
+		t.Errorf("checkWorktreeDir refused the real layout: %v", err)
+	}
+
+	fake := &prexec.Fake{}
+	for _, dir := range []string{home, home + string(filepath.Separator), filepath.Join(home, "x", ".."), filepath.Join(home, "worktrees")} {
+		if err := SweepWorktrees(context.Background(), Deps{Git: fake}, dir); err == nil {
+			t.Errorf("SweepWorktrees(%q) succeeded, want a refusal", dir)
+		}
+	}
+	if got := strings.Join(entries(t, home), " "); got != "Documents acme-widgets-7" {
+		t.Fatalf("home holds %q", got)
+	}
+	if len(fake.Calls) != 0 {
+		t.Fatalf("git calls = %+v", fake.Calls)
+	}
+}
+
+func TestSweepLeavesDirectoriesNotNamedByUs(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	dir := filepath.Join(home, ".config", "agent-manager", "pr", "worktrees")
+	names := []string{".git", "Documents", "acme-widgets", "x-0", "x-07", "x-7a", "-7"}
+	for _, name := range append([]string{"acme-widgets-7"}, names...) {
+		if err := os.MkdirAll(filepath.Join(dir, name, "sub"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := SweepWorktrees(context.Background(), Deps{Git: &prexec.Fake{}}, dir); err != nil {
+		t.Fatal(err)
+	}
+	got := entries(t, dir)
+	if strings.Join(got, " ") != strings.Join(sortedCopy(names), " ") {
+		t.Fatalf("dir holds %q, want only acme-widgets-7 removed", got)
+	}
+}
+
+func sortedCopy(s []string) []string {
+	c := append([]string(nil), s...)
+	slices.Sort(c)
+	return c
+}
+
+func TestSweepRunsNoGitAgainstAGuessedRepository(t *testing.T) {
+	r := newPRRepo(t, "acme/widgets", 7)
+	dir := wtDir(t)
+	other := filepath.Join(t.TempDir(), "other-1")
+	gitIn(t, r.clone, "worktree", "add", "-q", "--detach", other, "HEAD")
+	write := func(name, gitdir string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Join(dir, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name, ".git"), []byte("gitdir: "+gitdir+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	plain := filepath.Join(r.clone, "plain", "worktrees", "plain-1")
+	if err := os.MkdirAll(plain, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write("plain-1", plain)
+	write("borrowed-2", filepath.Join(r.clone, ".git", "worktrees", "other-1"))
+	write("missing-3", "/nonexistent/repo/.git/worktrees/missing-3")
+	outside := filepath.Join(t.TempDir(), "wt-4")
+	if err := os.MkdirAll(outside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write("outside-4", outside)
+
+	fake := &prexec.Fake{}
+	if err := SweepWorktrees(context.Background(), Deps{Git: fake}, dir); err != nil {
+		t.Fatal(err)
+	}
+	if len(fake.Calls) != 0 {
+		t.Fatalf("git ran against a repository read from a .git file that does not check out: %+v", fake.Calls)
+	}
+	if got := entries(t, dir); len(got) != 0 {
+		t.Fatalf("dir holds %q", got)
+	}
+	if n := worktreeCount(t, r.clone); n != 2 {
+		t.Fatalf("the clone has %d worktrees, want its other worktree still registered", n)
+	}
+}
+
+func TestGitIsIsolatedFromTheUserConfig(t *testing.T) {
+	if os.Getenv("GIT_CONFIG_GLOBAL") != os.DevNull || os.Getenv("GIT_CONFIG_NOSYSTEM") != "1" {
+		t.Fatal("TestMain lets git read the user's global or system config")
+	}
+}
+
+func TestPrepareWorktreeStopsWhenTheSweepFails(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks and modes differ on Windows")
+	}
+	r := newPRRepo(t, "acme/widgets", 7)
+	var asked []string
+	d := Deps{Info: ghSays(&asked, map[string]string{"acme/widgets": r.prSHA}), Fetch: Fetch}
+
+	t.Run("dir is a symlink", func(t *testing.T) {
+		outside := t.TempDir()
+		dir := wtDir(t)
+		if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, dir); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := PrepareWorktree(context.Background(), d, dir, r.clone, "acme/widgets", 7); err == nil {
+			t.Fatal("prepared a worktree through a symlinked dir")
+		}
+		if got := entries(t, outside); len(got) != 0 {
+			t.Fatalf("the symlink's target holds %q", got)
+		}
+	})
+
+	t.Run("an entry cannot be removed", func(t *testing.T) {
+		dir := wtDir(t)
+		stuck := filepath.Join(dir, "zzz-9", "ro")
+		if err := os.MkdirAll(stuck, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(stuck, "f"), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(stuck, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(stuck, 0o755) })
+		if _, err := PrepareWorktree(context.Background(), d, dir, r.clone, "acme/widgets", 7); err == nil {
+			t.Fatal("prepared a second worktree beside one the sweep could not remove")
+		}
+		if _, err := os.Lstat(filepath.Join(dir, "acme-widgets-7")); !os.IsNotExist(err) {
+			t.Fatalf("the worktree was added (lstat err %v)", err)
+		}
+	})
+	if n := worktreeCount(t, r.clone); n != 1 {
+		t.Fatalf("the clone has %d worktrees, want 1", n)
 	}
 }

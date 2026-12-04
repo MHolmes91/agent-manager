@@ -6,8 +6,31 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
+
+// worktreeName is <owner>-<name>-<n>, the only entry name a sweep removes.
+var worktreeName = regexp.MustCompile(`^[A-Za-z0-9_.-]+-[1-9][0-9]*$`)
+
+// checkWorktreeDir refuses any dir but an absolute <config dir>/pr/worktrees,
+// so a wrong argument cannot point the sweep at a root or a home directory.
+func checkWorktreeDir(dir string) error {
+	if !filepath.IsAbs(dir) {
+		return fmt.Errorf("worktree directory %q is not absolute", dir)
+	}
+	clean := filepath.Clean(dir)
+	if filepath.Dir(clean) == clean {
+		return fmt.Errorf("worktree directory %q is a filesystem root", dir)
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" && clean == filepath.Clean(home) {
+		return fmt.Errorf("worktree directory %q is the home directory", dir)
+	}
+	if filepath.Base(clean) != "worktrees" || filepath.Base(filepath.Dir(clean)) != "pr" {
+		return fmt.Errorf("worktree directory %q does not end in pr/worktrees", dir)
+	}
+	return nil
+}
 
 // Prepared is a throwaway worktree detached at a PR's head.
 type Prepared struct{ Path, HeadSHA, BaseRef, BaseSHA string }
@@ -24,8 +47,8 @@ func PrepareWorktree(ctx context.Context, d Deps, dir, repoRoot, repo string, n 
 	if n <= 0 {
 		return Prepared{}, fmt.Errorf("invalid PR number %d", n)
 	}
-	if !filepath.IsAbs(dir) {
-		return Prepared{}, fmt.Errorf("worktree directory %q is not absolute", dir)
+	if err := checkWorktreeDir(dir); err != nil {
+		return Prepared{}, err
 	}
 	if !filepath.IsAbs(repoRoot) {
 		return Prepared{}, fmt.Errorf("repository path %q is not absolute", repoRoot)
@@ -45,9 +68,11 @@ func PrepareWorktree(ctx context.Context, d Deps, dir, repoRoot, repo string, n 
 	}
 
 	path := filepath.Join(dir, fmt.Sprintf("%s-%s-%d", owner, name, n))
-	swept := SweepWorktrees(ctx, d, dir)
+	if err := SweepWorktrees(ctx, d, dir); err != nil {
+		return Prepared{}, fmt.Errorf("clear %s: %w", dir, err)
+	}
 	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
-		return Prepared{}, fmt.Errorf("could not clear %s: %w", path, errors.Join(swept, err))
+		return Prepared{}, fmt.Errorf("could not clear %s: %w", path, err)
 	}
 	if err := ctx.Err(); err != nil {
 		return Prepared{}, err
@@ -69,13 +94,14 @@ func PrepareWorktree(ctx context.Context, d Deps, dir, repoRoot, repo string, n 
 	return Prepared{Path: path, HeadSHA: head, BaseRef: refs.Base, BaseSHA: baseSHA}, nil
 }
 
-// SweepWorktrees removes every directory directly under dir, through git
-// when it is a worktree so its repository forgets it, and by deleting it
-// otherwise. Symlinks and files are left alone. It tries every entry and
-// returns the first error.
+// SweepWorktrees removes every directory directly under dir named
+// <owner>-<name>-<n>, through git when it is a worktree so its repository
+// forgets it, and by deleting it otherwise. Symlinks, files and other names
+// are left alone. dir must be an absolute .../pr/worktrees that is not a
+// symlink. It tries every entry and returns the first error.
 func SweepWorktrees(ctx context.Context, d Deps, dir string) error {
-	if !filepath.IsAbs(dir) {
-		return fmt.Errorf("worktree directory %q is not absolute", dir)
+	if err := checkWorktreeDir(dir); err != nil {
+		return err
 	}
 	info, err := os.Lstat(dir)
 	if errors.Is(err, os.ErrNotExist) {
@@ -93,7 +119,7 @@ func SweepWorktrees(ctx context.Context, d Deps, dir string) error {
 	}
 	var first error
 	for _, e := range list {
-		if !e.IsDir() {
+		if !e.IsDir() || !worktreeName.MatchString(e.Name()) {
 			continue
 		}
 		if err := removeWorktree(ctx, d, filepath.Join(dir, e.Name())); err != nil && first == nil {
@@ -109,7 +135,7 @@ func SweepWorktrees(ctx context.Context, d Deps, dir string) error {
 func removeWorktree(ctx context.Context, d Deps, path string) error {
 	common := commonDir(path)
 	if common != "" {
-		if _, err := d.git().Run(ctx, "git", "-C", common, "worktree", "remove", "--force", "--force", path); err == nil {
+		if _, err := d.git().Run(ctx, "git", "--git-dir="+common, "worktree", "remove", "--force", "--force", path); err == nil {
 			return nil
 		}
 	}
@@ -119,18 +145,21 @@ func removeWorktree(ctx context.Context, d Deps, path string) error {
 	if common == "" {
 		return nil
 	}
-	if _, err := d.git().Run(ctx, "git", "-C", common, "worktree", "prune"); err != nil {
+	if _, err := d.git().Run(ctx, "git", "--git-dir="+common, "worktree", "prune"); err != nil {
 		return fmt.Errorf("prune the worktrees of %s: %w", common, err)
 	}
 	return nil
 }
 
 // commonDir reads the repository a linked worktree belongs to from its .git
-// file, without running git in it: git run in a directory that is not a
-// worktree would walk up and find whatever repository holds dir.
+// file, and trusts it only when that repository's own record of the
+// worktree points back at this .git file. Anything else gets "" and no git
+// at all: git pointed at a guessed directory could find, and prune, an
+// unrelated repository around it.
 func commonDir(worktree string) string {
 	file := filepath.Join(worktree, ".git")
-	if info, err := os.Lstat(file); err != nil || !info.Mode().IsRegular() {
+	info, err := os.Lstat(file)
+	if err != nil || !info.Mode().IsRegular() {
 		return ""
 	}
 	raw, err := os.ReadFile(file)
@@ -141,19 +170,30 @@ func commonDir(worktree string) string {
 	if !ok || gitdir == "" {
 		return ""
 	}
-	if !filepath.IsAbs(gitdir) {
-		gitdir = filepath.Join(worktree, gitdir)
-	}
+	gitdir = absUnder(worktree, gitdir)
 	common := filepath.Dir(filepath.Dir(gitdir))
 	if raw, err := os.ReadFile(filepath.Join(gitdir, "commondir")); err == nil {
-		common = strings.TrimSpace(string(raw))
-		if !filepath.IsAbs(common) {
-			common = filepath.Join(gitdir, common)
-		}
+		common = absUnder(gitdir, strings.TrimSpace(string(raw)))
 	}
-	common = filepath.Clean(common)
-	if info, err := os.Stat(common); err != nil || !info.IsDir() {
+	if filepath.Dir(gitdir) != filepath.Join(common, "worktrees") {
+		return ""
+	}
+	raw, err = os.ReadFile(filepath.Join(gitdir, "gitdir"))
+	if err != nil {
+		return ""
+	}
+	back, err := os.Stat(absUnder(gitdir, strings.TrimSpace(string(raw))))
+	if err != nil || !os.SameFile(back, info) {
 		return ""
 	}
 	return common
+}
+
+// absUnder resolves p against base when it is relative, as git does for the
+// paths in a worktree's .git, commondir and gitdir files.
+func absUnder(base, p string) string {
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(base, p)
+	}
+	return filepath.Clean(p)
 }
