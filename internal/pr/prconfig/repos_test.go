@@ -488,10 +488,11 @@ func TestWritersRefuseWhenTheConfigDirCannotBeResolved(t *testing.T) {
 	if ReposPath() != "" {
 		t.Skip("the config dir still resolves here")
 	}
-	if _, err := AppendRepo("acme/a", ""); err == nil {
-		t.Fatal("AppendRepo wrote without a managed path")
+	t.Chdir(t.TempDir())
+	if _, err := AppendRepo("acme/a", ""); err == nil || !strings.Contains(err.Error(), "cannot be resolved") {
+		t.Fatalf("AppendRepo err = %v, want the guard diagnostic", err)
 	}
-	if err := RemoveRepo("acme/a"); err == nil || errors.Is(err, ErrNotFound) {
+	if err := RemoveRepo("acme/a"); err == nil || !strings.Contains(err.Error(), "cannot be resolved") {
 		t.Fatalf("RemoveRepo err = %v", err)
 	}
 }
@@ -699,5 +700,105 @@ func TestOursWithAWrongTypedKeyNamesTheFile(t *testing.T) {
 		if err == nil || !strings.HasPrefix(err.Error(), "repos.toml: ") {
 			t.Fatalf("%q: err = %v", body, err)
 		}
+	}
+}
+
+func TestWritersRefuseADanglingSymlinkOntoTheManagedFile(t *testing.T) {
+	for name, setup := range map[string]func(t *testing.T, managed string){
+		"default path under XDG": func(t *testing.T, managed string) {
+			xdg := t.TempDir()
+			t.Setenv("XDG_CONFIG_HOME", xdg)
+			t.Setenv("PRR_CONFIG", "")
+			if err := os.MkdirAll(filepath.Join(xdg, "prr"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			symlinkOrSkip(t, managed, filepath.Join(xdg, "prr", "config.toml"))
+		},
+		"chain of two links": func(t *testing.T, managed string) {
+			dir := t.TempDir()
+			second := filepath.Join(dir, "second.toml")
+			symlinkOrSkip(t, managed, second)
+			first := filepath.Join(dir, "first.toml")
+			symlinkOrSkip(t, "second.toml", first)
+			t.Setenv("PRR_CONFIG", first)
+		},
+		"relative target": func(t *testing.T, managed string) {
+			dir := t.TempDir()
+			rel, err := filepath.Rel(dir, managed)
+			if err != nil {
+				t.Skip("no relative path to the managed file")
+			}
+			link := filepath.Join(dir, "config.toml")
+			symlinkOrSkip(t, rel, link)
+			t.Setenv("PRR_CONFIG", link)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			isolate(t)
+			managed := ReposPath()
+			setup(t, managed)
+			if _, err := AppendRepo("acme/a", ""); err == nil {
+				t.Fatal("AppendRepo created the file prr reads through a dangling link")
+			}
+			if err := RemoveRepo("acme/a"); err == nil || errors.Is(err, ErrNotFound) {
+				t.Fatalf("RemoveRepo err = %v", err)
+			}
+			if _, err := os.Lstat(managed); !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("the managed file was created: %v", err)
+			}
+		})
+	}
+}
+
+func TestWritersRefuseALinkLoopOnPrrsPath(t *testing.T) {
+	isolate(t)
+	loop := filepath.Join(t.TempDir(), "loop.toml")
+	symlinkOrSkip(t, loop, loop)
+	t.Setenv("PRR_CONFIG", loop)
+	if _, err := AppendRepo("acme/a", ""); err == nil {
+		t.Fatal("AppendRepo wrote while prr's path could not be resolved")
+	}
+	if _, err := os.Lstat(ReposPath()); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("created: %v", err)
+	}
+}
+
+func TestWritersRefuseAnUncleanPrrPathThatResolvesOntoTheManagedFile(t *testing.T) {
+	cfg := isolate(t)
+	sub := filepath.Join(cfg, "pr", "sub")
+	if err := os.MkdirAll(sub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "link")
+	symlinkOrSkip(t, sub, link)
+	sep := string(filepath.Separator)
+	t.Setenv("PRR_CONFIG", link+sep+".."+sep+"repos.toml")
+	if _, err := AppendRepo("acme/a", ""); err == nil {
+		t.Fatal("AppendRepo created the file prr reads through link/..")
+	}
+	if _, err := os.Lstat(ReposPath()); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the managed file was created: %v", err)
+	}
+}
+
+func TestWritersRefuseAHardlinkOntoPrrsFile(t *testing.T) {
+	cfg := isolate(t)
+	prr := writeConfig(t, "[repos.\"acme/p\"]\npath = \"/p\"\n")
+	t.Setenv("PRR_CONFIG", prr)
+	if err := os.MkdirAll(filepath.Join(cfg, "pr"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(prr, ReposPath()); err != nil {
+		t.Skipf("hardlinks unavailable here: %v", err)
+	}
+	before, _ := os.ReadFile(prr)
+	if _, err := AppendRepo("acme/a", ""); err == nil {
+		t.Fatal("AppendRepo wrote a file that is prr's file")
+	}
+	if err := RemoveRepo("acme/p"); err == nil || errors.Is(err, ErrNotFound) {
+		t.Fatalf("RemoveRepo err = %v", err)
+	}
+	if after, _ := os.ReadFile(prr); !bytes.Equal(before, after) {
+		t.Fatal("prr's file changed")
 	}
 }

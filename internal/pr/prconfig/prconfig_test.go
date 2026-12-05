@@ -94,6 +94,7 @@ func TestDefaultPathHonoursPRRConfigThenXDG(t *testing.T) {
 	}
 	t.Setenv("XDG_CONFIG_HOME", "")
 	t.Setenv("HOME", "/home/x")
+	t.Setenv("USERPROFILE", "/home/x")
 	if got, want := DefaultPath(), filepath.Join("/home/x", ".config", "prr", "config.toml"); got != want {
 		t.Fatalf("got %q, want %q", got, want)
 	}
