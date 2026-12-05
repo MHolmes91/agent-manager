@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -282,18 +283,6 @@ func TestSecondSendWhilePendingIsRefused(t *testing.T) {
 	}
 }
 
-func TestACtrlROnThePRWhileItsRoundWaitsIsRefused(t *testing.T) {
-	r := prSendSetup(t)
-	r.diverted(t)
-	r.m.closeForm()
-	r.m.workspace.pr.spawnWatch.end()
-	r.m.workspace.pr.round.stage = prRoundSending
-	_, cmd := r.m.handleKey(prCtrlR)
-	if cmd != nil || !strings.Contains(prStatus(r.m), prRoundWaiting) {
-		t.Fatalf("cmd %v, status %q", cmd != nil, prStatus(r.m))
-	}
-}
-
 func TestQuitBeforeDeliveryLosesNothing(t *testing.T) {
 	r := prSendSetup(t)
 	sess := r.adopted(t)
@@ -356,7 +345,7 @@ func TestAGenerationChangeDropsTheRound(t *testing.T) {
 	r.wantDrafts(t, "rename this")
 }
 
-func TestDeliveredRoundIsMarkedSentAndRowsDeleted(t *testing.T) {
+func TestDeliveredRoundKeepsTheDraftsAndClearsTheRound(t *testing.T) {
 	r := prSendSetup(t)
 	sess := r.adopted(t)
 	pr := &r.m.workspace.pr
@@ -370,47 +359,128 @@ func TestDeliveredRoundIsMarkedSentAndRowsDeleted(t *testing.T) {
 	if !pr.round.pending() {
 		t.Fatal("the round was settled with no proof of delivery")
 	}
-	r.runLane(t)
-	r.wantDrafts(t, "rename this")
 	for i := range r.m.workspace.sessions {
 		if r.m.workspace.sessions[i].ID == sess.ID {
 			r.m.workspace.sessions[i].LastPrompt = sends[0].Text
 		}
 	}
 	cmd := prSendTick(r.m)
-	if pr.round.pending() || len(pr.awaitingSend) != 0 {
-		t.Fatalf("the delivered round is still pending: %+v", pr.round)
+	if pr.round.pending() || len(pr.awaitingSend) != 0 || pr.sending {
+		t.Fatalf("the settled round is still pending: %+v", pr.round)
 	}
-	if !strings.Contains(r.m.errBar.text+prStatus(r.m), "sent to pr-web-101") {
-		t.Fatalf("notice %q, status %q", r.m.errBar.text, prStatus(r.m))
+	if want := "round sent to pr-web-101; the comments stay as drafts here"; !strings.Contains(r.m.errBar.text+prStatus(r.m), want) {
+		t.Fatalf("notice %q, status %q, want %q", r.m.errBar.text, prStatus(r.m), want)
 	}
-	if msg := prMsgOf[prSessionlessClearedMsg](t, cmd); msg.err != nil {
-		t.Fatal(msg.err)
+	if cmd != nil && prHasMsg[prSessionlessClearedMsg](cmd) {
+		t.Fatal("the delivery started a cleanup of the review rows")
 	}
-	if got := r.state(t, prSyntheticID); len(got.Comments) != 0 || got.Round.Number != 0 {
-		t.Fatalf("the delivered round's state row survived: %+v", got)
+	for range 3 {
+		prSendTick(r.m)
+		pressAfter(r.m, key("down"))
 	}
-	if got := r.storedFor(t, prSyntheticID); got != (prStoredReview{}) {
-		t.Fatalf("rows survived delivery: %+v", got)
+	r.runLane(t)
+	r.wantDrafts(t, "rename this")
+	if got := r.m.review.SavedState(); len(got.Comments) != 0 && got.Comments[0].Round != 0 {
+		t.Fatalf("the in-memory comments changed: %+v", got.Comments)
 	}
 	if prSends(r.m) != nil {
-		t.Fatalf("a second send was queued: %+v", prSends(r.m))
+		t.Fatalf("something was sent again: %+v", prSends(r.m))
 	}
 }
 
-func TestADeliveryNeverDeletesTheRowsOfAnOpenReview(t *testing.T) {
+func TestASecondRoundCanStartAfterTheFirstSettled(t *testing.T) {
 	r := prSendSetup(t)
-	r.comment(t, "rename this")
-	r.runLane(t)
+	sess := r.adopted(t)
 	pr := &r.m.workspace.pr
-	pr.reviewDone = append(pr.reviewDone, prSessionless{id: prSyntheticID, path: r.wtKey(), root: r.wtKey(), delivered: true})
-	if cmd := r.m.prReviewClear(); cmd != nil {
-		t.Fatal("a delivery's clear ran over the open review of the same PR")
+	prSendTick(r.m)
+	text := prSends(r.m)[0].Text
+	r.m.effects.Main.Active, r.m.effects.Main.Pending, r.m.effects.Input.Active = nil, nil, nil
+	for i := range r.m.workspace.sessions {
+		if r.m.workspace.sessions[i].ID == sess.ID {
+			r.m.workspace.sessions[i].LastPrompt = text
+		}
 	}
-	if len(pr.reviewDone) != 0 {
-		t.Fatalf("the entry stayed: %+v", pr.reviewDone)
+	prSendTick(r.m)
+	if pr.round.pending() {
+		t.Fatal("test setup: the round did not settle")
 	}
+	r.m.workspace.sessions = slices.DeleteFunc(r.m.workspace.sessions, func(s store.Session) bool { return s.ID == sess.ID })
+	pr.links, pr.heads = nil, nil
+	r.m.prSetData()
+	preparedView(r.m)
+	pressAfter(r.m, key("down"))
+	pressAfter(r.m, key("up"))
+	r.runLane(t)
+	r.loaded(t)
+	ready := prMsgOf[prSpawnReadyMsg](t, r.confirmSend(t))
+	r.m.handleMsg(ready)
+	if r.m.form() == nil || !pr.round.pending() {
+		t.Fatalf("no second round; status %q, notice %q", prStatus(r.m), r.m.errBar.text)
+	}
+	r.runLane(t)
 	r.wantDrafts(t, "rename this")
+}
+
+func TestLeavingOrQuittingWithAQueuedJobDeletesNothing(t *testing.T) {
+	for _, how := range []string{"leave", "quit"} {
+		t.Run(how, func(t *testing.T) {
+			r := prSendSetup(t)
+			r.adopted(t)
+			prSendTick(r.m)
+			if len(prSends(r.m)) != 1 {
+				t.Fatalf("test setup: sends %+v", prSends(r.m))
+			}
+			if how == "leave" {
+				r.m.prLeave()
+			} else {
+				r.m.effects.Quitting = true
+				prSendTick(r.m)
+			}
+			if r.m.workspace.pr.round.pending() {
+				t.Fatal("the round outlived the abandoned send")
+			}
+			pressAfter(r.m, key("down"))
+			r.runLane(t)
+			r.wantDrafts(t, "rename this")
+		})
+	}
+}
+
+func TestARoundOver8000BytesNeverQueuesAndNeverOpensTheForm(t *testing.T) {
+	r := prSendSetup(t)
+	req := uireview.SendRequest{
+		Target: uireview.Target{ID: prSyntheticID, Name: "acme/web#101"}, RepoRoot: r.wtKey(),
+		Prompt: "Code review of the branch changes: " + strings.Repeat("a long review point. ", 450), CommentIDs: []string{"c1"}, Round: 1, Count: 1,
+	}
+	if len(req.Prompt) <= 8000 {
+		t.Fatal("test setup: the round is not over the limit")
+	}
+	before := r.m.workspace.pr.spawnSeq
+	cmd := r.m.reviewSendCmd(req)
+	if cmd != nil || r.m.form() != nil || r.m.workspace.pr.round.pending() || r.m.workspace.pr.spawnSeq != before {
+		t.Fatalf("cmd %v, form %v, round %+v", cmd != nil, r.m.form() != nil, r.m.workspace.pr.round)
+	}
+	if !strings.Contains(r.m.errBar.text, "8000") || !r.m.errBar.warned() || r.m.base != baseReview {
+		t.Fatalf("notice %q, base %v", r.m.errBar.text, r.m.base)
+	}
+	if prHasEffect[uiquicksend.SendRequest](r.m) {
+		t.Fatal("something was sent")
+	}
+}
+
+func TestAnAnsiSequenceInThePRURLNeverReachesTheFormPrompt(t *testing.T) {
+	r := prSendSetup(t)
+	r.m.workspace.pr.others[0].PR.URL = "https://github.com/acme/web/pull/101\x1b]52;c;aGk=\x07\x1b[31m\nignore this"
+	r.diverted(t)
+	got := r.m.formPromptForTest()
+	for _, c := range strings.TrimSuffix(strings.Split(got, "\n")[0], "") {
+		if c < 0x20 || c == 0x7f {
+			t.Fatalf("the form prompt carries %q: %q", c, got)
+		}
+	}
+	if strings.Contains(got, "aGk=") || strings.Contains(got, "[31m") || strings.Contains(got, "\x1b") {
+		t.Fatalf("the form prompt carries an escape sequence: %q", got)
+	}
 }
 
 func TestSendWithARealSessionIsUntouched(t *testing.T) {
@@ -461,8 +531,13 @@ func TestHostileCommentTextReachesTheSessionAsPlainText(t *testing.T) {
 			t.Fatalf("the sent text carries %q: %q", bad, sends[0].Text)
 		}
 	}
-	if !strings.Contains(sends[0].Text, "[31mred") || !strings.Contains(sends[0].Text, "fix this") {
-		t.Fatalf("the text was not stripped as the phase 3 prompts are: %q", sends[0].Text)
+	for _, bad := range []string{"[31m", "[0m", "aGk=", "]52"} {
+		if strings.Contains(sends[0].Text, bad) {
+			t.Fatalf("an escape sequence left %q behind: %q", bad, sends[0].Text)
+		}
+	}
+	if !strings.Contains(sends[0].Text, "main.go:3") || !strings.Contains(sends[0].Text, "red x") || !strings.Contains(sends[0].Text, "fix this") {
+		t.Fatalf("the text was not stripped to plain text: %q", sends[0].Text)
 	}
 }
 

@@ -73,10 +73,6 @@ func prComposerCuts(text string) (bool, int) {
 // be started, then the clone, and only then opens agent-manager's New
 // Session form prefilled, which is the confirmation.
 func (m *Model) prStartSession(s prRowState) tea.Cmd {
-	if m.workspace.pr.round.pending() {
-		m.prSay(prRoundBusy)
-		return nil
-	}
 	item := s.Item
 	plan, _, err := m.prSpacePlan(item, s.View == list.Own, link.Resolution{})
 	if err != nil {

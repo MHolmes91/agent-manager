@@ -31,8 +31,6 @@ type prSessionless struct {
 	path          string
 	open          bool
 	epoch         uint64
-	root          string
-	delivered     bool
 }
 
 type prSessionlessMsg struct {
@@ -145,10 +143,6 @@ func (m *Model) prOpenSessionlessReview(s prRowState) tea.Cmd {
 		m.prSay(err.Error())
 		return nil
 	}
-	if pr.round.pending() && pr.round.key == list.RowKey(p) {
-		m.prSay(prRoundBusy)
-		return nil
-	}
 	pr.reviewing = pr.gen
 	m.reportDone("preparing a worktree for " + list.OneLine(p.Repo) + "#" + strconv.Itoa(p.Number))
 	w := prWorktreeWork{
@@ -250,9 +244,6 @@ func (m *Model) prReviewClear() tea.Cmd {
 			kept = append(kept, t)
 			continue
 		}
-		if t.delivered && pr.review.open && pr.review.id == t.id {
-			continue
-		}
 		cmds = append(cmds, m.prClearCmd(t))
 	}
 	pr.reviewDone = kept
@@ -276,9 +267,6 @@ func (m *Model) prClearCmd(t prSessionless) tea.Cmd {
 		defer cancel()
 		prWorktreeLedger.Lock()
 		defer prWorktreeLedger.Unlock()
-		if t.delivered {
-			return prSessionlessClearedMsg{err: prDropDelivered(st, t)}
-		}
 		var errs []error
 		if st != nil && prWorktreeLedger.cleared(dir, t.id, t.epoch) {
 			errs = append(errs, prDropReviewRows(st, t.id, t.path))

@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -14,6 +13,7 @@ import (
 	uireview "github.com/YoanWai/agent-manager/internal/ui/review"
 	uireviewsource "github.com/YoanWai/agent-manager/internal/ui/review/source"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 )
 
 const (
@@ -26,18 +26,16 @@ const (
 
 // prRound is the review round sent from a PR diff with no session, from the
 // divert until it is delivered or dropped. The comments themselves stay
-// drafts under the PR's own id throughout: only a confirmed delivery deletes
-// them. stage is the form while the New Session form and its watch run, and
+// drafts under the PR's own id throughout, and nothing here ever deletes
+// them: the send chain's confirmation is not a receipt. stage is the form while the New Session form and its watch run, and
 // sending once the new session is adopted and the send chain holds the
 // prompt. seq numbers the spawn request that opens the form, and chain the
 // watch that follows it.
 type prRound struct {
 	stage      int
 	id, key    string
-	root       string
 	prompt     string
 	seq, chain uint64
-	target     prSessionless
 }
 
 func (r prRound) pending() bool { return r.stage != prRoundNone }
@@ -93,12 +91,18 @@ func (m *Model) prRoundBegin(req uireview.SendRequest) (tea.Cmd, string) {
 	if pr.resolved[t.key].SessionID != "" {
 		return nil, fmt.Sprintf("PR %d has a session: restore it with space, then send again; the comments stay as drafts", t.n)
 	}
-	plan := action.PlanFor(link.Resolution{}, link.Tag(item.PR), pr.cfg.RepoGroup(item.PR.Repo), action.StartPrompt(item.PR))
-	spawn, why := m.prSpawnStart(item.PR, plan)
+	prompt := prRoundPrompt(req, t)
+	if err := action.ValidatePrompt(prompt, true); err != nil {
+		return nil, "review round: " + err.Error() + ": nothing was sent, the comments stay as drafts; remove some comments and send again"
+	}
+	p := item.PR
+	p.URL = list.OneLine(p.URL)
+	plan := action.PlanFor(link.Resolution{}, link.Tag(p), pr.cfg.RepoGroup(p.Repo), action.StartPrompt(p))
+	spawn, why := m.prSpawnStart(p, plan)
 	if why != "" {
 		return nil, why + ": nothing was sent, the comments stay as drafts"
 	}
-	pr.round = prRound{stage: prRoundForm, id: t.id, key: t.key, root: req.RepoRoot, prompt: prRoundPrompt(req, t), seq: pr.spawnSeq, target: t}
+	pr.round = prRound{stage: prRoundForm, id: t.id, key: t.key, prompt: prompt, seq: pr.spawnSeq}
 	return tea.Batch(m.closeDiff(), spawn), ""
 }
 
@@ -120,7 +124,7 @@ func (m *Model) prItem(key string) (classify.Item, bool) {
 func prRoundPrompt(req uireview.SendRequest, t prSessionless) string {
 	ref := list.OneLine(t.repo) + "#" + strconv.Itoa(t.n)
 	text := strings.ReplaceAll(req.Prompt, "`"+req.RepoRoot+"`", "`"+ref+"`")
-	return action.Clean(strings.NewReplacer("\t", " ", "\r", " ", "\n", " ").Replace(text))
+	return action.Clean(strings.NewReplacer("\t", " ", "\r", " ", "\n", " ").Replace(ansi.Strip(text)))
 }
 
 // prRoundOpened tells whether the form the clone check answered for the
@@ -185,36 +189,15 @@ func (m *Model) prRoundAdopt(sess store.Session) tea.Cmd {
 	r.stage = prRoundSending
 	name := prSessionName(sess)
 	m.prSendSay("sending the review round to "+name+" when it is ready...", false)
-	return m.prAwaitSend(sess.ID, &prAwait{name: name, prompt: r.prompt, phase: prPhaseRest, left: prSendTicks, key: r.key, done: m.prRoundDone})
+	return m.prAwaitSend(sess.ID, &prAwait{name: name, prompt: r.prompt, phase: prPhaseRest, left: prSendTicks, key: r.key, done: func(sent bool) { m.prRoundDone(sent, name) }})
 }
 
-// prRoundDone ends the round: a delivered one queues the clear of its rows,
-// which the next routed message runs once the lane holds no write of them.
-func (m *Model) prRoundDone(sent bool) {
-	pr := &m.workspace.pr
-	r := pr.round
-	pr.round = prRound{}
-	if !sent || r.id == "" {
-		return
+// prRoundDone ends the round. The comments are never deleted, whatever the
+// outcome: LastPrompt does not prove the agent took the prompt, so they stay
+// as drafts in the store and in the review, and the user removes them.
+func (m *Model) prRoundDone(sent bool, name string) {
+	m.workspace.pr.round = prRound{}
+	if sent {
+		m.prSendSay("round sent to "+name+"; the comments stay as drafts here", false)
 	}
-	t := r.target
-	t.delivered, t.root = true, r.root
-	pr.reviewDone = append(pr.reviewDone, t)
-}
-
-// prDropDelivered deletes every row of a delivered round's review. It runs
-// under the ledger lock the clear holds.
-func prDropDelivered(st *store.Store, t prSessionless) error {
-	if st == nil {
-		return nil
-	}
-	errs := []error{st.SetReviewRepo(t.id, ""), st.SetReviewScope(t.id, "")}
-	roots := []string{t.root}
-	if t.path != t.root {
-		roots = append(roots, t.path)
-	}
-	for _, root := range roots {
-		errs = append(errs, st.SetReviewBase(t.id, root, ""), st.SetReviewState(t.id, root, store.ReviewState{}))
-	}
-	return errors.Join(errs...)
 }

@@ -308,9 +308,10 @@ func (m *Model) prAdvanceSend(id string, e *prAwait) tea.Cmd {
 			m.prSendFail(id, e, "could not confirm that "+e.name+" got the prompt")
 		case sess.LastPrompt == e.prompt:
 			delete(pr.awaitingSend, id)
-			m.prSendSay("sent to "+e.name, false)
 			if e.done != nil {
 				e.done(true)
+			} else {
+				m.prSendSay("sent to "+e.name, false)
 			}
 		}
 	case prPhaseRestore:
