@@ -266,67 +266,30 @@ func checkRepoDir(path string) (string, error) {
 	return cleaned, nil
 }
 
-// refuseWrite keeps the writers off prr's file and off anything but a plain
-// file: a symlink or other leaf, or a directory alias, could redirect the
-// write even when no file exists yet.
+// refuseWrite keeps the writers on a plain file in a plain directory and off
+// prr's file. prr is compared by file identity only: spelling and link
+// resolution rules differ per platform. A prr path aliased to a managed file
+// that does not exist yet is not caught, and the add creates that file.
 func refuseWrite(file string) error {
 	if file == "" {
 		return oursError(errors.New("the config directory cannot be resolved"))
 	}
+	const linkLike = fs.ModeSymlink | fs.ModeIrregular
 	switch fi, err := os.Lstat(file); {
-	case err == nil && !fi.Mode().IsRegular():
+	case err == nil && (fi.Mode()&linkLike != 0 || !fi.Mode().IsRegular()):
 		return oursError(errors.New("is not a regular file"))
 	case err != nil && !errors.Is(err, fs.ErrNotExist):
 		return oursError(err)
 	}
-	if fi, err := os.Lstat(filepath.Dir(file)); err == nil && fi.Mode()&fs.ModeSymlink != 0 {
-		return oursError(errors.New("directory is a symlink"))
+	if fi, err := os.Lstat(filepath.Dir(file)); err == nil && (fi.Mode()&linkLike != 0 || !fi.IsDir()) {
+		return oursError(errors.New("directory is not a plain directory"))
 	}
-	prr := DefaultPath()
-	same := false
-	if a, ok := resolved(file); ok {
-		if b, ok := resolved(prr); ok {
-			same = strings.EqualFold(a, b)
+	if fb, err := os.Stat(DefaultPath()); err == nil {
+		if fa, err := os.Stat(file); err == nil && os.SameFile(fa, fb) {
+			return errors.New("refusing to write prr's config file")
 		}
-	}
-	if !same {
-		fa, errA := os.Stat(file)
-		fb, errB := os.Stat(prr)
-		same = errA == nil && errB == nil && os.SameFile(fa, fb)
-	}
-	if same {
-		return errors.New("refusing to write prr's config file")
 	}
 	return nil
-}
-
-// resolved follows symlinks with EvalSymlinks only. A path with ".." that does
-// not exist yet is not resolved: cleaning it first would change what the
-// kernel does after a link, so the answer is "unknown", never a lexical guess.
-func resolved(p string) (string, bool) {
-	if r, err := filepath.EvalSymlinks(p); err == nil {
-		abs, err := filepath.Abs(r)
-		return abs, err == nil
-	}
-	if slices.Contains(strings.FieldsFunc(p, func(r rune) bool { return r == '/' || r == filepath.Separator }), "..") {
-		return "", false
-	}
-	abs, err := filepath.Abs(p)
-	if err != nil {
-		return "", false
-	}
-	var rest []string
-	for cur := abs; ; {
-		if r, err := filepath.EvalSymlinks(cur); err == nil {
-			return filepath.Join(append([]string{r}, rest...)...), true
-		}
-		parent := filepath.Dir(cur)
-		if parent == cur {
-			return "", false
-		}
-		rest = append([]string{filepath.Base(cur)}, rest...)
-		cur = parent
-	}
 }
 
 // readDoc keeps every value of the file, so a rewrite loses comments, key

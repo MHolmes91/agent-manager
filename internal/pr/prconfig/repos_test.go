@@ -446,14 +446,6 @@ func TestPrrFileIsNeverWritten(t *testing.T) {
 		}
 		check("symlink")
 	}
-	missing := filepath.Join(t.TempDir(), "prr", "config.toml")
-	t.Setenv("PRR_CONFIG", missing)
-	if _, err := appendRepoTo(missing, "acme/x", ""); err == nil {
-		t.Fatal("AppendRepo accepted prr's default path before it exists")
-	}
-	if _, err := os.Stat(missing); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("created prr's file: %v", err)
-	}
 }
 
 func symlinkOrSkip(t *testing.T, target, link string) {
@@ -529,46 +521,6 @@ func TestWritersRefuseANonRegularOrSymlinkedLeaf(t *testing.T) {
 	}
 	if fi, err := os.Lstat(leaf); err != nil || fi.Mode()&fs.ModeSymlink == 0 {
 		t.Fatalf("the symlink was replaced: %v %v", fi, err)
-	}
-}
-
-func TestWritersRefuseAParentAliasOntoPrrWhenNothingExists(t *testing.T) {
-	cfg := isolate(t)
-	alias := filepath.Join(t.TempDir(), "alias")
-	if err := os.MkdirAll(alias, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	symlinkOrSkip(t, alias, filepath.Join(cfg, "pr"))
-	prr := filepath.Join(alias, "repos.toml")
-	t.Setenv("PRR_CONFIG", prr)
-
-	if _, err := AppendRepo("acme/a", ""); err == nil {
-		t.Fatal("AppendRepo created prr's file through a directory alias")
-	}
-	if err := RemoveRepo("acme/a"); err == nil || errors.Is(err, ErrNotFound) {
-		t.Fatalf("RemoveRepo err = %v", err)
-	}
-	if _, err := os.Stat(prr); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("prr's path was created: %v", err)
-	}
-	entries, _ := os.ReadDir(alias)
-	if len(entries) != 0 {
-		t.Fatalf("the alias target was written to: %v", entries)
-	}
-}
-
-func TestWritersRefuseAnAliasedConfigDirComponent(t *testing.T) {
-	real := t.TempDir()
-	link := filepath.Join(t.TempDir(), "cfg")
-	symlinkOrSkip(t, real, link)
-	isolate(t)
-	t.Setenv("AGENT_MANAGER_CONFIG_DIR", link)
-	t.Setenv("PRR_CONFIG", filepath.Join(real, "pr", "repos.toml"))
-	if _, err := AppendRepo("acme/a", ""); err == nil {
-		t.Fatal("AppendRepo created prr's file through an aliased config dir")
-	}
-	if _, err := os.Stat(filepath.Join(real, "pr")); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("created under the real dir: %v", err)
 	}
 }
 
@@ -815,4 +767,62 @@ func TestASeparatePrrFileReachedThroughADotDotLinkIsNotBlocked(t *testing.T) {
 		t.Fatalf("a separate prr file was refused: %v", err)
 	}
 	assertUntouched(t, real, content, mode, mtime)
+}
+
+func TestWritersRefuseASymlinkedPrDirectory(t *testing.T) {
+	cfg := isolate(t)
+	elsewhere := t.TempDir()
+	symlinkOrSkip(t, elsewhere, filepath.Join(cfg, "pr"))
+	if _, err := AppendRepo("acme/a", ""); err == nil {
+		t.Fatal("AppendRepo wrote through a symlinked pr directory")
+	}
+	if err := RemoveRepo("acme/a"); err == nil || errors.Is(err, ErrNotFound) {
+		t.Fatalf("RemoveRepo err = %v", err)
+	}
+	if entries, _ := os.ReadDir(elsewhere); len(entries) != 0 {
+		t.Fatalf("the link target was written to: %v", entries)
+	}
+}
+
+func TestWritersRefuseAPrrFileThatIsTheManagedFileUnderAnotherSpelling(t *testing.T) {
+	cfg := isolate(t)
+	managed := ReposPath()
+	writeAt(t, managed, "[repos.\"acme/x\"]\n")
+	before, _ := os.ReadFile(managed)
+
+	link := filepath.Join(t.TempDir(), "config.toml")
+	symlinkOrSkip(t, managed, link)
+	t.Setenv("PRR_CONFIG", link)
+	if _, err := AppendRepo("acme/a", ""); err == nil {
+		t.Fatal("AppendRepo wrote the file prr reads through a symlink")
+	}
+
+	alias := filepath.Join(t.TempDir(), "cfg")
+	symlinkOrSkip(t, cfg, alias)
+	t.Setenv("PRR_CONFIG", filepath.Join(alias, "pr", "repos.toml"))
+	if _, err := AppendRepo("acme/a", ""); err == nil {
+		t.Fatal("AppendRepo wrote the file prr reads through a directory alias")
+	}
+	if after, _ := os.ReadFile(managed); !bytes.Equal(before, after) {
+		t.Fatal("the file changed")
+	}
+}
+
+func TestTwoFilesDifferingOnlyInCaseAreNotTheSameFile(t *testing.T) {
+	cfg := isolate(t)
+	dir := filepath.Join(cfg, "pr")
+	writeAt(t, filepath.Join(dir, "probe.x"), "a")
+	writeAt(t, filepath.Join(dir, "PROBE.X"), "b")
+	if entries, _ := os.ReadDir(dir); len(entries) < 2 {
+		t.Skip("case-insensitive filesystem: the two spellings are one file")
+	}
+	prr := filepath.Join(dir, "REPOS.TOML")
+	writeAt(t, prr, "[repos.\"acme/p\"]\n")
+	t.Setenv("PRR_CONFIG", prr)
+	writeAt(t, ReposPath(), "[repos.\"acme/x\"]\n")
+	content, mode, mtime := pinPrr(t, prr)
+	if _, err := AppendRepo("acme/a", ""); err != nil {
+		t.Fatalf("a distinct file differing only in case was refused: %v", err)
+	}
+	assertUntouched(t, prr, content, mode, mtime)
 }
