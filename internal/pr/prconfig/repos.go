@@ -265,25 +265,34 @@ func CanonicalRepoPath(path string) (string, error) {
 	if err := checkPathText(path, path); err != nil {
 		return "", err
 	}
-	expanded := path
+	expanded, joined := path, path
 	if tilde(path) {
 		home, err := os.UserHomeDir()
 		if err != nil {
 			return "", fmt.Errorf("expand %q: %w", path, err)
 		}
-		expanded = home + path[1:]
+		expanded, joined = expandTilde(home, path)
 	}
 	if err := checkPathText(path, expanded); err != nil {
 		return "", err
 	}
-	if !filepath.IsAbs(expanded) {
+	if !filepath.IsAbs(joined) {
 		return "", fmt.Errorf("path %q: must be absolute", path)
 	}
-	cleaned := filepath.Clean(expanded)
+	cleaned := filepath.Clean(joined)
 	if fi, err := os.Stat(cleaned); err != nil || !fi.IsDir() {
 		return "", fmt.Errorf("path %q: not an existing directory", path)
 	}
 	return cleaned, nil
+}
+
+// expandTilde is a tilde path under home as raw text, which is validated
+// before any cleaning so ".." cannot cancel a bad component, and as the
+// native join that is used from there on. On Windows a root-relative home
+// of \ makes the concatenation of ~\server\share the absolute UNC path
+// \\server\share, while the join is the relative \server\share.
+func expandTilde(home, path string) (raw, joined string) {
+	return home + path[1:], filepath.Join(home, path[1:])
 }
 
 func checkPathText(path, text string) error {

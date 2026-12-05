@@ -26,7 +26,8 @@ const (
 	prRoundReplaced = "round not sent: another start replaced it; the comments stay as drafts"
 	// The branch picker can move a PR review onto a sibling or the clone's
 	// own checkout, whose annotations the PR's session must not receive.
-	prRoundElsewhere = "this review is on another checkout: press esc, then ctrl+r to reopen the PR's own worktree, then send"
+	prRoundHasSession = "PR %d has a session: the comments stay as drafts; after esc, u unlinks it and ctrl+r reopens them (this changes the link)"
+	prRoundElsewhere  = "this review is on another checkout: press esc, then ctrl+r to reopen the PR's own worktree, then send"
 )
 
 // prRound is the review round sent from a PR diff with no session, from the
@@ -98,7 +99,7 @@ func (m *Model) prRoundBegin(req uireview.SendRequest) (tea.Cmd, string) {
 		return nil, fmt.Sprintf("PR %d left the list: nothing was sent, the comments stay as drafts", t.n)
 	}
 	if pr.resolved[t.key].SessionID != "" {
-		return nil, fmt.Sprintf("PR %d has a session: restore it with space, then send again; the comments stay as drafts", t.n)
+		return nil, fmt.Sprintf(prRoundHasSession, t.n)
 	}
 	prompt := prRoundPrompt(req, t)
 	if err := action.ValidatePrompt(prompt, true); err != nil {

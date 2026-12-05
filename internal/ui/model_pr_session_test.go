@@ -179,8 +179,16 @@ func TestPRReviewOnAnArchivedSessionUsesTheCloneOrSaysToSetOne(t *testing.T) {
 		t.Fatalf("ctrl+r on an archived session says %q, want %q", prStatus(m), want)
 	}
 	m.prefs.fullLayout = false
-	if frame := ansi.Strip(preparedView(m)); !strings.Contains(frame, "is archived: space restores it") || strings.Contains(frame, "none checked out") {
+	if frame := ansi.Strip(preparedView(m)); !strings.Contains(frame, "is archived: space restores it; u unlinks it,") || strings.Contains(frame, "none checked out") {
 		t.Fatalf("the detail pane of an archived session:\n%s", frame)
+	}
+}
+
+func TestTheArchivedTextNamesTheWayToThePRsOwnDrafts(t *testing.T) {
+	got := prArchivedText(link.Resolution{Name: "add-rate-limiting"})
+	want := "add-rate-limiting is archived: space restores it; u unlinks it, then ctrl+r reopens this PR's own drafts (this changes the link)"
+	if got != want {
+		t.Fatalf("text %q, want %q", got, want)
 	}
 }
 

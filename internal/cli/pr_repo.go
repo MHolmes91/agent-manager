@@ -74,7 +74,7 @@ func prRepoCommand() command {
 func prRepoBound(s string, limit int) string {
 	s = list.OneLine(s)
 	if utf8.RuneCountInString(s) > limit {
-		s = string([]rune(s)[:limit]) + "..."
+		s = string([]rune(s)[:limit-3]) + "..."
 	}
 	return s
 }

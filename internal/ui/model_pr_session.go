@@ -170,7 +170,7 @@ func (m *Model) prLinkedArchived(p domain.PR) bool {
 }
 
 func prArchivedText(res link.Resolution) string {
-	return prResName(res) + " is archived: space restores it"
+	return prResName(res) + " is archived: space restores it; u unlinks it, then ctrl+r reopens this PR's own drafts (this changes the link)"
 }
 
 // prReviewHeadsMsg answers the read of one session's checkout that a

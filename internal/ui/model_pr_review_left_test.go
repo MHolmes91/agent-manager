@@ -123,3 +123,19 @@ func TestAdoptingARoundNeverReplacesAMessageAlreadyWaiting(t *testing.T) {
 	r.runLane(t)
 	r.wantDrafts(t, "rename this")
 }
+
+func TestSendForAPRThatGotASessionNamesTheWayToTheDrafts(t *testing.T) {
+	r := prSendSetup(t)
+	r.comment(t, "rename this")
+	r.runLane(t)
+	r.m.workspace.pr.links = map[string]string{"acme/web#101": prLinkedID}
+	r.m.prSetData()
+
+	cmd := r.confirmSend(t)
+	want := "PR 101 has a session: the comments stay as drafts; after esc, u unlinks it and ctrl+r reopens them (this changes the link)"
+	if cmd != nil && prHasMsg[prSpawnReadyMsg](cmd) || r.m.errBar.text != want || r.m.base != baseReview {
+		t.Fatalf("notice %q, base %v, want %q with the review open", r.m.errBar.text, r.m.base, want)
+	}
+	r.runLane(t)
+	r.wantDrafts(t, "rename this")
+}
