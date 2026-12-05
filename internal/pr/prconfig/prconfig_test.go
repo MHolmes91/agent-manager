@@ -39,7 +39,7 @@ show_all = true
 	if c.Login != "me-login" || !reflect.DeepEqual(c.Teams, []string{"acme/web"}) || !reflect.DeepEqual(c.Bots, []string{"bot-a", "bot-b"}) {
 		t.Fatalf("got %+v", c)
 	}
-	want := []Repo{{Name: "acme/alpha", Path: "/src/alpha", ShowAll: true}, {Name: "acme/zeta", Path: "/src/zeta"}}
+	want := []Repo{{Name: "acme/alpha", Path: "/src/alpha", ShowAll: true, Source: "prr"}, {Name: "acme/zeta", Path: "/src/zeta", Source: "prr"}}
 	if !reflect.DeepEqual(c.Repos, want) {
 		t.Fatalf("repos = %+v, want %+v", c.Repos, want)
 	}
@@ -55,13 +55,6 @@ func TestLoadLeavesPersonalDefaultsEmpty(t *testing.T) {
 	}
 	if c.Login != "" || len(c.Teams) != 0 || len(c.Bots) != 0 {
 		t.Fatalf("got %+v", c)
-	}
-}
-
-func TestLoadRepoWithoutPathIsAnError(t *testing.T) {
-	_, err := Load(writeConfig(t, "[repos.\"acme/nopath\"]\nshow_all = true\n"))
-	if err == nil || !strings.Contains(err.Error(), "acme/nopath") {
-		t.Fatalf("err = %v", err)
 	}
 }
 
@@ -356,7 +349,7 @@ func TestMergeModeIsReadWithoutCaseOrSpaces(t *testing.T) {
 }
 
 func TestTheFirstBadRepoByNameIsTheOneNamed(t *testing.T) {
-	path := writeConfig(t, "[repos.\"zed/z\"]\npath = \"\"\n[repos.\"acme/m\"]\npath = \"\"\n[repos.\"beta/b\"]\npath = \"/b\"\n")
+	path := writeConfig(t, "[repos.\"zed/z\"]\nmerge_method = \"x\"\n[repos.\"acme/m\"]\nmerge_method = \"y\"\n[repos.\"beta/b\"]\npath = \"/b\"\n")
 	for range 20 {
 		_, err := Load(path)
 		if err == nil || !strings.Contains(err.Error(), `"acme/m"`) {

@@ -3,6 +3,7 @@ package prconfig
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -15,6 +16,11 @@ import (
 	"github.com/YoanWai/agent-manager/internal/pr/classify"
 )
 
+const (
+	SourcePrr  = "prr"
+	SourceOurs = "agent-manager"
+)
+
 var ErrNoRepos = errors.New("prconfig: no [repos.\"owner/name\"] tables configured")
 
 var promptKeys = map[string]bool{
@@ -25,6 +31,7 @@ var promptKeys = map[string]bool{
 
 type Repo struct {
 	Name, Path, Group, MergeMethod, MergeMode string
+	Source                                    string
 	ShowAll                                   bool
 	Prompts                                   map[string]string
 }
@@ -74,15 +81,26 @@ func DefaultPath() string {
 }
 
 func Load(path string) (Config, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return Config{}, fmt.Errorf("read %s: %w", path, err)
-	}
 	var f file
-	if err := toml.Unmarshal(data, &f); err != nil {
-		return Config{}, fmt.Errorf("parse %s: %w", path, err)
+	data, readErr := os.ReadFile(path)
+	missing := errors.Is(readErr, fs.ErrNotExist)
+	switch {
+	case missing:
+	case readErr != nil:
+		return Config{}, fmt.Errorf("read %s: %w", path, readErr)
+	default:
+		if err := toml.Unmarshal(data, &f); err != nil {
+			return Config{}, fmt.Errorf("parse %s: %w", path, err)
+		}
 	}
-	if len(f.Repos) == 0 {
+	ours, err := loadOurs()
+	if err != nil {
+		return Config{}, err
+	}
+	if len(f.Repos) == 0 && len(ours) == 0 {
+		if missing {
+			return Config{}, fmt.Errorf("read %s: %w", path, readErr)
+		}
 		return Config{}, ErrNoRepos
 	}
 	c := Config{
@@ -100,33 +118,47 @@ func Load(path string) (Config, error) {
 	if err := checkPromptKeys(path, "[prompts]", f.Prompts); err != nil {
 		return Config{}, err
 	}
+	seen := map[string]bool{}
 	for _, name := range slices.Sorted(maps.Keys(f.Repos)) {
-		r := f.Repos[name]
-		r.MergeMode = normMergeMode(r.MergeMode)
-		if r.Path == "" {
-			return Config{}, fmt.Errorf("repo %q: path is required", name)
-		}
-		if err := checkMergeMode(path, fmt.Sprintf("repo %q merge_mode", name), r.MergeMode); err != nil {
-			return Config{}, err
-		}
-		switch r.MergeMethod {
-		case "", "merge", "squash", "rebase":
-		default:
-			return Config{}, fmt.Errorf("%s: repo %q merge_method %q must be merge, squash or rebase", path, name, r.MergeMethod)
-		}
-		if err := checkPromptKeys(path, fmt.Sprintf("[repos.%q.prompts]", name), r.Prompts); err != nil {
-			return Config{}, err
-		}
-		expanded, err := expandHome(r.Path)
+		r, err := buildRepo(path, name, f.Repos[name], SourcePrr)
 		if err != nil {
-			return Config{}, fmt.Errorf("repo %q: %w", name, err)
+			return Config{}, err
 		}
-		c.Repos = append(c.Repos, Repo{
-			Name: name, Path: expanded, Group: r.Group, MergeMethod: r.MergeMethod,
-			MergeMode: r.MergeMode, ShowAll: r.ShowAll, Prompts: nonEmpty(r.Prompts),
-		})
+		seen[strings.ToLower(name)] = true
+		c.Repos = append(c.Repos, r)
 	}
+	for _, r := range ours {
+		if !seen[strings.ToLower(r.Name)] {
+			seen[strings.ToLower(r.Name)] = true
+			c.Repos = append(c.Repos, r)
+		}
+	}
+	sort.SliceStable(c.Repos, func(i, j int) bool { return c.Repos[i].Name < c.Repos[j].Name })
 	return c, nil
+}
+
+// buildRepo checks one repos table; where names the file in an error.
+func buildRepo(where, name string, r fileRepo, source string) (Repo, error) {
+	r.MergeMode = normMergeMode(r.MergeMode)
+	if err := checkMergeMode(where, fmt.Sprintf("repo %q merge_mode", name), r.MergeMode); err != nil {
+		return Repo{}, err
+	}
+	switch r.MergeMethod {
+	case "", "merge", "squash", "rebase":
+	default:
+		return Repo{}, fmt.Errorf("%s: repo %q merge_method %q must be merge, squash or rebase", where, name, r.MergeMethod)
+	}
+	if err := checkPromptKeys(where, fmt.Sprintf("[repos.%q.prompts]", name), r.Prompts); err != nil {
+		return Repo{}, err
+	}
+	expanded, err := expandHome(r.Path)
+	if err != nil {
+		return Repo{}, fmt.Errorf("repo %q: %w", name, err)
+	}
+	return Repo{
+		Name: name, Path: expanded, Group: r.Group, MergeMethod: r.MergeMethod,
+		MergeMode: r.MergeMode, ShowAll: r.ShowAll, Prompts: nonEmpty(r.Prompts), Source: source,
+	}, nil
 }
 
 func (c Config) Rules() classify.Rules {
