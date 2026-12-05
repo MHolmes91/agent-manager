@@ -25,7 +25,11 @@ func prSectionWith(open func(string) mailboxCommands) section {
 }
 
 func prVerbsWith(open func(string) mailboxCommands) []command {
-	return []command{{
+	return []command{prDiffCommand(open), prRepoCommand()}
+}
+
+func prDiffCommand(open func(string) mailboxCommands) command {
+	return command{
 		name:  "diff",
 		usage: usagePRDiff,
 		about: "point the user's review screen at a pull request checked out in this worktree; --last <sha> shows only what changed since that commit",
@@ -37,7 +41,7 @@ func prVerbsWith(open func(string) mailboxCommands) []command {
 			deps := prdiff.Deps{Info: prdiff.GHInfo, Fetch: prdiff.Fetch, Mailbox: open(configDir)}
 			return runPRDiff(os.Stdout, deps, args, caller(), cwd)
 		},
-	}}
+	}
 }
 
 func runPRDiff(out io.Writer, deps prdiff.Deps, args []string, sessionID, cwd string) error {
