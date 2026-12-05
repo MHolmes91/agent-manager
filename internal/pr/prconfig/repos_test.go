@@ -20,7 +20,9 @@ func isolate(t *testing.T) string {
 	t.Setenv("AGENT_MANAGER_CONFIG_DIR", cfg)
 	t.Setenv("PRR_CONFIG", filepath.Join(t.TempDir(), "prr", "config.toml"))
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("PRR_READ_ONLY", "")
 	return cfg
 }
@@ -181,7 +183,7 @@ func TestAppendRepoValidatesTheName(t *testing.T) {
 		"-a/b", "a/-b", "a/b?", "a/b:c", "é/b", "a/b\u202e",
 		strings.Repeat("a", 40) + "/b", "a/" + strings.Repeat("b", 101), strings.Repeat("a", 5000) + "/b",
 	} {
-		got, err := AppendRepo(file, name, "")
+		got, err := AppendRepo(name, "")
 		if err == nil || got != "" {
 			t.Errorf("AppendRepo(%q) = %q, %v; want a refusal", name, got, err)
 		}
@@ -196,9 +198,8 @@ func TestAppendRepoValidatesTheName(t *testing.T) {
 
 func TestAppendRepoAcceptsGitHubStyleNames(t *testing.T) {
 	isolate(t)
-	file := ReposPath()
 	for _, name := range []string{"acme/web", "Acme_Co/web.app", "a-b/c_d.e-f", strings.Repeat("a", 39) + "/" + strings.Repeat("b", 100), "a/.github", "a/b..c"} {
-		got, err := AppendRepo(file, name, "")
+		got, err := AppendRepo(name, "")
 		if err != nil || got != name {
 			t.Errorf("AppendRepo(%q) = %q, %v", name, got, err)
 		}
@@ -210,7 +211,7 @@ func TestAppendRepoRefusesAHostilePathAndWritesNothing(t *testing.T) {
 	file := ReposPath()
 	dir := t.TempDir()
 	for _, p := range []string{dir + "\n[repos.\"x/y\"]", dir + "\x00", "relative/dir", "./rel", filepath.Join(dir, "missing")} {
-		if got, err := AppendRepo(file, "acme/a", p); err == nil || got != "" {
+		if got, err := AppendRepo("acme/a", p); err == nil || got != "" {
 			t.Errorf("path %q = %q, %v; want a refusal", p, got, err)
 		}
 	}
@@ -229,7 +230,7 @@ func TestAppendRepoExpandsTildeAndChecksTheDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	file := ReposPath()
-	name, err := AppendRepo(file, "acme/web", "~/src/web")
+	name, err := AppendRepo("acme/web", "~/src/web")
 	if err != nil || name != "acme/web" {
 		t.Fatalf("got %q, %v", name, err)
 	}
@@ -245,11 +246,11 @@ func TestAppendRepoExpandsTildeAndChecksTheDirectory(t *testing.T) {
 		t.Fatalf("the stored path must be expanded: %s", data)
 	}
 	for _, p := range []string{"~/src/nope", "~/afile", "~other/x", "relative"} {
-		if _, err := AppendRepo(file, "acme/bad", p); err == nil {
+		if _, err := AppendRepo("acme/bad", p); err == nil {
 			t.Errorf("path %q accepted", p)
 		}
 	}
-	if _, err := AppendRepo(file, "acme/nopath", ""); err != nil {
+	if _, err := AppendRepo("acme/nopath", ""); err != nil {
 		t.Fatalf("an empty path is allowed: %v", err)
 	}
 }
@@ -257,12 +258,12 @@ func TestAppendRepoExpandsTildeAndChecksTheDirectory(t *testing.T) {
 func TestAppendRepoRefusesADuplicateCaseInsensitively(t *testing.T) {
 	isolate(t)
 	file := ReposPath()
-	if _, err := AppendRepo(file, "Acme/Web", ""); err != nil {
+	if _, err := AppendRepo("Acme/Web", ""); err != nil {
 		t.Fatal(err)
 	}
 	before, _ := os.ReadFile(file)
 	for _, n := range []string{"Acme/Web", "acme/web", "ACME/WEB"} {
-		got, err := AppendRepo(file, n, "")
+		got, err := AppendRepo(n, "")
 		if !errors.Is(err, ErrDuplicate) || got != "" {
 			t.Errorf("AppendRepo(%q) = %q, %v", n, got, err)
 		}
@@ -278,7 +279,7 @@ func TestAppendRepoIsAtomicAndKeepsOtherRepos(t *testing.T) {
 	file := ReposPath()
 	writeAt(t, file, "extra = 1\n[repos.\"acme/old\"]\npath = \"/old\"\nshow_all = true\ngroup = \"G\"\nmerge_mode = \"auto\"\nunknown = [1, 2]\n[repos.\"acme/old\".prompts]\nhandled = \"h\"\n")
 	dir := t.TempDir()
-	got, err := AppendRepo(file, "acme/new", dir)
+	got, err := AppendRepo("acme/new", dir)
 	if err != nil || got != "acme/new" {
 		t.Fatalf("got %q, %v", got, err)
 	}
@@ -313,7 +314,7 @@ func TestAppendRepoIsAtomicAndKeepsOtherRepos(t *testing.T) {
 func TestAppendRepoCreatesTheDirectoryPrivately(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "state", "pr", "repos.toml")
 	isolate(t)
-	if _, err := AppendRepo(file, "acme/a", ""); err != nil {
+	if _, err := appendRepoTo(file, "acme/a", ""); err != nil {
 		t.Fatal(err)
 	}
 	if runtime.GOOS == "windows" {
@@ -333,7 +334,7 @@ func TestAppendRepoNeverOverwritesACorruptFile(t *testing.T) {
 	isolate(t)
 	file := ReposPath()
 	writeAt(t, file, "not = = toml")
-	if _, err := AppendRepo(file, "acme/a", ""); err == nil || !strings.HasPrefix(err.Error(), "repos.toml: ") {
+	if _, err := AppendRepo("acme/a", ""); err == nil || !strings.HasPrefix(err.Error(), "repos.toml: ") {
 		t.Fatalf("err = %v", err)
 	}
 	if data, _ := os.ReadFile(file); string(data) != "not = = toml" {
@@ -349,13 +350,13 @@ func TestRemoveRepoOnlyTouchesOurFile(t *testing.T) {
 	writeAt(t, file, "[repos.\"acme/a\"]\npath = \"/a\"\n[repos.\"Acme/B\"]\nshow_all = true\n[repos.\"acme/c\"]\n")
 	prrBefore, _ := os.ReadFile(prr)
 
-	if err := RemoveRepo(file, "acme/shared"); !errors.Is(err, ErrNotFound) {
+	if err := RemoveRepo("acme/shared"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("a prr-only repo must be not found in our file: %v", err)
 	}
-	if err := RemoveRepo(file, "acme/b"); err != nil {
+	if err := RemoveRepo("acme/b"); err != nil {
 		t.Fatal(err)
 	}
-	if err := RemoveRepo(file, "acme/b"); !errors.Is(err, ErrNotFound) {
+	if err := RemoveRepo("acme/b"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("second remove = %v", err)
 	}
 	c, err := Load(prr)
@@ -375,7 +376,7 @@ func TestRemoveRepoOnlyTouchesOurFile(t *testing.T) {
 	if after, _ := os.ReadFile(prr); !bytes.Equal(prrBefore, after) {
 		t.Fatalf("prr file changed")
 	}
-	if err := RemoveRepo(prr, "acme/shared"); err == nil || errors.Is(err, ErrNotFound) {
+	if err := removeRepoFrom(prr, "acme/shared"); err == nil || errors.Is(err, ErrNotFound) {
 		t.Fatalf("removing from prr's file must be refused: %v", err)
 	}
 	if after, _ := os.ReadFile(prr); !bytes.Equal(prrBefore, after) {
@@ -385,7 +386,7 @@ func TestRemoveRepoOnlyTouchesOurFile(t *testing.T) {
 
 func TestRemoveRepoOnAMissingFileIsNotFound(t *testing.T) {
 	isolate(t)
-	if err := RemoveRepo(ReposPath(), "acme/a"); !errors.Is(err, ErrNotFound) {
+	if err := RemoveRepo("acme/a"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("err = %v", err)
 	}
 	if _, err := os.Stat(ReposPath()); !errors.Is(err, fs.ErrNotExist) {
@@ -399,6 +400,11 @@ func TestPrrFileIsNeverWritten(t *testing.T) {
 	if err := os.Chmod(prr, 0o400); err != nil {
 		t.Fatal(err)
 	}
+	fi0, err := os.Stat(prr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roMode := fi0.Mode()
 	old := time.Now().Add(-48 * time.Hour).Truncate(time.Second)
 	if err := os.Chtimes(prr, old, old); err != nil {
 		t.Fatal(err)
@@ -408,7 +414,7 @@ func TestPrrFileIsNeverWritten(t *testing.T) {
 	check := func(step string) {
 		t.Helper()
 		fi, err := os.Stat(prr)
-		if err != nil || !fi.ModTime().Equal(old) || fi.Mode().Perm() != 0o400 {
+		if err != nil || !fi.ModTime().Equal(old) || fi.Mode() != roMode {
 			t.Fatalf("%s: prr file touched: %v %v", step, fi, err)
 		}
 		if after, _ := os.ReadFile(prr); !bytes.Equal(before, after) {
@@ -419,32 +425,279 @@ func TestPrrFileIsNeverWritten(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("load")
-	if _, err := AppendRepo(ReposPath(), "acme/o", ""); err != nil {
+	if _, err := AppendRepo("acme/o", ""); err != nil {
 		t.Fatal(err)
 	}
 	check("append to ours")
-	if _, err := AppendRepo(prr, "acme/x", ""); err == nil {
+	if _, err := appendRepoTo(prr, "acme/x", ""); err == nil {
 		t.Fatal("AppendRepo accepted prr's file")
 	}
-	if err := RemoveRepo(prr, "acme/p"); err == nil {
+	if err := removeRepoFrom(prr, "acme/p"); err == nil {
 		t.Fatal("RemoveRepo accepted prr's file")
 	}
 	check("refused writes")
 	if runtime.GOOS != "windows" {
 		link := filepath.Join(t.TempDir(), "repos.toml")
-		if err := os.Symlink(prr, link); err == nil {
-			if _, err := AppendRepo(link, "acme/x", ""); err == nil {
-				t.Fatal("AppendRepo followed a symlink onto prr's file")
-			}
-			check("symlink")
+		if err := os.Symlink(prr, link); err != nil {
+			t.Fatal(err)
 		}
+		if _, err := appendRepoTo(link, "acme/x", ""); err == nil {
+			t.Fatal("AppendRepo followed a symlink onto prr's file")
+		}
+		check("symlink")
 	}
 	missing := filepath.Join(t.TempDir(), "prr", "config.toml")
 	t.Setenv("PRR_CONFIG", missing)
-	if _, err := AppendRepo(missing, "acme/x", ""); err == nil {
+	if _, err := appendRepoTo(missing, "acme/x", ""); err == nil {
 		t.Fatal("AppendRepo accepted prr's default path before it exists")
 	}
 	if _, err := os.Stat(missing); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("created prr's file: %v", err)
+	}
+}
+
+func symlinkOrSkip(t *testing.T, target, link string) {
+	t.Helper()
+	if err := os.Symlink(target, link); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		t.Fatal(err)
+	}
+}
+
+func TestWritersAreBoundToTheManagedFile(t *testing.T) {
+	cfg := isolate(t)
+	if _, err := AppendRepo("acme/a", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(cfg, "pr", "repos.toml")); err != nil {
+		t.Fatalf("not written to the managed file: %v", err)
+	}
+	if err := RemoveRepo("acme/a"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestWritersRefuseWhenTheConfigDirCannotBeResolved(t *testing.T) {
+	isolate(t)
+	t.Setenv("AGENT_MANAGER_CONFIG_DIR", "")
+	t.Setenv("XDG_CONFIG_HOME", "relative")
+	t.Setenv("HOME", "")
+	t.Setenv("USERPROFILE", "")
+	if ReposPath() != "" {
+		t.Skip("the config dir still resolves here")
+	}
+	if _, err := AppendRepo("acme/a", ""); err == nil {
+		t.Fatal("AppendRepo wrote without a managed path")
+	}
+	if err := RemoveRepo("acme/a"); err == nil || errors.Is(err, ErrNotFound) {
+		t.Fatalf("RemoveRepo err = %v", err)
+	}
+}
+
+func TestWritersRefuseANonRegularOrSymlinkedLeaf(t *testing.T) {
+	cfg := isolate(t)
+	leaf := filepath.Join(cfg, "pr", "repos.toml")
+
+	if err := os.MkdirAll(leaf, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AppendRepo("acme/a", ""); err == nil {
+		t.Fatal("wrote over a directory")
+	}
+	if err := RemoveRepo("acme/a"); err == nil || errors.Is(err, ErrNotFound) {
+		t.Fatalf("RemoveRepo over a directory = %v", err)
+	}
+	if err := os.Remove(leaf); err != nil {
+		t.Fatal(err)
+	}
+
+	elsewhere := filepath.Join(t.TempDir(), "other.toml")
+	writeAt(t, elsewhere, "[repos.\"acme/x\"]\n")
+	symlinkOrSkip(t, elsewhere, leaf)
+	before, _ := os.ReadFile(elsewhere)
+	if _, err := AppendRepo("acme/a", ""); err == nil {
+		t.Fatal("wrote through a symlinked leaf")
+	}
+	if err := RemoveRepo("acme/x"); err == nil || errors.Is(err, ErrNotFound) {
+		t.Fatalf("RemoveRepo through a symlinked leaf = %v", err)
+	}
+	if after, _ := os.ReadFile(elsewhere); !bytes.Equal(before, after) {
+		t.Fatal("the symlink target changed")
+	}
+	if fi, err := os.Lstat(leaf); err != nil || fi.Mode()&fs.ModeSymlink == 0 {
+		t.Fatalf("the symlink was replaced: %v %v", fi, err)
+	}
+}
+
+func TestWritersRefuseAParentAliasOntoPrrWhenNothingExists(t *testing.T) {
+	cfg := isolate(t)
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.MkdirAll(alias, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	symlinkOrSkip(t, alias, filepath.Join(cfg, "pr"))
+	prr := filepath.Join(alias, "repos.toml")
+	t.Setenv("PRR_CONFIG", prr)
+
+	if _, err := AppendRepo("acme/a", ""); err == nil {
+		t.Fatal("AppendRepo created prr's file through a directory alias")
+	}
+	if err := RemoveRepo("acme/a"); err == nil || errors.Is(err, ErrNotFound) {
+		t.Fatalf("RemoveRepo err = %v", err)
+	}
+	if _, err := os.Stat(prr); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("prr's path was created: %v", err)
+	}
+	entries, _ := os.ReadDir(alias)
+	if len(entries) != 0 {
+		t.Fatalf("the alias target was written to: %v", entries)
+	}
+}
+
+func TestWritersRefuseAnAliasedConfigDirComponent(t *testing.T) {
+	real := t.TempDir()
+	link := filepath.Join(t.TempDir(), "cfg")
+	symlinkOrSkip(t, real, link)
+	isolate(t)
+	t.Setenv("AGENT_MANAGER_CONFIG_DIR", link)
+	t.Setenv("PRR_CONFIG", filepath.Join(real, "pr", "repos.toml"))
+	if _, err := AppendRepo("acme/a", ""); err == nil {
+		t.Fatal("AppendRepo created prr's file through an aliased config dir")
+	}
+	if _, err := os.Stat(filepath.Join(real, "pr")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("created under the real dir: %v", err)
+	}
+}
+
+func TestAppendRepoStoresTheDirectoryItValidated(t *testing.T) {
+	isolate(t)
+	sep := string(filepath.Separator)
+	base, other := t.TempDir(), t.TempDir()
+	if err := os.MkdirAll(filepath.Join(other, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(other, "clone"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	symlinkOrSkip(t, filepath.Join(other, "sub"), filepath.Join(base, "link"))
+	if got, err := AppendRepo("acme/a", base+sep+"link"+sep+".."+sep+"clone"); err == nil || got != "" {
+		t.Fatalf("got %q, %v; base/clone does not exist", got, err)
+	}
+	if _, err := os.Stat(ReposPath()); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("written: %v", err)
+	}
+}
+
+func TestAppendRepoChecksTheExpandedPathForControlsAndEncoding(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX path names")
+	}
+	isolate(t)
+	bad := filepath.Join(t.TempDir(), "home\nx")
+	if err := os.MkdirAll(filepath.Join(bad, "src"), 0o755); err != nil {
+		t.Skipf("cannot create the directory: %v", err)
+	}
+	t.Setenv("HOME", bad)
+	t.Setenv("USERPROFILE", bad)
+	if got, err := AppendRepo("acme/a", "~/src"); err == nil || got != "" {
+		t.Fatalf("a home with a control character was accepted: %q, %v", got, err)
+	}
+
+	raw := filepath.Join(t.TempDir(), "bad\xff")
+	if err := os.MkdirAll(raw, 0o755); err != nil {
+		t.Skipf("cannot create a non-UTF-8 directory: %v", err)
+	}
+	if got, err := AppendRepo("acme/b", raw); err == nil || got != "" {
+		t.Fatalf("a non-UTF-8 path was accepted: %q, %v", got, err)
+	}
+	if _, err := os.Stat(ReposPath()); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("written: %v", err)
+	}
+}
+
+func TestTildeWithTheNativeSeparatorExpands(t *testing.T) {
+	isolate(t)
+	home := os.Getenv("HOME")
+	if err := os.MkdirAll(filepath.Join(home, "src"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AppendRepo("acme/a", "~"+string(filepath.Separator)+"src"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := expandHome("~" + string(filepath.Separator) + "x"); err != nil || got != filepath.Join(home, "x") {
+		t.Fatalf("got %q, %v", got, err)
+	}
+}
+
+func TestAnyOtherCaseOfTheReposTableIsRefusedEverywhere(t *testing.T) {
+	isolate(t)
+	file := ReposPath()
+	body := "[Repos.\"acme/a\"]\npath = \"/a\"\n"
+	writeAt(t, file, body)
+	prr := writeConfig(t, "[repos.\"acme/p\"]\n")
+
+	if _, err := Load(prr); err == nil || !strings.HasPrefix(err.Error(), "repos.toml: ") {
+		t.Fatalf("Load err = %v", err)
+	}
+	if _, err := AppendRepo("acme/b", ""); err == nil || !strings.HasPrefix(err.Error(), "repos.toml: ") {
+		t.Fatalf("AppendRepo err = %v", err)
+	}
+	if err := RemoveRepo("acme/a"); err == nil || errors.Is(err, ErrNotFound) || !strings.HasPrefix(err.Error(), "repos.toml: ") {
+		t.Fatalf("RemoveRepo err = %v", err)
+	}
+	if data, _ := os.ReadFile(file); string(data) != body {
+		t.Fatalf("the file was rewritten: %s", data)
+	}
+}
+
+func TestCaseVariantRepoNamesInOneFileAreAnError(t *testing.T) {
+	isolate(t)
+	file := ReposPath()
+	body := "[repos.\"acme/a\"]\npath = \"/one\"\n[repos.\"Acme/A\"]\npath = \"/two\"\n"
+	writeAt(t, file, body)
+	prr := writeConfig(t, "[repos.\"acme/p\"]\n")
+	if _, err := Load(prr); err == nil || !strings.HasPrefix(err.Error(), "repos.toml: ") {
+		t.Fatalf("Load err = %v", err)
+	}
+	if err := RemoveRepo("ACME/A"); err == nil || errors.Is(err, ErrNotFound) || !strings.HasPrefix(err.Error(), "repos.toml: ") {
+		t.Fatalf("RemoveRepo err = %v", err)
+	}
+	if _, err := AppendRepo("acme/c", ""); err == nil {
+		t.Fatal("AppendRepo accepted an ambiguous file")
+	}
+	if data, _ := os.ReadFile(file); string(data) != body {
+		t.Fatalf("the file was rewritten: %s", data)
+	}
+}
+
+func TestRemoveRepoIsDeterministicAndLoadReadsExactKeys(t *testing.T) {
+	for range 20 {
+		isolate(t)
+		writeAt(t, ReposPath(), "[repos.\"acme/a\"]\npath = \"/a\"\nshow_all = true\n[repos.\"acme/b\"]\npath = \"/b\"\n[repos.\"acme/c\"]\ngroup = \"G\"\n")
+		if err := RemoveRepo("ACME/B"); err != nil {
+			t.Fatal(err)
+		}
+		c, err := Load(filepath.Join(t.TempDir(), "absent.toml"))
+		if err != nil || len(c.Repos) != 2 || c.Repos[0].Name != "acme/a" || !c.Repos[0].ShowAll || c.Repos[1].Group != "G" {
+			t.Fatalf("got %+v, %v", c, err)
+		}
+	}
+}
+
+func TestOursWithAWrongTypedKeyNamesTheFile(t *testing.T) {
+	for _, body := range []string{
+		"[repos.\"acme/a\"]\npath = 3\n",
+		"[repos.\"acme/a\"]\nshow_all = \"yes\"\n",
+		"repos = \"x\"\n",
+		"[repos]\n\"acme/a\" = 1\n",
+	} {
+		isolate(t)
+		writeAt(t, ReposPath(), body)
+		_, err := Load(writeConfig(t, "[repos.\"acme/p\"]\n"))
+		if err == nil || !strings.HasPrefix(err.Error(), "repos.toml: ") {
+			t.Fatalf("%q: err = %v", body, err)
+		}
 	}
 }

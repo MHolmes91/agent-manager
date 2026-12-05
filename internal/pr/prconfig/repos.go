@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/BurntSushi/toml"
 
@@ -66,16 +67,20 @@ func loadOurs() ([]Repo, error) {
 	if err != nil {
 		return nil, oursError(err)
 	}
-	var f reposFile
-	if err := toml.Unmarshal(data, &f); err != nil {
-		return nil, oursError(err)
+	_, repos, err := parseOurs(data)
+	if err != nil {
+		return nil, err
 	}
 	var out []Repo
-	for _, name := range sortedKeys(f.Repos) {
+	for _, name := range sortedKeys(repos) {
 		if err := validName(name); err != nil {
 			return nil, oursError(err)
 		}
-		r, err := buildRepo(reposLabel, name, f.Repos[name], SourceOurs)
+		fr, err := decodeRepo(name, repos[name].(map[string]any))
+		if err != nil {
+			return nil, oursError(err)
+		}
+		r, err := buildRepo(reposLabel, name, fr, SourceOurs)
 		if err != nil {
 			return nil, oursError(err)
 		}
@@ -84,8 +89,83 @@ func loadOurs() ([]Repo, error) {
 	return out, nil
 }
 
-type reposFile struct {
-	Repos map[string]fileRepo `toml:"repos"`
+// parseOurs is the one schema rule for our file, shared by the loader and the
+// editors: only the exact key "repos" holds repos, and names are unique
+// ignoring case, so no entry is ever picked by map order.
+func parseOurs(data []byte) (doc, repos map[string]any, err error) {
+	doc = map[string]any{}
+	if err := toml.Unmarshal(data, &doc); err != nil {
+		return nil, nil, oursError(err)
+	}
+	for _, k := range sortedKeys(doc) {
+		if k != "repos" && strings.EqualFold(k, "repos") {
+			return nil, nil, oursError(fmt.Errorf("table %q must be spelled repos", k))
+		}
+	}
+	repos = map[string]any{}
+	raw, ok := doc["repos"]
+	if !ok {
+		return doc, repos, nil
+	}
+	repos, ok = raw.(map[string]any)
+	if !ok {
+		return nil, nil, oursError(errors.New("repos must be a table"))
+	}
+	byFold := map[string]string{}
+	for _, name := range sortedKeys(repos) {
+		if _, ok := repos[name].(map[string]any); !ok {
+			return nil, nil, oursError(fmt.Errorf("repo %q must be a table", name))
+		}
+		lower := strings.ToLower(name)
+		if first, dup := byFold[lower]; dup {
+			return nil, nil, oursError(fmt.Errorf("repos %q and %q are the same repo", first, name))
+		}
+		byFold[lower] = name
+	}
+	return doc, repos, nil
+}
+
+func decodeRepo(name string, m map[string]any) (fileRepo, error) {
+	var r fileRepo
+	str := func(key string, dst *string) error {
+		v, ok := m[key]
+		if !ok {
+			return nil
+		}
+		s, ok := v.(string)
+		if !ok {
+			return fmt.Errorf("repo %q: %s must be a string", name, key)
+		}
+		*dst = s
+		return nil
+	}
+	for key, dst := range map[string]*string{"path": &r.Path, "group": &r.Group, "merge_method": &r.MergeMethod, "merge_mode": &r.MergeMode} {
+		if err := str(key, dst); err != nil {
+			return r, err
+		}
+	}
+	if v, ok := m["show_all"]; ok {
+		b, ok := v.(bool)
+		if !ok {
+			return r, fmt.Errorf("repo %q: show_all must be true or false", name)
+		}
+		r.ShowAll = b
+	}
+	if v, ok := m["prompts"]; ok {
+		pm, ok := v.(map[string]any)
+		if !ok {
+			return r, fmt.Errorf("repo %q: prompts must be a table", name)
+		}
+		r.Prompts = map[string]string{}
+		for k, pv := range pm {
+			s, ok := pv.(string)
+			if !ok {
+				return r, fmt.Errorf("repo %q: prompt %q must be a string", name, k)
+			}
+			r.Prompts[k] = s
+		}
+	}
+	return r, nil
 }
 
 func sortedKeys[V any](m map[string]V) []string {
@@ -114,9 +194,7 @@ func oursError(err error) error {
 	return errors.New(msg)
 }
 
-// AppendRepo adds name to file, which must be ours (ReposPath). Two writers at
-// once can lose an update: the file is read, changed and replaced whole.
-func AppendRepo(file, name, path string) (string, error) {
+func appendRepoTo(file, name, path string) (string, error) {
 	if err := validName(name); err != nil {
 		return "", err
 	}
@@ -124,7 +202,7 @@ func AppendRepo(file, name, path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := refusePrr(file); err != nil {
+	if err := refuseWrite(file); err != nil {
 		return "", err
 	}
 	doc, repos, err := readDoc(file)
@@ -146,9 +224,8 @@ func AppendRepo(file, name, path string) (string, error) {
 	return name, nil
 }
 
-// RemoveRepo drops name from file, which must be ours.
-func RemoveRepo(file, name string) error {
-	if err := refusePrr(file); err != nil {
+func removeRepoFrom(file, name string) error {
+	if err := refuseWrite(file); err != nil {
 		return err
 	}
 	doc, repos, err := readDoc(file)
@@ -172,36 +249,38 @@ func checkRepoDir(path string) (string, error) {
 	if path == "" {
 		return "", nil
 	}
-	if strings.IndexFunc(path, unicode.IsControl) >= 0 {
-		return "", fmt.Errorf("path %q: control characters are not allowed", path)
-	}
 	expanded, err := expandHome(path)
 	if err != nil {
 		return "", err
 	}
+	if !utf8.ValidString(expanded) || strings.IndexFunc(expanded, unicode.IsControl) >= 0 {
+		return "", fmt.Errorf("path %q: control characters and invalid UTF-8 are not allowed", path)
+	}
 	if !filepath.IsAbs(expanded) {
 		return "", fmt.Errorf("path %q: must be absolute", path)
 	}
-	fi, err := os.Stat(expanded)
-	if err != nil || !fi.IsDir() {
+	cleaned := filepath.Clean(expanded)
+	if fi, err := os.Stat(cleaned); err != nil || !fi.IsDir() {
 		return "", fmt.Errorf("path %q: not an existing directory", path)
 	}
-	return filepath.Clean(expanded), nil
+	return cleaned, nil
 }
 
-// refusePrr is defense in depth: no caller reaches prr's file through these
-// functions, even by symlink or by a different spelling of its path.
-func refusePrr(file string) error {
+// refuseWrite keeps the writers off prr's file and off anything but a plain
+// file: a symlink or other leaf, or a directory alias, could redirect the
+// write even when no file exists yet.
+func refuseWrite(file string) error {
 	if file == "" {
-		return errors.New("no repos file")
+		return oursError(errors.New("the config directory cannot be resolved"))
+	}
+	switch fi, err := os.Lstat(file); {
+	case err == nil && !fi.Mode().IsRegular():
+		return oursError(errors.New("is not a regular file"))
+	case err != nil && !errors.Is(err, fs.ErrNotExist):
+		return oursError(err)
 	}
 	prr := DefaultPath()
-	same := false
-	a, errA := filepath.Abs(file)
-	b, errB := filepath.Abs(prr)
-	if errA == nil && errB == nil && strings.EqualFold(filepath.Clean(a), filepath.Clean(b)) {
-		same = true
-	}
+	same := strings.EqualFold(resolved(file), resolved(prr))
 	if !same {
 		fa, errA := os.Stat(file)
 		fb, errB := os.Stat(prr)
@@ -213,30 +292,41 @@ func refusePrr(file string) error {
 	return nil
 }
 
-// readDoc keeps every key of the file, so a rewrite loses only comments.
+// resolved follows symlinks on the deepest part of p that exists.
+func resolved(p string) string {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		abs = filepath.Clean(p)
+	}
+	var rest []string
+	for cur := abs; ; {
+		if r, err := filepath.EvalSymlinks(cur); err == nil {
+			return filepath.Join(append([]string{r}, rest...)...)
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return abs
+		}
+		rest = append([]string{filepath.Base(cur)}, rest...)
+		cur = parent
+	}
+}
+
+// readDoc keeps every value of the file, so a rewrite loses comments, key
+// order and formatting but no data.
 func readDoc(file string) (doc, repos map[string]any, err error) {
-	doc, repos = map[string]any{}, map[string]any{}
 	data, err := os.ReadFile(file)
 	if errors.Is(err, fs.ErrNotExist) {
-		return doc, repos, nil
+		return map[string]any{}, map[string]any{}, nil
 	}
 	if err != nil {
 		return nil, nil, oursError(err)
 	}
-	if err := toml.Unmarshal(data, &doc); err != nil {
-		return nil, nil, oursError(err)
-	}
-	if raw, ok := doc["repos"]; ok {
-		repos, ok = raw.(map[string]any)
-		if !ok {
-			return nil, nil, oursError(errors.New("repos must be a table"))
-		}
-	}
-	return doc, repos, nil
+	return parseOurs(data)
 }
 
 func findKey(repos map[string]any, name string) (string, bool) {
-	for k := range repos {
+	for _, k := range sortedKeys(repos) {
 		if strings.EqualFold(k, name) {
 			return k, true
 		}
@@ -257,3 +347,10 @@ func writeDoc(file string, doc map[string]any) error {
 	}
 	return nil
 }
+
+// AppendRepo adds name to ReposPath. Two writers at once can lose an update:
+// the file is read, changed and replaced whole.
+func AppendRepo(name, path string) (string, error) { return appendRepoTo(ReposPath(), name, path) }
+
+// RemoveRepo drops name from ReposPath.
+func RemoveRepo(name string) error { return removeRepoFrom(ReposPath(), name) }

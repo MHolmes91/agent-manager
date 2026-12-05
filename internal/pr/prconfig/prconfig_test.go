@@ -9,6 +9,11 @@ import (
 	"testing"
 )
 
+func isolateConfigDir(t *testing.T) {
+	t.Helper()
+	t.Setenv("AGENT_MANAGER_CONFIG_DIR", t.TempDir())
+}
+
 func writeConfig(t *testing.T, body string) string {
 	t.Helper()
 	p := filepath.Join(t.TempDir(), "config.toml")
@@ -19,6 +24,7 @@ func writeConfig(t *testing.T, body string) string {
 }
 
 func TestLoadReadsReposLoginTeamsBots(t *testing.T) {
+	isolateConfigDir(t)
 	p := writeConfig(t, `
 login = "me-login"
 teams = ["acme/web"]
@@ -49,6 +55,7 @@ show_all = true
 }
 
 func TestLoadLeavesPersonalDefaultsEmpty(t *testing.T) {
+	isolateConfigDir(t)
 	c, err := Load(writeConfig(t, "[repos.\"acme/a\"]\npath = \"/a\"\n"))
 	if err != nil {
 		t.Fatal(err)
@@ -59,6 +66,7 @@ func TestLoadLeavesPersonalDefaultsEmpty(t *testing.T) {
 }
 
 func TestLoadNoReposIsErrNoRepos(t *testing.T) {
+	isolateConfigDir(t)
 	_, err := Load(writeConfig(t, "login = \"me-login\"\n"))
 	if !errors.Is(err, ErrNoRepos) {
 		t.Fatalf("err = %v", err)
@@ -66,6 +74,7 @@ func TestLoadNoReposIsErrNoRepos(t *testing.T) {
 }
 
 func TestLoadMissingFileNamesThePath(t *testing.T) {
+	isolateConfigDir(t)
 	p := filepath.Join(t.TempDir(), "absent.toml")
 	_, err := Load(p)
 	if err == nil || !strings.Contains(err.Error(), p) {
@@ -91,6 +100,7 @@ func TestDefaultPathHonoursPRRConfigThenXDG(t *testing.T) {
 }
 
 func TestRulesCarryShowAllPerRepo(t *testing.T) {
+	isolateConfigDir(t)
 	c, err := Load(writeConfig(t, `
 login = "me-login"
 teams = ["acme/web"]
@@ -119,6 +129,7 @@ path = "/b"
 }
 
 func TestRefreshMinutesFloorsAtOne(t *testing.T) {
+	isolateConfigDir(t)
 	for _, v := range []string{"", "refresh_minutes = 0\n", "refresh_minutes = -4\n"} {
 		c, err := Load(writeConfig(t, v+"[repos.\"acme/a\"]\npath = \"/a\"\n"))
 		if err != nil {
@@ -131,6 +142,7 @@ func TestRefreshMinutesFloorsAtOne(t *testing.T) {
 }
 
 func TestLoadReadsReadOnlyMergeAndGroup(t *testing.T) {
+	isolateConfigDir(t)
 	t.Setenv("PRR_READ_ONLY", "")
 	p := writeConfig(t, `
 read_only = true
@@ -163,8 +175,10 @@ path = "/src/beta"
 }
 
 func TestLoadExpandsTildePaths(t *testing.T) {
+	isolateConfigDir(t)
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	p := writeConfig(t, `
 [repos."acme/a"]
 path = "~/src/a"
@@ -194,6 +208,7 @@ path = "~other/d"
 }
 
 func TestPRRReadOnlyEnvForcesReadOnly(t *testing.T) {
+	isolateConfigDir(t)
 	body := "[repos.\"acme/a\"]\npath = \"/a\"\n"
 	t.Setenv("PRR_READ_ONLY", "1")
 	c, err := Load(writeConfig(t, body))
@@ -219,6 +234,7 @@ func TestPRRReadOnlyEnvForcesReadOnly(t *testing.T) {
 }
 
 func TestLoadRejectsUnknownPromptKey(t *testing.T) {
+	isolateConfigDir(t)
 	cases := map[string]string{
 		"global":   "[prompts]\nown_respnse = \"x\"\n[repos.\"acme/a\"]\npath = \"/a\"\n",
 		"per-repo": "[repos.\"acme/a\"]\npath = \"/a\"\n[repos.\"acme/a\".prompts]\nbogus = \"x\"\n",
@@ -240,6 +256,7 @@ func TestLoadRejectsUnknownPromptKey(t *testing.T) {
 }
 
 func TestLoadRejectsBadMergeModeAndMethod(t *testing.T) {
+	isolateConfigDir(t)
 	cases := []struct{ body, key, val string }{
 		{"merge_mode = \"fast\"\n[repos.\"acme/a\"]\npath = \"/a\"\n", "merge_mode", "fast"},
 		{"[repos.\"acme/a\"]\npath = \"/a\"\nmerge_mode = \"nope\"\n", "merge_mode", "nope"},
@@ -265,6 +282,7 @@ func TestLoadRejectsBadMergeModeAndMethod(t *testing.T) {
 }
 
 func TestRepoGroupDefaultsToReposGroup(t *testing.T) {
+	isolateConfigDir(t)
 	c, err := Load(writeConfig(t, `
 [repos."acme/web-app"]
 path = "/w"
@@ -287,6 +305,7 @@ group = "Mine"
 }
 
 func TestEffectiveMergeModeRepoBeatsGlobal(t *testing.T) {
+	isolateConfigDir(t)
 	c, err := Load(writeConfig(t, `
 merge_mode = "auto"
 [repos."acme/a"]
@@ -314,6 +333,7 @@ path = "/b"
 }
 
 func TestLoadReadsPerRepoAndGlobalPrompts(t *testing.T) {
+	isolateConfigDir(t)
 	c, err := Load(writeConfig(t, `
 [prompts]
 own_response = "global own"
@@ -338,6 +358,7 @@ handled = "repo handled"
 }
 
 func TestMergeModeIsReadWithoutCaseOrSpaces(t *testing.T) {
+	isolateConfigDir(t)
 	path := writeConfig(t, "merge_mode = \" Auto \"\n[repos.\"acme/a\"]\npath = \"/a\"\nmerge_mode = \"DEFAULT\"\n[repos.\"acme/b\"]\npath = \"/b\"\n")
 	c, err := Load(path)
 	if err != nil {
@@ -349,6 +370,7 @@ func TestMergeModeIsReadWithoutCaseOrSpaces(t *testing.T) {
 }
 
 func TestTheFirstBadRepoByNameIsTheOneNamed(t *testing.T) {
+	isolateConfigDir(t)
 	path := writeConfig(t, "[repos.\"zed/z\"]\nmerge_method = \"x\"\n[repos.\"acme/m\"]\nmerge_method = \"y\"\n[repos.\"beta/b\"]\npath = \"/b\"\n")
 	for range 20 {
 		_, err := Load(path)

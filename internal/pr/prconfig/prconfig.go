@@ -179,7 +179,7 @@ func nonEmpty(m map[string]string) map[string]string {
 }
 
 func expandHome(p string) (string, error) {
-	if p != "~" && !strings.HasPrefix(p, "~/") {
+	if p != "~" && !strings.HasPrefix(p, "~/") && !strings.HasPrefix(p, "~"+string(filepath.Separator)) {
 		return p, nil
 	}
 	home, err := os.UserHomeDir()
