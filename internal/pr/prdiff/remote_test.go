@@ -34,7 +34,7 @@ func TestRemoteForPicksTheRemoteByOwnerAndName(t *testing.T) {
 			if got != c.want {
 				t.Fatalf("remote = %q, want %q", got, c.want)
 			}
-			want := "git -C /repo config --get-regexp ^remote\\..*\\.url$"
+			want := "git " + strings.Join(isolated([]string{"-C", "/repo"}, "config", "--get-regexp", `^remote\..*\.url$`), " ")
 			if len(fake.Calls) != 1 || fake.Calls[0].Name+" "+strings.Join(fake.Calls[0].Args, " ") != want {
 				t.Fatalf("calls = %+v, want one %q", fake.Calls, want)
 			}
@@ -112,7 +112,7 @@ func TestRepoRootReadsTheTopLevelThroughDepsGit(t *testing.T) {
 	if err != nil || got != "/repo/top" {
 		t.Fatalf("RepoRoot = %q, %v", got, err)
 	}
-	if want := "git -C /repo/top/sub rev-parse --show-toplevel"; len(fake.Calls) != 1 || fake.Calls[0].Name+" "+strings.Join(fake.Calls[0].Args, " ") != want {
+	if want := "git " + strings.Join(isolated([]string{"-C", "/repo/top/sub"}, "rev-parse", "--show-toplevel"), " "); len(fake.Calls) != 1 || fake.Calls[0].Name+" "+strings.Join(fake.Calls[0].Args, " ") != want {
 		t.Fatalf("calls = %+v, want one %q", fake.Calls, want)
 	}
 }

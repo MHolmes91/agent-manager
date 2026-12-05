@@ -48,7 +48,7 @@ func RemoteFor(ctx context.Context, d Deps, root, repo string) (string, error) {
 	if _, _, err := splitRepo(repo); err != nil {
 		return "", err
 	}
-	out, err := d.git().Run(ctx, "git", "-C", root, "config", "--get-regexp", `^remote\..*\.url$`)
+	out, err := d.git().Run(ctx, "git", isolated([]string{"-C", root}, "config", "--get-regexp", `^remote\..*\.url$`)...)
 	if err != nil {
 		if ctx.Err() != nil {
 			return "", ctx.Err()
@@ -80,7 +80,7 @@ func RepoRoot(ctx context.Context, d Deps, dir string) (string, error) {
 	if !filepath.IsAbs(dir) {
 		return "", fmt.Errorf("not inside a git repository: %q is not absolute", dir)
 	}
-	out, err := d.git().Run(ctx, "git", "-C", dir, "rev-parse", "--show-toplevel")
+	out, err := d.git().Run(ctx, "git", isolated([]string{"-C", dir}, "rev-parse", "--show-toplevel")...)
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}

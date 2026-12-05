@@ -69,7 +69,7 @@ func loadOurs() ([]Repo, error) {
 	if file == "" {
 		return nil, nil
 	}
-	data, err := os.ReadFile(file)
+	data, err := readRegularFile(file, reposLabel)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
@@ -333,8 +333,20 @@ func refuseWrite(file string) error {
 
 // openInfo stats through an open handle: on Windows os.SameFile reopens a
 // FileInfo from os.Stat by its original path, which fails past MAX_PATH.
-// A missing file is (nil, nil); any other error must not read as "different".
+// A missing file is (nil, nil), and so is one that is not regular: opening a
+// named pipe blocks, and it cannot be the managed regular file. Any other
+// error must not read as "different".
 func openInfo(path string) (fs.FileInfo, error) {
+	fi, err := os.Stat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, nil
+	}
 	f, err := os.Open(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -357,7 +369,7 @@ func identityError(err error) error {
 // readDoc keeps every value of the file, so a rewrite loses comments, key
 // order and formatting but no data.
 func readDoc(file string) (doc, repos map[string]any, err error) {
-	data, err := os.ReadFile(file)
+	data, err := readRegularFile(file, reposLabel)
 	if errors.Is(err, fs.ErrNotExist) {
 		return map[string]any{}, map[string]any{}, nil
 	}

@@ -250,8 +250,8 @@ func TestSweepRemovesOnlyDirectoriesUnderDir(t *testing.T) {
 		t.Fatal(err)
 	}
 	wt := filepath.Join(dir, "acme-widgets-7")
-	gitIn(t, r.clone, "worktree", "add", "-q", "--detach", wt, "HEAD")
-	for _, link := range []string{filepath.Join(dir, "link"), filepath.Join(wt, "escape"), filepath.Join(dir, "stale-3", "escape")} {
+	addOwned(t, r.clone, wt)
+	for _, link := range []string{filepath.Join(dir, "link"), filepath.Join(dir, "stale-3", "escape")} {
 		if err := os.Symlink(outside, link); err != nil {
 			t.Fatal(err)
 		}
@@ -260,8 +260,8 @@ func TestSweepRemovesOnlyDirectoriesUnderDir(t *testing.T) {
 	if err := SweepWorktrees(context.Background(), Deps{}, dir); err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(entries(t, dir), " "); got != "keepme link note x-0" {
-		t.Fatalf("dir holds %q, want the symlink, the file and the directories not named by us untouched", got)
+	if got := strings.Join(entries(t, dir), " "); got != "keepme link note stale-3 x-0" {
+		t.Fatalf("dir holds %q, want the symlink, the file and every directory not provably ours untouched", got)
 	}
 	for _, p := range []string{keep, filepath.Join(sibling, "s.txt")} {
 		if _, err := os.Stat(p); err != nil {
@@ -272,7 +272,7 @@ func TestSweepRemovesOnlyDirectoriesUnderDir(t *testing.T) {
 		t.Fatalf("link = %q, %v", target, err)
 	}
 	if n := worktreeCount(t, r.clone); n != 1 {
-		t.Fatalf("the clone has %d worktrees, want the registration pruned", n)
+		t.Fatalf("the clone has %d worktrees, want the registration removed with its tree", n)
 	}
 }
 
@@ -302,34 +302,6 @@ func TestSweepRefusesARelativeOrSymlinkedDir(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(outside, "victim")); err != nil {
 		t.Fatalf("the symlink was followed: %v", err)
-	}
-}
-
-func TestSweepSurvivesALockedOrDirtyWorktree(t *testing.T) {
-	r := newPRRepo(t, "acme/widgets", 7)
-	dir := wtDir(t)
-	locked, dirty := filepath.Join(dir, "acme-widgets-7"), filepath.Join(dir, "acme-widgets-8")
-	gitIn(t, r.clone, "worktree", "add", "-q", "--detach", locked, "HEAD")
-	gitIn(t, r.clone, "worktree", "lock", locked)
-	gitIn(t, r.clone, "worktree", "add", "-q", "--detach", dirty, "HEAD")
-	for name, body := range map[string]string{"f.txt": "changed", "untracked.txt": "new"} {
-		if err := os.WriteFile(filepath.Join(dirty, name), []byte(body), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	head := gitIn(t, r.clone, "rev-parse", "HEAD")
-
-	if err := SweepWorktrees(context.Background(), Deps{}, dir); err != nil {
-		t.Fatal(err)
-	}
-	if got := entries(t, dir); len(got) != 0 {
-		t.Fatalf("dir holds %q", got)
-	}
-	if n := worktreeCount(t, r.clone); n != 1 {
-		t.Fatalf("the clone has %d worktrees, want 1", n)
-	}
-	if gitIn(t, r.clone, "rev-parse", "HEAD") != head || gitIn(t, r.clone, "status", "--porcelain") != "" {
-		t.Fatal("the clone itself changed")
 	}
 }
 
@@ -443,23 +415,27 @@ func TestSweepRefusesRootAndHome(t *testing.T) {
 	}
 }
 
-func TestSweepLeavesDirectoriesNotNamedByUs(t *testing.T) {
+func TestSweepLeavesEveryUnmarkedDirectoryAlone(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	dir := filepath.Join(home, ".config", "agent-manager", "pr", "worktrees")
-	names := []string{".git", "Documents", "acme-widgets", "x-0", "x-07", "x-7a", "-7"}
-	for _, name := range append([]string{"acme-widgets-7"}, names...) {
+	names := []string{".git", "Documents", "acme-widgets", "acme-widgets-7", "x-0", "x-07", "x-7a", "-7"}
+	for _, name := range names {
 		if err := os.MkdirAll(filepath.Join(dir, name, "sub"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
 
-	if err := SweepWorktrees(context.Background(), Deps{Git: &prexec.Fake{}}, dir); err != nil {
+	fake := &prexec.Fake{}
+	if err := SweepWorktrees(context.Background(), Deps{Git: fake}, dir); err != nil {
 		t.Fatal(err)
 	}
 	got := entries(t, dir)
 	if strings.Join(got, " ") != strings.Join(sortedCopy(names), " ") {
-		t.Fatalf("dir holds %q, want only acme-widgets-7 removed", got)
+		t.Fatalf("dir holds %q, want every directory kept: a matching name is not ownership", got)
+	}
+	if len(fake.Calls) != 0 {
+		t.Fatalf("git calls = %+v", fake.Calls)
 	}
 }
 
@@ -503,8 +479,8 @@ func TestSweepRunsNoGitAgainstAGuessedRepository(t *testing.T) {
 	if len(fake.Calls) != 0 {
 		t.Fatalf("git ran against a repository read from a .git file that does not check out: %+v", fake.Calls)
 	}
-	if got := entries(t, dir); len(got) != 0 {
-		t.Fatalf("dir holds %q", got)
+	if got := strings.Join(entries(t, dir), " "); got != "borrowed-2 missing-3 outside-4 plain-1" {
+		t.Fatalf("dir holds %q, want every entry that is not provably ours kept", got)
 	}
 	if n := worktreeCount(t, r.clone); n != 2 {
 		t.Fatalf("the clone has %d worktrees, want its other worktree still registered", n)
@@ -517,51 +493,27 @@ func TestGitIsIsolatedFromTheUserConfig(t *testing.T) {
 	}
 }
 
-func TestPrepareWorktreeStopsWhenTheSweepFails(t *testing.T) {
+func TestPrepareWorktreeRefusesASymlinkedDir(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("symlinks and modes differ on Windows")
+		t.Skip("symlinks need privileges on Windows")
 	}
 	r := newPRRepo(t, "acme/widgets", 7)
 	var asked []string
 	d := Deps{Info: ghSays(&asked, map[string]string{"acme/widgets": r.prSHA}), Fetch: Fetch}
-
-	t.Run("dir is a symlink", func(t *testing.T) {
-		outside := t.TempDir()
-		dir := wtDir(t)
-		if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Symlink(outside, dir); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := PrepareWorktree(context.Background(), d, dir, r.clone, "acme/widgets", 7); err == nil {
-			t.Fatal("prepared a worktree through a symlinked dir")
-		}
-		if got := entries(t, outside); len(got) != 0 {
-			t.Fatalf("the symlink's target holds %q", got)
-		}
-	})
-
-	t.Run("an entry cannot be removed", func(t *testing.T) {
-		dir := wtDir(t)
-		stuck := filepath.Join(dir, "zzz-9", "ro")
-		if err := os.MkdirAll(stuck, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(stuck, "f"), []byte("x"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Chmod(stuck, 0o500); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = os.Chmod(stuck, 0o755) })
-		if _, err := PrepareWorktree(context.Background(), d, dir, r.clone, "acme/widgets", 7); err == nil {
-			t.Fatal("prepared a second worktree beside one the sweep could not remove")
-		}
-		if _, err := os.Lstat(filepath.Join(dir, "acme-widgets-7")); !os.IsNotExist(err) {
-			t.Fatalf("the worktree was added (lstat err %v)", err)
-		}
-	})
+	outside := t.TempDir()
+	dir := wtDir(t)
+	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := PrepareWorktree(context.Background(), d, dir, r.clone, "acme/widgets", 7); err == nil {
+		t.Fatal("prepared a worktree through a symlinked dir")
+	}
+	if got := entries(t, outside); len(got) != 0 {
+		t.Fatalf("the symlink's target holds %q", got)
+	}
 	if n := worktreeCount(t, r.clone); n != 1 {
 		t.Fatalf("the clone has %d worktrees, want 1", n)
 	}

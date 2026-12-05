@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -82,11 +83,37 @@ func runGitStderr(ctx context.Context, root string, args ...string) (stdout, std
 // gitCommand turns git's prompts off, since nothing can answer a
 // credential or ssh prompt here, so git fails instead.
 func gitCommand(ctx context.Context, root string, args ...string) *exec.Cmd {
-	return promptless(exec.CommandContext(ctx, "git", append([]string{"-C", root}, args...)...))
+	return promptless(exec.CommandContext(ctx, "git", isolated([]string{"-C", root}, args...)...))
+}
+
+// isolated puts the isolation flags between a command's own leading options
+// (-C, --git-dir) and its subcommand. They hold for every git command run
+// against a user's clone: the user's fetch.prune and fetch.pruneTags would
+// delete local refs, fetch.recurseSubmodules, auto-maintenance and fsmonitor
+// would run unrelated work in it, and no hook of the clone may run. A fetch
+// still downloads objects and rewrites FETCH_HEAD, which git has no switch
+// to avoid on every version, and clean, smudge and process filters (LFS) and
+// transport helpers the user configured stay trusted.
+func isolated(lead []string, args ...string) []string {
+	out := append([]string(nil), lead...)
+	out = append(out,
+		"-c", "fetch.prune=false", "-c", "fetch.pruneTags=false", "-c", "fetch.recurseSubmodules=false",
+		"-c", "gc.auto=0", "-c", "maintenance.auto=false", "-c", "core.fsmonitor=false",
+		"-c", "core.hooksPath="+os.DevNull)
+	return append(out, args...)
+}
+
+var routingEnv = []string{
+	"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY",
+	"GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_PREFIX",
 }
 
 func promptless(cmd *exec.Cmd) *exec.Cmd {
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "SSH_ASKPASS_REQUIRE=never")
+	env := slices.DeleteFunc(os.Environ(), func(kv string) bool {
+		name, _, _ := strings.Cut(kv, "=")
+		return slices.Contains(routingEnv, name)
+	})
+	cmd.Env = append(env, "GIT_TERMINAL_PROMPT=0", "SSH_ASKPASS_REQUIRE=never")
 	cmd.WaitDelay = time.Second
 	detachTerminal(cmd)
 	return cmd

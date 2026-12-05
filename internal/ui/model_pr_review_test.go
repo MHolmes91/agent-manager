@@ -385,10 +385,6 @@ func TestWorktreeIsSweptBeforeTheNextOpen(t *testing.T) {
 	if r.m.base != baseReview {
 		t.Fatalf("test setup: the first diff did not open: %q", r.m.errBar.text)
 	}
-	scratch := filepath.Join(r.worktree(), "scratch.txt")
-	if err := os.WriteFile(scratch, []byte("left behind\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
 	stale := filepath.Join(r.dir(), "acme-web-7")
 	if err := os.Mkdir(stale, 0o700); err != nil {
 		t.Fatal(err)
@@ -401,11 +397,8 @@ func TestWorktreeIsSweptBeforeTheNextOpen(t *testing.T) {
 	if r.m.base != baseReview {
 		t.Fatalf("the second diff did not open: %q", r.m.errBar.text)
 	}
-	if _, err := os.Stat(scratch); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("the first worktree was not swept: %v", err)
-	}
-	if got := prDirEntries(t, r.dir()); !reflect.DeepEqual(got, []string{"acme-web-101"}) {
-		t.Fatalf("worktrees %v, want only the new one", got)
+	if got := prDirEntries(t, r.dir()); !reflect.DeepEqual(got, []string{"acme-web-101", "acme-web-7"}) {
+		t.Fatalf("worktrees %v, want the new one and the directory that is not ours untouched", got)
 	}
 	if n := strings.Count(prGitRun(t, r.repo, "worktree", "list", "--porcelain"), "worktree "); n != 2 {
 		t.Fatalf("%d worktrees registered, want the checkout and one PR tree", n)

@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	prexec "github.com/YoanWai/agent-manager/internal/pr/exec"
 )
 
 // worktreeName is <owner>-<name>-<n>, the only entry name a sweep removes.
@@ -51,13 +53,36 @@ func checkWorktreeDir(dir string) error {
 	return nil
 }
 
+// ownedMarker is the file PrepareWorktree writes in a worktree's
+// registration (inside the git admin directory, so the tree stays clean) to
+// claim it: a name alone proves nothing, and the user's editor can be open on
+// the tree.
+const ownedMarker = "am-pr-owned"
+
 // Prepared is a throwaway worktree detached at a PR's head.
 type Prepared struct{ Path, HeadSHA, BaseRef, BaseSHA string }
 
+// Left is a worktree a sweep did not remove, and why.
+type Left struct{ Path, Reason string }
+
+// LeftError reports every tree a sweep left in place. Nothing in it was
+// deleted, so the user can inspect, commit or remove each by hand.
+type LeftError struct{ Trees []Left }
+
+func (e *LeftError) Error() string {
+	parts := make([]string, len(e.Trees))
+	for i, l := range e.Trees {
+		parts[i] = "left " + l.Path + ": " + l.Reason
+	}
+	return strings.Join(parts, "; ")
+}
+
 // PrepareWorktree fetches PR n of repo into repoRoot from the remote that
-// points at repo, clears dir, and adds a detached worktree of repoRoot at
-// <dir>/<owner>-<name>-<n>. The path is built from the validated repo and
-// number only, and repoRoot's own checkout is never touched.
+// points at repo, removes the other clean worktrees of ours in dir, and adds
+// a detached worktree of repoRoot at <dir>/<owner>-<name>-<n>. The path is
+// built from the validated repo and number only, and repoRoot's own checkout
+// is never touched. A tree of the same name that cannot be removed cleanly
+// stops the prepare before any ref is written.
 func PrepareWorktree(ctx context.Context, d Deps, dir, repoRoot, repo string, n int) (Prepared, error) {
 	owner, name, err := splitRepo(repo)
 	if err != nil {
@@ -73,6 +98,10 @@ func PrepareWorktree(ctx context.Context, d Deps, dir, repoRoot, repo string, n 
 		return Prepared{}, fmt.Errorf("repository path %q is not absolute", repoRoot)
 	}
 
+	path := filepath.Join(dir, fmt.Sprintf("%s-%s-%d", owner, name, n))
+	if err := clearSameName(ctx, d, path); err != nil {
+		return Prepared{}, err
+	}
 	remote, err := RemoteFor(ctx, d, repoRoot, repo)
 	if err != nil {
 		return Prepared{}, err
@@ -86,12 +115,11 @@ func PrepareWorktree(ctx context.Context, d Deps, dir, repoRoot, repo string, n 
 		return Prepared{}, err
 	}
 
-	path := filepath.Join(dir, fmt.Sprintf("%s-%s-%d", owner, name, n))
-	if err := SweepWorktrees(ctx, d, dir); err != nil {
+	if _, err := sweep(ctx, d, dir); err != nil {
 		return Prepared{}, fmt.Errorf("clear %s: %w", dir, err)
 	}
-	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
-		return Prepared{}, fmt.Errorf("could not clear %s: %w", path, err)
+	if err := clearSameName(ctx, d, path); err != nil {
+		return Prepared{}, err
 	}
 	if err := ctx.Err(); err != nil {
 		return Prepared{}, err
@@ -99,107 +127,217 @@ func PrepareWorktree(ctx context.Context, d Deps, dir, repoRoot, repo string, n 
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return Prepared{}, err
 	}
+	if err := dropStaleRegistration(ctx, d, repoRoot, path); err != nil {
+		return Prepared{}, err
+	}
 	// A post-checkout hook (husky's, git-lfs's) would run the repository's
-	// own scripts in a tree we only read, so none runs. --force takes over a
-	// registration whose directory was deleted by hand.
-	if _, err := d.git().Run(ctx, "git", "-C", repoRoot, "-c", "core.hooksPath="+os.DevNull,
-		"worktree", "add", "--force", "--detach", path, refs.Head); err != nil {
+	// own scripts in a tree we only read, so none runs.
+	if _, err := d.git().Run(ctx, "git", isolated([]string{"-C", repoRoot},
+		"worktree", "add", "--detach", path, refs.Head)...); err != nil {
 		return Prepared{}, fmt.Errorf("add a worktree for PR %d: %w", n, err)
 	}
+	common, reg := registration(path)
+	if common == "" {
+		return Prepared{}, fmt.Errorf("the worktree for PR %d is not registered where git says", n)
+	}
+	if err := os.WriteFile(filepath.Join(reg, ownedMarker), nil, 0o600); err != nil {
+		_ = gitRemove(ctx, d, common, path)
+		return Prepared{}, fmt.Errorf("mark the worktree for PR %d: %w", n, err)
+	}
 	if got, err := revParse(ctx, path, "HEAD"); err != nil || !strings.EqualFold(got, head) {
-		_ = removeWorktree(ctx, d, path)
+		_ = gitRemove(ctx, d, common, path)
 		return Prepared{}, fmt.Errorf("the worktree for PR %d is not at %s", n, shortSHA(head))
 	}
 	return Prepared{Path: path, HeadSHA: head, BaseRef: refs.Base, BaseSHA: baseSHA}, nil
 }
 
-// SweepWorktrees removes every directory directly under dir named
-// <owner>-<name>-<n>, through git when it is a worktree so its repository
-// forgets it, and by deleting it otherwise. Symlinks, files and other names
-// are left alone. dir must be an absolute, clean .../pr/worktrees that, like
-// its pr parent, is not a symlink. It tries every entry and returns the first
-// error.
-func SweepWorktrees(ctx context.Context, d Deps, dir string) error {
-	if err := checkWorktreeDir(dir); err != nil {
-		return err
-	}
-	list, err := os.ReadDir(dir)
-	if errors.Is(err, os.ErrNotExist) {
+// clearSameName makes room for path: an entry there that is ours and clean
+// is removed, anything else stops the prepare with the tree untouched.
+func clearSameName(ctx context.Context, d Deps, path string) error {
+	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
-	if err != nil {
+	if _, err := removeOwned(ctx, d, path); err != nil {
 		return err
 	}
-	var first error
-	for _, e := range list {
-		if !e.IsDir() || !worktreeName.MatchString(e.Name()) {
-			continue
-		}
-		if err := removeWorktree(ctx, d, filepath.Join(dir, e.Name())); err != nil && first == nil {
-			first = err
-		}
-	}
-	return first
-}
-
-// removeWorktree removes path with git worktree remove, forced twice so a
-// locked or dirty tree goes too, and falls back to deleting it and pruning
-// its repository's registrations.
-func removeWorktree(ctx context.Context, d Deps, path string) error {
-	common := commonDir(path)
-	if common != "" {
-		if _, err := d.git().Run(ctx, "git", "--git-dir="+common, "worktree", "remove", "--force", "--force", path); err == nil {
-			return nil
-		}
-	}
-	if err := os.RemoveAll(path); err != nil {
-		return fmt.Errorf("remove %s: %w", path, err)
-	}
-	if common == "" {
-		return nil
-	}
-	if _, err := d.git().Run(ctx, "git", "--git-dir="+common, "worktree", "prune"); err != nil {
-		return fmt.Errorf("prune the worktrees of %s: %w", common, err)
+	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("worktree %s still exists: remove it, or commit or discard its changes", path)
 	}
 	return nil
 }
 
-// commonDir reads the repository a linked worktree belongs to from its .git
-// file, and trusts it only when that repository's own record of the
-// worktree points back at this .git file. Anything else gets "" and no git
-// at all: git pointed at a guessed directory could find, and prune, an
-// unrelated repository around it.
-func commonDir(worktree string) string {
+// SweepWorktrees removes the clean worktrees of ours directly under dir: a
+// directory named <owner>-<name>-<n> whose registration carries our marker.
+// It never forces. A tree git will not remove, because it holds edits, is
+// locked or any other reason, stays as it is with its registration, and the
+// error names it as a *LeftError once every entry was tried. Anything not
+// provably ours is left alone without a word. dir must be an absolute, clean
+// .../pr/worktrees that, like its pr parent, is not a symlink.
+func SweepWorktrees(ctx context.Context, d Deps, dir string) error {
+	left, err := sweep(ctx, d, dir)
+	if err != nil {
+		return err
+	}
+	if len(left) > 0 {
+		return &LeftError{Trees: left}
+	}
+	return nil
+}
+
+func sweep(ctx context.Context, d Deps, dir string) ([]Left, error) {
+	if err := checkWorktreeDir(dir); err != nil {
+		return nil, err
+	}
+	list, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var left []Left
+	for _, e := range list {
+		if !e.IsDir() || !worktreeName.MatchString(e.Name()) {
+			continue
+		}
+		l, err := removeOwned(ctx, d, filepath.Join(dir, e.Name()))
+		if err != nil {
+			return left, err
+		}
+		if l != nil {
+			left = append(left, *l)
+		}
+	}
+	return left, nil
+}
+
+// removeOwned removes path with git worktree remove, without force, when it
+// is ours. A refusal, for any reason, leaves the tree and its registration
+// as they were, with no deletion by other means and no prune. A canceled
+// context stops before git is asked.
+func removeOwned(ctx context.Context, d Deps, path string) (*Left, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	info, err := os.Lstat(path)
+	if err != nil || !info.IsDir() {
+		return nil, nil
+	}
+	common, reg := registration(path)
+	if common == "" || !isRegular(filepath.Join(reg, ownedMarker)) {
+		return nil, nil
+	}
+	if err := gitRemove(ctx, d, common, path); err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return &Left{Path: path, Reason: firstLine(err)}, nil
+	}
+	return nil, nil
+}
+
+func gitRemove(ctx context.Context, d Deps, common, path string) error {
+	_, err := d.git().Run(ctx, "git", isolated([]string{"--git-dir=" + common}, "worktree", "remove", path)...)
+	return err
+}
+
+func firstLine(err error) string {
+	s := strings.TrimSpace(prexec.Stderr(err))
+	if s == "" {
+		s = err.Error()
+	}
+	first, _, _ := strings.Cut(s, "\n")
+	return strings.TrimSpace(first)
+}
+
+func isRegular(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && info.Mode().IsRegular()
+}
+
+// dropStaleRegistration deletes the registration of path in repoRoot's
+// repository when it is ours (marked), names exactly path, and the tree
+// is gone: a directory removed by hand. It touches nothing else, since a
+// repository-wide prune would also forget unrelated worktrees that are only
+// missing for now, on a removed drive for one.
+func dropStaleRegistration(ctx context.Context, d Deps, repoRoot, path string) error {
+	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	out, err := d.git().Run(ctx, "git", isolated([]string{"-C", repoRoot}, "rev-parse", "--git-common-dir")...)
+	if err != nil {
+		return nil
+	}
+	common := absUnder(repoRoot, strings.TrimSpace(string(out)))
+	parent, err := filepath.EvalSymlinks(filepath.Dir(path))
+	if err != nil {
+		return nil
+	}
+	want := map[string]bool{
+		filepath.Join(filepath.Dir(path), filepath.Base(path), ".git"): true,
+		filepath.Join(parent, filepath.Base(path), ".git"):             true,
+	}
+	list, err := os.ReadDir(filepath.Join(common, "worktrees"))
+	if err != nil {
+		return nil
+	}
+	for _, e := range list {
+		reg := filepath.Join(common, "worktrees", e.Name())
+		if !e.IsDir() || !isRegular(filepath.Join(reg, ownedMarker)) || pathExists(filepath.Join(reg, "locked")) {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(reg, "gitdir"))
+		if err != nil || !want[filepath.Clean(strings.TrimSpace(string(raw)))] {
+			continue
+		}
+		if err := os.RemoveAll(reg); err != nil {
+			return fmt.Errorf("remove the stale registration of %s: %w", path, err)
+		}
+	}
+	return nil
+}
+
+func pathExists(path string) bool {
+	_, err := os.Lstat(path)
+	return err == nil
+}
+
+// registration reads the repository a linked worktree belongs to from its
+// .git file, and the registration directory inside it, trusting them only
+// when that registration's own record of the worktree points back at this
+// .git file. Anything else gets "" and no git at all: git pointed at a
+// guessed directory could find an unrelated repository around it.
+func registration(worktree string) (common, reg string) {
 	file := filepath.Join(worktree, ".git")
 	info, err := os.Lstat(file)
 	if err != nil || !info.Mode().IsRegular() {
-		return ""
+		return "", ""
 	}
 	raw, err := os.ReadFile(file)
 	if err != nil {
-		return ""
+		return "", ""
 	}
 	gitdir, ok := strings.CutPrefix(strings.TrimSpace(string(raw)), "gitdir: ")
 	if !ok || gitdir == "" {
-		return ""
+		return "", ""
 	}
 	gitdir = absUnder(worktree, gitdir)
-	common := filepath.Dir(filepath.Dir(gitdir))
+	common = filepath.Dir(filepath.Dir(gitdir))
 	if raw, err := os.ReadFile(filepath.Join(gitdir, "commondir")); err == nil {
 		common = absUnder(gitdir, strings.TrimSpace(string(raw)))
 	}
 	if filepath.Dir(gitdir) != filepath.Join(common, "worktrees") {
-		return ""
+		return "", ""
 	}
 	raw, err = os.ReadFile(filepath.Join(gitdir, "gitdir"))
 	if err != nil {
-		return ""
+		return "", ""
 	}
 	back, err := os.Stat(absUnder(gitdir, strings.TrimSpace(string(raw))))
 	if err != nil || !os.SameFile(back, info) {
-		return ""
+		return "", ""
 	}
-	return common
+	return common, gitdir
 }
 
 // absUnder resolves p against base when it is relative, as git does for the

@@ -80,12 +80,30 @@ func DefaultPath() string {
 	return filepath.Join(home, ".config", "prr", "config.toml")
 }
 
+var errNotRegular = errors.New("not a regular file")
+
+// readRegularFile never opens what is not a regular file: a named pipe
+// without a writer blocks the open forever. A missing file keeps its
+// fs.ErrNotExist error.
+func readRegularFile(path, label string) ([]byte, error) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s: %w", label, errNotRegular)
+	}
+	return os.ReadFile(path)
+}
+
 func Load(path string) (Config, error) {
 	var f file
-	data, readErr := os.ReadFile(path)
+	data, readErr := readRegularFile(path, "prr config")
 	missing := errors.Is(readErr, fs.ErrNotExist)
 	switch {
 	case missing:
+	case errors.Is(readErr, errNotRegular):
+		return Config{}, readErr
 	case readErr != nil:
 		return Config{}, fmt.Errorf("read %s: %w", path, readErr)
 	default:

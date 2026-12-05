@@ -143,7 +143,7 @@ func prSweepRig(t *testing.T) *prWorktreeRig {
 func TestEnteringThePRViewSweepsALeakedWorktree(t *testing.T) {
 	r := prSweepRig(t)
 	leaked := r.worktree()
-	prGitRun(t, r.repo, "worktree", "add", "--detach", leaked, "HEAD")
+	prAddOwned(t, r.repo, leaked)
 	other := filepath.Join(r.dir(), "keepme")
 	if err := os.MkdirAll(other, 0o755); err != nil {
 		t.Fatal(err)
@@ -158,7 +158,7 @@ func TestEnteringThePRViewSweepsALeakedWorktree(t *testing.T) {
 		t.Fatalf("worktrees %v, want only the directory not named by us", got)
 	}
 	if n := prWorktreeCount(t, r.repo); n != 1 {
-		t.Fatalf("the clone has %d worktrees, want the registration pruned", n)
+		t.Fatalf("the clone has %d worktrees, want the registration removed with its tree", n)
 	}
 }
 

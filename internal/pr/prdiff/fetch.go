@@ -41,7 +41,7 @@ func Fetch(ctx context.Context, repoRoot, remote string, number int, baseBranch 
 	defer cancel()
 	// An empty refmap stops a configured remote.<remote>.fetch from also
 	// updating refs/remotes/<remote>/<base>.
-	_, stderr, code, err := runGitStderr(ctx, repoRoot, "fetch", "--no-tags", "--refmap=", remote,
+	_, stderr, code, err := runGitStderr(ctx, repoRoot, "fetch", "--no-tags", "--no-prune", "--no-prune-tags", "--refmap=", remote,
 		fmt.Sprintf("+refs/pull/%d/head:%s", number, refs.Head),
 		fmt.Sprintf("+refs/heads/%s:%s", baseBranch, refs.Base),
 	)
