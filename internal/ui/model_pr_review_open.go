@@ -279,8 +279,8 @@ func (m *Model) prClearCmd(t prSessionless) tea.Cmd {
 }
 
 // prDropReviewRows deletes the target's review rows, keeping its comments
-// while any is a draft: drafts wait under the PR's id until a round is
-// delivered.
+// while any is a draft: they stay under the PR's id, whatever became of a
+// round, until the user removes them.
 func prDropReviewRows(st *store.Store, id, key string) error {
 	state, err := st.ReviewState(id, key)
 	if err != nil {

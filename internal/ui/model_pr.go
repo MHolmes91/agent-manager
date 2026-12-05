@@ -342,8 +342,9 @@ func (m *Model) prRoute(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 	case prReviewHeadsMsg:
 		return m, m.prReviewHeadsArrived(msg), true
 	case prSpawnReadyMsg:
+		chain := pr.spawnWatch.chain
 		cmd := m.prSpawnReady(msg)
-		m.prRoundOpened(msg)
+		m.prRoundOpened(msg, chain)
 		return m, cmd, true
 	case prSpawnTickMsg:
 		return m, m.prSpawnTicked(msg), true

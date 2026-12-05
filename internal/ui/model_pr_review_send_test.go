@@ -119,6 +119,69 @@ func (r *prWorktreeRig) wantDrafts(t *testing.T, texts ...string) {
 	}
 }
 
+// draftsKept reopens the PR's review, with no session in the way, and finds
+// the exact drafts in the review's cache and in the store, none of them sent.
+func (r *prWorktreeRig) draftsKept(t *testing.T, want []store.ReviewComment) {
+	t.Helper()
+	if len(want) == 0 {
+		t.Fatal("test setup: no drafts to compare")
+	}
+	r.runLane(t)
+	r.drive(t, pressAfter(r.m, key("down")))
+	r.drive(t, pressAfter(r.m, key("up")))
+	r.loaded(t)
+	r.runLane(t)
+	check := func(where string, got []store.ReviewComment) {
+		if len(got) != len(want) {
+			t.Fatalf("%s: %d drafts, want %d: %+v", where, len(got), len(want), got)
+		}
+		for i := range want {
+			if got[i].ID != want[i].ID || got[i].Text != want[i].Text || got[i].Round != 0 {
+				t.Fatalf("%s: draft %d is %+v, want %+v unsent", where, i, got[i], want[i])
+			}
+		}
+	}
+	check("store", r.drafts(t))
+	var cached []store.ReviewComment
+	for _, c := range r.m.review.SavedState().Comments {
+		cached = append(cached, store.ReviewComment{ID: c.ID, Text: c.Text, Round: c.Round})
+	}
+	check("review cache", cached)
+}
+
+// unlinked takes the adopted session away, so the PR has none again.
+func (r *prWorktreeRig) unlinked(t *testing.T, id string) {
+	t.Helper()
+	pr := &r.m.workspace.pr
+	r.m.workspace.sessions = slices.DeleteFunc(r.m.workspace.sessions, func(s store.Session) bool { return s.ID == id })
+	pr.links, pr.heads = nil, nil
+	r.m.prSetData()
+	preparedView(r.m)
+}
+
+// drive runs every command a message returned and hands the answers back.
+func (r *prWorktreeRig) drive(t *testing.T, cmd tea.Cmd) {
+	t.Helper()
+	var walk func(tea.Cmd)
+	walk = func(c tea.Cmd) {
+		if c == nil {
+			return
+		}
+		switch msg := c().(type) {
+		case tea.BatchMsg:
+			for _, sub := range msg {
+				walk(sub)
+			}
+		case prSessionlessClearedMsg:
+			if msg.err != nil {
+				t.Fatal(msg.err)
+			}
+			r.m.handleMsg(msg)
+		}
+	}
+	walk(cmd)
+}
+
 func prSends(m *Model) []uiquicksend.SendRequest { return prEffectsOf[uiquicksend.SendRequest](m) }
 
 func TestSendWithNoSessionClosesTheReviewAndOpensTheForm(t *testing.T) {
@@ -348,6 +411,7 @@ func TestAGenerationChangeDropsTheRound(t *testing.T) {
 func TestDeliveredRoundKeepsTheDraftsAndClearsTheRound(t *testing.T) {
 	r := prSendSetup(t)
 	sess := r.adopted(t)
+	want := r.drafts(t)
 	pr := &r.m.workspace.pr
 	prSendTick(r.m)
 	sends := prSends(r.m)
@@ -375,22 +439,21 @@ func TestDeliveredRoundKeepsTheDraftsAndClearsTheRound(t *testing.T) {
 		t.Fatal("the delivery started a cleanup of the review rows")
 	}
 	for range 3 {
-		prSendTick(r.m)
-		pressAfter(r.m, key("down"))
-	}
-	r.runLane(t)
-	r.wantDrafts(t, "rename this")
-	if got := r.m.review.SavedState(); len(got.Comments) != 0 && got.Comments[0].Round != 0 {
-		t.Fatalf("the in-memory comments changed: %+v", got.Comments)
+		r.drive(t, prSendTick(r.m))
+		r.drive(t, pressAfter(r.m, key("down")))
+		r.drive(t, pressAfter(r.m, key("up")))
 	}
 	if prSends(r.m) != nil {
 		t.Fatalf("something was sent again: %+v", prSends(r.m))
 	}
+	r.unlinked(t, sess.ID)
+	r.draftsKept(t, want)
 }
 
 func TestASecondRoundCanStartAfterTheFirstSettled(t *testing.T) {
 	r := prSendSetup(t)
 	sess := r.adopted(t)
+	want := r.drafts(t)
 	pr := &r.m.workspace.pr
 	prSendTick(r.m)
 	text := prSends(r.m)[0].Text
@@ -404,14 +467,10 @@ func TestASecondRoundCanStartAfterTheFirstSettled(t *testing.T) {
 	if pr.round.pending() {
 		t.Fatal("test setup: the round did not settle")
 	}
-	r.m.workspace.sessions = slices.DeleteFunc(r.m.workspace.sessions, func(s store.Session) bool { return s.ID == sess.ID })
-	pr.links, pr.heads = nil, nil
-	r.m.prSetData()
-	preparedView(r.m)
-	pressAfter(r.m, key("down"))
-	pressAfter(r.m, key("up"))
-	r.runLane(t)
-	r.loaded(t)
+	r.unlinked(t, sess.ID)
+	r.drive(t, pressAfter(r.m, key("down")))
+	r.drive(t, pressAfter(r.m, key("up")))
+	r.draftsKept(t, want)
 	ready := prMsgOf[prSpawnReadyMsg](t, r.confirmSend(t))
 	r.m.handleMsg(ready)
 	if r.m.form() == nil || !pr.round.pending() {
@@ -421,11 +480,70 @@ func TestASecondRoundCanStartAfterTheFirstSettled(t *testing.T) {
 	r.wantDrafts(t, "rename this")
 }
 
+// A space press after the round's confirmation replaces its spawn request;
+// the round's own reply must not bind to the form that press opens, in
+// either order the two replies arrive.
+func TestASpaceAfterTheRoundReplacesItsStartAndTheRoundIsNotSent(t *testing.T) {
+	for _, order := range []string{"the space reply first", "the round reply first"} {
+		t.Run(order, func(t *testing.T) {
+			r := prSendSetup(t)
+			r.comment(t, "rename this")
+			r.runLane(t)
+			want := r.drafts(t)
+			roundReady := prMsgOf[prSpawnReadyMsg](t, r.confirmSend(t))
+			pr := &r.m.workspace.pr
+			if r.m.base != baseList {
+				t.Fatal("test setup: the review is still open")
+			}
+			_, cmd := r.m.handleKey(prSpaceKey)
+			if cmd == nil {
+				t.Fatalf("space started nothing; status %q", prStatus(r.m))
+			}
+			spaceReady := prMsgOf[prSpawnReadyMsg](t, cmd)
+			if spaceReady.seq == roundReady.seq {
+				t.Fatal("test setup: the press did not replace the request")
+			}
+			first, second := spaceReady, roundReady
+			if order == "the round reply first" {
+				first, second = roundReady, spaceReady
+			}
+			r.m.handleMsg(first)
+			if order == "the round reply first" && !strings.Contains(r.m.errBar.text, "round not sent: another start replaced it; the comments stay as drafts") {
+				t.Fatalf("notice %q, status %q", r.m.errBar.text, prStatus(r.m))
+			}
+			r.m.handleMsg(second)
+			if order == "the space reply first" && !strings.Contains(r.m.errBar.text, "round not sent: another start replaced it; the comments stay as drafts") {
+				t.Fatalf("notice %q, status %q", r.m.errBar.text, prStatus(r.m))
+			}
+			if pr.round.pending() {
+				t.Fatalf("the replaced round is still pending: %+v", pr.round)
+			}
+			if r.m.form() == nil {
+				t.Fatalf("the ordinary form did not open; notice %q", r.m.errBar.text)
+			}
+			if got := r.m.formPromptForTest(); strings.Contains(got, "rename this") || strings.Contains(got, "Code review of") {
+				t.Fatalf("the ordinary form carries the round: %q", got)
+			}
+			sess := prFinishStart(t, r.m, "pr-web-101")
+			preparedView(r.m)
+			for range 3 {
+				prSendTick(r.m)
+			}
+			if prHasEffect[uiquicksend.SendRequest](r.m) || pr.awaitingSend[sess.ID] != nil {
+				t.Fatalf("submitting the ordinary form queued the round: %+v", pr.awaitingSend[sess.ID])
+			}
+			r.unlinked(t, sess.ID)
+			r.draftsKept(t, want)
+		})
+	}
+}
+
 func TestLeavingOrQuittingWithAQueuedJobDeletesNothing(t *testing.T) {
 	for _, how := range []string{"leave", "quit"} {
 		t.Run(how, func(t *testing.T) {
 			r := prSendSetup(t)
-			r.adopted(t)
+			sess := r.adopted(t)
+			want := r.drafts(t)
 			prSendTick(r.m)
 			if len(prSends(r.m)) != 1 {
 				t.Fatalf("test setup: sends %+v", prSends(r.m))
@@ -439,9 +557,16 @@ func TestLeavingOrQuittingWithAQueuedJobDeletesNothing(t *testing.T) {
 			if r.m.workspace.pr.round.pending() {
 				t.Fatal("the round outlived the abandoned send")
 			}
-			pressAfter(r.m, key("down"))
-			r.runLane(t)
-			r.wantDrafts(t, "rename this")
+			if how == "leave" {
+				r.m.handleKey(prToggleKey(r.m))
+			} else {
+				r.m.effects.Quitting = false
+			}
+			r.drive(t, pressAfter(r.m, key("down")))
+			r.drive(t, pressAfter(r.m, key("up")))
+			r.unlinked(t, sess.ID)
+			prSelectNumber(t, r.m, 101)
+			r.draftsKept(t, want)
 		})
 	}
 }

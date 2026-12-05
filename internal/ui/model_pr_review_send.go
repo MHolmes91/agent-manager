@@ -127,19 +127,27 @@ func prRoundPrompt(req uireview.SendRequest, t prSessionless) string {
 	return action.Clean(strings.NewReplacer("\t", " ", "\r", " ", "\n", " ").Replace(ansi.Strip(text)))
 }
 
-// prRoundOpened tells whether the form the clone check answered for the
-// round is up; when it is not, there is nothing to wait for.
-func (m *Model) prRoundOpened(msg prSpawnReadyMsg) {
+// prRoundOpened binds the round to the form its own clone check opened. The
+// watch chain only grows when a form opens, so an unchanged chain means this
+// reply opened none, and a newer spawn request means a later start has
+// replaced the round's: either way the round is dropped, never attached to
+// another form's watch.
+func (m *Model) prRoundOpened(msg prSpawnReadyMsg, chainBefore uint64) {
 	pr := &m.workspace.pr
 	r := &pr.round
 	if r.stage != prRoundForm || msg.seq != r.seq {
 		return
 	}
-	if w := pr.spawnWatch; w.active && w.key == r.key {
+	w := pr.spawnWatch
+	switch {
+	case pr.spawnSeq != r.seq:
+		m.prRoundDrop(false)
+		m.prSendSay("round not sent: another start replaced it; the comments stay as drafts", true)
+	case w.active && w.key == r.key && w.chain != chainBefore:
 		r.chain = w.chain
-		return
+	default:
+		m.prRoundDrop(false)
 	}
-	m.prRoundDrop(false)
 }
 
 // prRoundFollow drops a round whose form watch ended without a session: the
