@@ -136,17 +136,25 @@ func (r *prWorktreeRig) draftsKept(t *testing.T, want []store.ReviewComment) {
 			t.Fatalf("%s: %d drafts, want %d: %+v", where, len(got), len(want), got)
 		}
 		for i := range want {
-			if got[i].ID != want[i].ID || got[i].Text != want[i].Text || got[i].Round != 0 {
-				t.Fatalf("%s: draft %d is %+v, want %+v unsent", where, i, got[i], want[i])
+			g, w := got[i], want[i]
+			if g.ID != w.ID || g.Text != w.Text || g.File != w.File || g.Line != w.Line || g.Scope != w.Scope || g.Round != 0 || g.Point != 0 {
+				t.Fatalf("%s: draft %d is %+v, want %+v unsent", where, i, g, w)
 			}
 		}
 	}
 	check("store", r.drafts(t))
+	if n := r.state(t, prSyntheticID).Round.Number; n != 0 {
+		t.Fatalf("store: the round number is %d", n)
+	}
+	saved := r.m.review.SavedState()
 	var cached []store.ReviewComment
-	for _, c := range r.m.review.SavedState().Comments {
-		cached = append(cached, store.ReviewComment{ID: c.ID, Text: c.Text, Round: c.Round})
+	for _, c := range saved.Comments {
+		cached = append(cached, store.ReviewComment{ID: c.ID, Text: c.Text, File: c.File, Line: c.Line, Scope: c.Scope, Round: c.Round, Point: c.Point})
 	}
 	check("review cache", cached)
+	if saved.Round.Number != 0 {
+		t.Fatalf("review cache: the round number is %d", saved.Round.Number)
+	}
 }
 
 // unlinked takes the adopted session away, so the PR has none again.
@@ -508,12 +516,20 @@ func TestASpaceAfterTheRoundReplacesItsStartAndTheRoundIsNotSent(t *testing.T) {
 				first, second = roundReady, spaceReady
 			}
 			r.m.handleMsg(first)
-			if order == "the round reply first" && !strings.Contains(r.m.errBar.text, "round not sent: another start replaced it; the comments stay as drafts") {
-				t.Fatalf("notice %q, status %q", r.m.errBar.text, prStatus(r.m))
-			}
 			r.m.handleMsg(second)
-			if order == "the space reply first" && !strings.Contains(r.m.errBar.text, "round not sent: another start replaced it; the comments stay as drafts") {
-				t.Fatalf("notice %q, status %q", r.m.errBar.text, prStatus(r.m))
+			const notSent = "round not sent: another start replaced it; the comments stay as drafts"
+			if !strings.Contains(r.m.errBar.text, notSent) || !r.m.errBar.warned() {
+				t.Fatalf("after both replies the notice is %q", r.m.errBar.text)
+			}
+			if pr.roundWarn != "" {
+				t.Fatalf("the warning is still owed: %q", pr.roundWarn)
+			}
+			r.m.clearErr()
+			r.m.handleMsg(prWatchTick(r.m))
+			r.m.handleMsg(first)
+			r.m.handleMsg(second)
+			if strings.Contains(r.m.errBar.text, notSent) {
+				t.Fatalf("the warning came back: %q", r.m.errBar.text)
 			}
 			if pr.round.pending() {
 				t.Fatalf("the replaced round is still pending: %+v", pr.round)

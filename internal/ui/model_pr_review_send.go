@@ -21,7 +21,8 @@ const (
 	prRoundForm
 	prRoundSending
 
-	prRoundBusy = "a review round is already waiting for its session"
+	prRoundBusy     = "a review round is already waiting for its session"
+	prRoundReplaced = "round not sent: another start replaced it; the comments stay as drafts"
 )
 
 // prRound is the review round sent from a PR diff with no session, from the
@@ -142,12 +143,24 @@ func (m *Model) prRoundOpened(msg prSpawnReadyMsg, chainBefore uint64) {
 	switch {
 	case pr.spawnSeq != r.seq:
 		m.prRoundDrop(false)
-		m.prSendSay("round not sent: another start replaced it; the comments stay as drafts", true)
+		pr.roundWarn = prRoundReplaced
+		m.prSendSay(prRoundReplaced, true)
 	case w.active && w.key == r.key && w.chain != chainBefore:
 		r.chain = w.chain
 	default:
 		m.prRoundDrop(false)
 	}
+}
+
+// prRoundWarnAgain says a dropped round's warning once more when the form
+// that replaced it is up, since opening a form clears the notice.
+func (m *Model) prRoundWarnAgain() {
+	pr := &m.workspace.pr
+	if pr.roundWarn == "" || m.form() == nil {
+		return
+	}
+	m.prSendSay(pr.roundWarn, true)
+	pr.roundWarn = ""
 }
 
 // prRoundFollow drops a round whose form watch ended without a session: the
