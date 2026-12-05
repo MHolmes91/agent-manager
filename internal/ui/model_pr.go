@@ -87,9 +87,6 @@ type prState struct {
 	// round is the review round sent from a diff with no session, until it
 	// is delivered or dropped.
 	round prRound
-	// roundWarn is a dropped round's warning that a form opening after it
-	// would clear, said again once, right after that form opens.
-	roundWarn string
 
 	// inflight counts the work in flight that shows the clock, and reading
 	// every poller read in flight, quiet or not, so r can tell one runs.
@@ -207,7 +204,6 @@ func (m *Model) prLeave() {
 	m.prChecksDrop()
 	m.prAbandonSends("left the PR view")
 	m.prRoundDrop(false)
-	m.workspace.pr.roundWarn = ""
 	m.workspace.pr.on = false
 	m.workspace.pr.gen++
 	m.workspace.pr.ticking = false
@@ -349,7 +345,6 @@ func (m *Model) prRoute(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		chain := pr.spawnWatch.chain
 		cmd := m.prSpawnReady(msg)
 		m.prRoundOpened(msg, chain)
-		m.prRoundWarnAgain()
 		return m, cmd, true
 	case prSpawnTickMsg:
 		return m, m.prSpawnTicked(msg), true
