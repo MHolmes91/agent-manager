@@ -703,84 +703,6 @@ func TestOursWithAWrongTypedKeyNamesTheFile(t *testing.T) {
 	}
 }
 
-func TestWritersRefuseADanglingSymlinkOntoTheManagedFile(t *testing.T) {
-	for name, setup := range map[string]func(t *testing.T, managed string){
-		"default path under XDG": func(t *testing.T, managed string) {
-			xdg := t.TempDir()
-			t.Setenv("XDG_CONFIG_HOME", xdg)
-			t.Setenv("PRR_CONFIG", "")
-			if err := os.MkdirAll(filepath.Join(xdg, "prr"), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			symlinkOrSkip(t, managed, filepath.Join(xdg, "prr", "config.toml"))
-		},
-		"chain of two links": func(t *testing.T, managed string) {
-			dir := t.TempDir()
-			second := filepath.Join(dir, "second.toml")
-			symlinkOrSkip(t, managed, second)
-			first := filepath.Join(dir, "first.toml")
-			symlinkOrSkip(t, "second.toml", first)
-			t.Setenv("PRR_CONFIG", first)
-		},
-		"relative target": func(t *testing.T, managed string) {
-			dir := t.TempDir()
-			rel, err := filepath.Rel(dir, managed)
-			if err != nil {
-				t.Skip("no relative path to the managed file")
-			}
-			link := filepath.Join(dir, "config.toml")
-			symlinkOrSkip(t, rel, link)
-			t.Setenv("PRR_CONFIG", link)
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			isolate(t)
-			managed := ReposPath()
-			setup(t, managed)
-			if _, err := AppendRepo("acme/a", ""); err == nil {
-				t.Fatal("AppendRepo created the file prr reads through a dangling link")
-			}
-			if err := RemoveRepo("acme/a"); err == nil || errors.Is(err, ErrNotFound) {
-				t.Fatalf("RemoveRepo err = %v", err)
-			}
-			if _, err := os.Lstat(managed); !errors.Is(err, fs.ErrNotExist) {
-				t.Fatalf("the managed file was created: %v", err)
-			}
-		})
-	}
-}
-
-func TestWritersRefuseALinkLoopOnPrrsPath(t *testing.T) {
-	isolate(t)
-	loop := filepath.Join(t.TempDir(), "loop.toml")
-	symlinkOrSkip(t, loop, loop)
-	t.Setenv("PRR_CONFIG", loop)
-	if _, err := AppendRepo("acme/a", ""); err == nil {
-		t.Fatal("AppendRepo wrote while prr's path could not be resolved")
-	}
-	if _, err := os.Lstat(ReposPath()); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("created: %v", err)
-	}
-}
-
-func TestWritersRefuseAnUncleanPrrPathThatResolvesOntoTheManagedFile(t *testing.T) {
-	cfg := isolate(t)
-	sub := filepath.Join(cfg, "pr", "sub")
-	if err := os.MkdirAll(sub, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	link := filepath.Join(t.TempDir(), "link")
-	symlinkOrSkip(t, sub, link)
-	sep := string(filepath.Separator)
-	t.Setenv("PRR_CONFIG", link+sep+".."+sep+"repos.toml")
-	if _, err := AppendRepo("acme/a", ""); err == nil {
-		t.Fatal("AppendRepo created the file prr reads through link/..")
-	}
-	if _, err := os.Lstat(ReposPath()); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("the managed file was created: %v", err)
-	}
-}
-
 func TestWritersRefuseAHardlinkOntoPrrsFile(t *testing.T) {
 	cfg := isolate(t)
 	prr := writeConfig(t, "[repos.\"acme/p\"]\npath = \"/p\"\n")
@@ -801,4 +723,96 @@ func TestWritersRefuseAHardlinkOntoPrrsFile(t *testing.T) {
 	if after, _ := os.ReadFile(prr); !bytes.Equal(before, after) {
 		t.Fatal("prr's file changed")
 	}
+}
+
+// Accepted limit: a prr path that is deliberately aliased to the managed file
+// before it exists (a dangling symlink, or ".." through a link) gets that
+// file created by the first add. Only a file that did not exist is created,
+// and it holds only [repos] tables; an existing prr file is caught by SameFile.
+
+func assertUntouched(t *testing.T, path string, content []byte, mode fs.FileMode, mtime time.Time) {
+	t.Helper()
+	fi, err := os.Stat(path)
+	if err != nil || fi.Mode() != mode || !fi.ModTime().Equal(mtime) {
+		t.Fatalf("%s touched: %v %v", path, fi, err)
+	}
+	if after, _ := os.ReadFile(path); !bytes.Equal(content, after) {
+		t.Fatalf("%s content changed", path)
+	}
+}
+
+func pinPrr(t *testing.T, prr string) (content []byte, mode fs.FileMode, mtime time.Time) {
+	t.Helper()
+	old := time.Now().Add(-48 * time.Hour).Truncate(time.Second)
+	if err := os.Chtimes(prr, old, old); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(prr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content, _ = os.ReadFile(prr)
+	return content, fi.Mode(), old
+}
+
+func TestAnExistingPrrFileElsewhereDoesNotBlockTheFirstAdd(t *testing.T) {
+	isolate(t)
+	prr := writeConfig(t, "[repos.\"acme/p\"]\npath = \"/p\"\n")
+	t.Setenv("PRR_CONFIG", prr)
+	content, mode, mtime := pinPrr(t, prr)
+	if _, err := AppendRepo("acme/a", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := RemoveRepo("acme/a"); err != nil {
+		t.Fatal(err)
+	}
+	assertUntouched(t, prr, content, mode, mtime)
+}
+
+func TestAPrrFileNextToTheManagedOneIsNotBlocked(t *testing.T) {
+	cfg := isolate(t)
+	dir := filepath.Join(cfg, "pr")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(t.TempDir(), "alias")
+	symlinkOrSkip(t, dir, alias)
+	prr := filepath.Join(alias, "config.toml")
+	writeAt(t, prr, "[repos.\"acme/p\"]\npath = \"/p\"\n")
+	t.Setenv("PRR_CONFIG", prr)
+	content, mode, mtime := pinPrr(t, prr)
+	if _, err := AppendRepo("acme/a", ""); err != nil {
+		t.Fatalf("a different leaf in the same directory was refused: %v", err)
+	}
+	assertUntouched(t, prr, content, mode, mtime)
+	if _, err := os.Stat(ReposPath()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestASeparatePrrFileReachedThroughADotDotLinkIsNotBlocked(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("link/.. is resolved lexically on Windows")
+	}
+	cfg := isolate(t)
+	prrDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(prrDir, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(cfg, "pr"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(cfg, "pr", "link")
+	symlinkOrSkip(t, filepath.Join(prrDir, "sub"), link)
+	sep := string(filepath.Separator)
+	writeAt(t, filepath.Join(prrDir, "repos.toml"), "[repos.\"acme/p\"]\n")
+	prr := filepath.Join(prrDir, "config.toml")
+	symlinkOrSkip(t, link+sep+".."+sep+"repos.toml", prr)
+	t.Setenv("PRR_CONFIG", prr)
+	real := filepath.Join(prrDir, "repos.toml")
+	content, mode, mtime := pinPrr(t, real)
+	if _, err := AppendRepo("acme/a", ""); err != nil {
+		t.Fatalf("a separate prr file was refused: %v", err)
+	}
+	assertUntouched(t, real, content, mode, mtime)
 }

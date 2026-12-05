@@ -279,91 +279,50 @@ func refuseWrite(file string) error {
 	case err != nil && !errors.Is(err, fs.ErrNotExist):
 		return oursError(err)
 	}
-	prr, err := followLinks(DefaultPath())
-	if err != nil {
-		return err
+	if fi, err := os.Lstat(filepath.Dir(file)); err == nil && fi.Mode()&fs.ModeSymlink != 0 {
+		return oursError(errors.New("directory is a symlink"))
 	}
-	if sameDestination(file, prr) {
+	prr := DefaultPath()
+	same := false
+	if a, ok := resolved(file); ok {
+		if b, ok := resolved(prr); ok {
+			same = strings.EqualFold(a, b)
+		}
+	}
+	if !same {
+		fa, errA := os.Stat(file)
+		fb, errB := os.Stat(prr)
+		same = errA == nil && errB == nil && os.SameFile(fa, fb)
+	}
+	if same {
 		return errors.New("refusing to write prr's config file")
 	}
 	return nil
 }
 
-const maxLinkHops = 16
-
-// followLinks follows a symlink at the leaf of p by hand: a dangling link to a
-// file that does not exist yet cannot be resolved by EvalSymlinks. Relative
-// targets are joined without cleaning so a "link/.." in them keeps the
-// kernel's meaning.
-func followLinks(p string) (string, error) {
-	for range maxLinkHops {
-		fi, err := os.Lstat(p)
-		if err != nil || fi.Mode()&fs.ModeSymlink == 0 {
-			return p, nil
-		}
-		target, err := os.Readlink(p)
-		if err != nil {
-			return "", oursError(err)
-		}
-		if !filepath.IsAbs(target) {
-			dir, _ := splitRaw(p)
-			target = dir + string(filepath.Separator) + target
-		}
-		p = target
+// resolved follows symlinks with EvalSymlinks only. A path with ".." that does
+// not exist yet is not resolved: cleaning it first would change what the
+// kernel does after a link, so the answer is "unknown", never a lexical guess.
+func resolved(p string) (string, bool) {
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		abs, err := filepath.Abs(r)
+		return abs, err == nil
 	}
-	return "", errors.New("refusing to write: prr's config path is a chain of too many links")
-}
-
-// splitRaw splits at the last separator without cleaning, because the kernel
-// resolves ".." after following links and Clean does it before.
-func splitRaw(p string) (dir, leaf string) {
-	for i := len(p) - 1; i >= 0; i-- {
-		if os.IsPathSeparator(p[i]) {
-			if i == 0 {
-				return p[:1], p[1:]
-			}
-			return p[:i], p[i+1:]
-		}
+	if slices.Contains(strings.FieldsFunc(p, func(r rune) bool { return r == '/' || r == filepath.Separator }), "..") {
+		return "", false
 	}
-	return ".", p
-}
-
-func sameDestination(file, prr string) bool {
-	if strings.EqualFold(resolved(file), resolved(prr)) {
-		return true
-	}
-	if fa, err := os.Stat(file); err == nil {
-		if fb, err := os.Stat(prr); err == nil && os.SameFile(fa, fb) {
-			return true
-		}
-	}
-	dirA, leafA := splitRaw(file)
-	dirB, leafB := splitRaw(prr)
-	if leafA == "" || !strings.EqualFold(leafA, leafB) {
-		return false
-	}
-	da, err := os.Stat(dirA)
-	if err != nil {
-		return false
-	}
-	db, err := os.Stat(dirB)
-	return err == nil && os.SameFile(da, db)
-}
-
-// resolved follows symlinks on the deepest part of p that exists.
-func resolved(p string) string {
 	abs, err := filepath.Abs(p)
 	if err != nil {
-		abs = filepath.Clean(p)
+		return "", false
 	}
 	var rest []string
 	for cur := abs; ; {
 		if r, err := filepath.EvalSymlinks(cur); err == nil {
-			return filepath.Join(append([]string{r}, rest...)...)
+			return filepath.Join(append([]string{r}, rest...)...), true
 		}
 		parent := filepath.Dir(cur)
 		if parent == cur {
-			return abs
+			return "", false
 		}
 		rest = append([]string{filepath.Base(cur)}, rest...)
 		cur = parent
