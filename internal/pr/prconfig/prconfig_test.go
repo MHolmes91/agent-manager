@@ -380,3 +380,21 @@ func TestTheFirstBadRepoByNameIsTheOneNamed(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadValidatesGlobalsBeforeReportingNoRepos(t *testing.T) {
+	isolateConfigDir(t)
+	cases := map[string]string{
+		"merge_mode": "merge_mode = \"bogus\"\n",
+		"prompts":    "[prompts]\nbogus = \"x\"\n",
+	}
+	for want, body := range cases {
+		p := writeConfig(t, body)
+		_, err := Load(p)
+		if err == nil || errors.Is(err, ErrNoRepos) || !strings.Contains(err.Error(), p) || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: err = %v", want, err)
+		}
+	}
+	if _, err := Load(writeConfig(t, "merge_mode = \"auto\"\n")); !errors.Is(err, ErrNoRepos) {
+		t.Fatalf("valid globals and no repos: err = %v", err)
+	}
+}

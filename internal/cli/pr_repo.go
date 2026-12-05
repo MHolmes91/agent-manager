@@ -10,12 +10,9 @@ import (
 	"io/fs"
 	"os"
 	osexec "os/exec"
-	"path/filepath"
-	"regexp"
 	"strings"
 	"text/tabwriter"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	prexec "github.com/YoanWai/agent-manager/internal/pr/exec"
@@ -29,12 +26,11 @@ const (
 	usagePRRepoList   = "pr repo list"
 	usagePRRepoRemove = "pr repo remove <owner/name>"
 
-	prRepoGHTimeout = 30 * time.Second
-	prRepoTextLimit = 200
-	prRepoPathLimit = 4096
+	prRepoGHTimeout  = 30 * time.Second
+	prRepoInputLimit = 100
 )
 
-var prRepoNamePattern = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+var prRepoRunner prexec.Runner = prexec.OS{}
 
 func prRepoCommand() command {
 	verbs := []command{
@@ -43,7 +39,7 @@ func prRepoCommand() command {
 			usage: usagePRRepoAdd,
 			about: "add a repository to the PR view, checking it with gh first; --path is the local clone, --no-check skips gh",
 			run: func(args []string, _ func() string, _ string) error {
-				return runPRRepoAdd(os.Stdout, prexec.OS{}, args)
+				return runPRRepoAdd(os.Stdout, prRepoRunner, args)
 			},
 		},
 		{
@@ -74,31 +70,27 @@ func prRepoCommand() command {
 	}
 }
 
-// prRepoText makes anything echoed from an argument, a file or gh safe for one terminal line.
-func prRepoText(s string) string {
+func prRepoInput(s string) string {
 	s = list.OneLine(s)
-	if utf8.RuneCountInString(s) > prRepoTextLimit {
-		s = string([]rune(s)[:prRepoTextLimit]) + "..."
+	if utf8.RuneCountInString(s) > prRepoInputLimit {
+		s = string([]rune(s)[:prRepoInputLimit]) + "..."
 	}
 	return s
 }
 
 func prRepoErrorf(format string, args ...any) error {
-	return errors.New(prRepoText(fmt.Sprintf(format, args...)))
+	return errors.New(list.OneLine(fmt.Sprintf(format, args...)))
 }
 
-// prRepoName applies prconfig's name rules before a name reaches gh or a file.
-func prRepoName(name string) bool {
-	owner, repo, _ := strings.Cut(name, "/")
-	if len(name) > 140 || len(owner) > 39 || len(repo) > 100 || !prRepoNamePattern.MatchString(name) {
-		return false
+func prRepoParse(out io.Writer, set *flag.FlagSet, args []string, min, max int) ([]string, error) {
+	operands, err := parseCommand(out, set, args, min, max)
+	if err == nil || errors.Is(err, ErrUsageShown) {
+		return operands, err
 	}
-	for _, segment := range []string{owner, repo} {
-		if segment == "." || segment == ".." || strings.HasPrefix(segment, "-") {
-			return false
-		}
+	if cause := errors.Unwrap(err); cause != nil {
+		return nil, fmt.Errorf("%s; usage: agent-manager %s", prRepoInput(cause.Error()), set.Name())
 	}
-	return true
+	return nil, err
 }
 
 func prRepoLoad() (prconfig.Config, error) {
@@ -115,9 +107,9 @@ func prRepoCheckUnlisted(cfg prconfig.Config, name string) error {
 	case !ok:
 		return nil
 	case repo.Source == prconfig.SourcePrr:
-		return prRepoErrorf("%s is already configured in %s: edit that file", name, prconfig.DefaultPath())
+		return prRepoErrorf("%s is already configured in %s: edit that file", prRepoInput(name), prconfig.DefaultPath())
 	default:
-		return prRepoErrorf("%s is already added", name)
+		return prRepoErrorf("%s is already added", prRepoInput(name))
 	}
 }
 
@@ -125,7 +117,7 @@ func runPRRepoAdd(out io.Writer, runner prexec.Runner, args []string) error {
 	set := newFlagSet(usagePRRepoAdd)
 	path := set.String("path", "", "local clone of the repository")
 	noCheck := set.Bool("no-check", false, "add without asking gh whether the repository exists")
-	operands, err := parseCommand(out, set, args, 1, 1)
+	operands, err := prRepoParse(out, set, args, 1, 1)
 	if err != nil {
 		return err
 	}
@@ -135,11 +127,11 @@ func runPRRepoAdd(out io.Writer, runner prexec.Runner, args []string) error {
 		return usageError(usagePRRepoAdd)
 	}
 	name := operands[0]
-	if !prRepoName(name) {
-		return prRepoErrorf("%q is not a repository name: use owner/name with letters, digits, '_', '.' and '-'", name)
+	if err := prconfig.ValidRepoName(name); err != nil {
+		return prRepoErrorf("%v", err)
 	}
-	if err := prRepoCheckPath(*path); err != nil {
-		return err
+	if _, err := prconfig.CanonicalRepoPath(*path); err != nil {
+		return prRepoErrorf("%v", err)
 	}
 	cfg, err := prRepoLoad()
 	if err != nil {
@@ -153,55 +145,23 @@ func runPRRepoAdd(out io.Writer, runner prexec.Runner, args []string) error {
 		if err != nil {
 			return err
 		}
-		if !strings.EqualFold(canonical, name) {
-			if err := prRepoCheckUnlisted(cfg, canonical); err != nil {
-				return err
-			}
-		}
 		name = canonical
+	}
+	stored, err := prconfig.CanonicalRepoPath(*path)
+	if err != nil {
+		return prRepoErrorf("%v", err)
 	}
 	if _, err := prconfig.AppendRepo(name, *path); err != nil {
 		if errors.Is(err, prconfig.ErrDuplicate) {
-			return prRepoErrorf("%s is already added", name)
+			return prRepoErrorf("%s is already added", prRepoInput(name))
 		}
 		return prRepoErrorf("%v", err)
 	}
-	where := "no clone path"
-	if *path != "" {
-		where = prRepoText(*path)
+	if stored == "" {
+		stored = "no clone path"
 	}
-	if cfg, err := prRepoLoad(); err == nil {
-		if repo, ok := cfg.RepoByName(name); ok && repo.Path != "" {
-			where = prRepoText(repo.Path)
-		}
-	}
-	_, err = fmt.Fprintf(out, "added %s (%s)\nrun r in the PR view to read it\n", prRepoText(name), where)
+	_, err = fmt.Fprintf(out, "added %s (%s)\nrun r in the PR view to read it\n", name, list.OneLine(stored))
 	return err
-}
-
-// prRepoCheckPath fails a bad --path before the network call; AppendRepo stays the authority on what is stored.
-func prRepoCheckPath(path string) error {
-	if path == "" {
-		return nil
-	}
-	expanded := path
-	if path == "~" || strings.HasPrefix(path, "~/") || strings.HasPrefix(path, "~"+string(filepath.Separator)) {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return prRepoErrorf("path %q: no home directory", path)
-		}
-		expanded = filepath.Join(home, path[1:])
-	}
-	if len(expanded) > prRepoPathLimit || !utf8.ValidString(expanded) || strings.IndexFunc(expanded, unicode.IsControl) >= 0 {
-		return prRepoErrorf("path %q: not a usable directory name", path)
-	}
-	if !filepath.IsAbs(expanded) {
-		return prRepoErrorf("path %q: must be absolute", path)
-	}
-	if fi, err := os.Stat(expanded); err != nil || !fi.IsDir() {
-		return prRepoErrorf("path %q: not an existing directory", path)
-	}
-	return nil
 }
 
 func prRepoCheck(runner prexec.Runner, name string) (string, error) {
@@ -217,12 +177,15 @@ func prRepoCheck(runner prexec.Runner, name string) (string, error) {
 	}
 	var view struct {
 		NameWithOwner string `json:"nameWithOwner"`
-		IsArchived    bool   `json:"isArchived"`
+		IsArchived    *bool  `json:"isArchived"`
 	}
-	if err := json.Unmarshal(data, &view); err != nil || !prRepoName(view.NameWithOwner) {
-		return "", prRepoErrorf("cannot check %s with gh: unexpected answer (--no-check skips the check)", name)
+	if err := json.Unmarshal(data, &view); err != nil || view.IsArchived == nil || prconfig.ValidRepoName(view.NameWithOwner) != nil {
+		return "", prRepoErrorf("cannot check %s with gh: incomplete answer (--no-check skips the check)", name)
 	}
-	if view.IsArchived {
+	if !strings.EqualFold(view.NameWithOwner, name) {
+		return "", prRepoErrorf("gh answered %s for %s: not the repository you named", view.NameWithOwner, name)
+	}
+	if *view.IsArchived {
 		return "", prRepoErrorf("%s is archived on GitHub: --no-check adds it anyway", view.NameWithOwner)
 	}
 	return view.NameWithOwner, nil
@@ -247,7 +210,7 @@ func prRepoGHCause(err error) string {
 
 func runPRRepoList(out io.Writer, args []string) error {
 	set := newFlagSet(usagePRRepoList)
-	if _, err := parseCommand(out, set, args, 0, 0); err != nil {
+	if _, err := prRepoParse(out, set, args, 0, 0); err != nil {
 		return err
 	}
 	cfg, err := prRepoLoad()
@@ -255,32 +218,32 @@ func runPRRepoList(out io.Writer, args []string) error {
 		return prRepoErrorf("%v", err)
 	}
 	if len(cfg.Repos) == 0 {
-		_, err := fmt.Fprintln(out, `no PR repos configured: add [repos."owner/name"] with a path to `+prRepoText(prconfig.DefaultPath()))
+		_, err := fmt.Fprintln(out, `no PR repos configured: add [repos."owner/name"] with a path to `+list.OneLine(prconfig.DefaultPath()))
 		return err
 	}
 	table := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	for _, repo := range cfg.Repos {
-		path := prRepoText(repo.Path)
+		path := list.OneLine(repo.Path)
 		if path == "" {
 			path = "-"
 		}
-		fmt.Fprintf(table, "%s\t%s\t%s\n", prRepoText(repo.Name), prRepoText(repo.Source), path)
+		fmt.Fprintf(table, "%s\t%s\t%s\n", list.OneLine(repo.Name), list.OneLine(repo.Source), path)
 	}
 	return table.Flush()
 }
 
 func runPRRepoRemove(out io.Writer, args []string) error {
 	set := newFlagSet(usagePRRepoRemove)
-	operands, err := parseCommand(out, set, args, 1, 1)
+	operands, err := prRepoParse(out, set, args, 1, 1)
 	if err != nil {
 		return err
 	}
 	name := operands[0]
 	cfg, loadErr := prRepoLoad()
 	if repo, ok := cfg.RepoByName(name); ok && repo.Source == prconfig.SourcePrr {
-		return prRepoErrorf("%s comes from %s: edit that file", name, prconfig.DefaultPath())
+		return prRepoErrorf("%s comes from %s: edit that file", prRepoInput(name), prconfig.DefaultPath())
 	}
-	if prRepoName(name) {
+	if prconfig.ValidRepoName(name) == nil {
 		err = prconfig.RemoveRepo(name)
 	} else {
 		err = prconfig.ErrNotFound
@@ -289,10 +252,10 @@ func runPRRepoRemove(out io.Writer, args []string) error {
 	case errors.Is(err, prconfig.ErrNotFound) && loadErr != nil:
 		return prRepoErrorf("%v", loadErr)
 	case errors.Is(err, prconfig.ErrNotFound):
-		return prRepoErrorf("%s is not in %s", name, prconfig.ReposPath())
+		return prRepoErrorf("%s is not in %s", prRepoInput(name), prconfig.ReposPath())
 	case err != nil:
 		return prRepoErrorf("%v", err)
 	}
-	_, err = fmt.Fprintf(out, "removed %s\n", prRepoText(name))
+	_, err = fmt.Fprintf(out, "removed %s\n", prRepoInput(name))
 	return err
 }

@@ -853,3 +853,59 @@ func TestAnUnreadableExistingPrrFileRefusesTheWrite(t *testing.T) {
 		t.Fatalf("RemoveRepo err = %v", err)
 	}
 }
+
+func TestValidRepoName(t *testing.T) {
+	for _, name := range []string{"acme/web", "a/b", "A_b.c-d/e.f_g-h", strings.Repeat("a", 39) + "/" + strings.Repeat("b", 100)} {
+		if err := ValidRepoName(name); err != nil {
+			t.Errorf("%q: %v", name, err)
+		}
+	}
+	for _, name := range []string{"", "acme", "-x/y", "x/-y", "a/b/c", "a/..", "../b", "./b", "a b/c", "a/b\n", "a/b\x00", "a/\x1b[0m", "/b", "a/",
+		strings.Repeat("a", 40) + "/b", "a/" + strings.Repeat("b", 101), strings.Repeat("a", 100000) + "/b"} {
+		err := ValidRepoName(name)
+		if err == nil {
+			t.Errorf("%q accepted", name)
+			continue
+		}
+		if len(err.Error()) > 300 {
+			t.Errorf("error echoes the name: %d bytes", len(err.Error()))
+		}
+	}
+}
+
+func TestCanonicalRepoPath(t *testing.T) {
+	isolate(t)
+	root := t.TempDir()
+	clone := filepath.Join(root, "clone")
+	if err := os.Mkdir(clone, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := CanonicalRepoPath(""); err != nil || got != "" {
+		t.Fatalf("empty: %q %v", got, err)
+	}
+	spelled := root + string(filepath.Separator) + "missing" + string(filepath.Separator) + ".." + string(filepath.Separator) + "clone"
+	if got, err := CanonicalRepoPath(spelled); err != nil || got != clone {
+		t.Fatalf("dotdot: %q %v, want %q", got, err, clone)
+	}
+	home, _ := os.UserHomeDir()
+	if err := os.Mkdir(filepath.Join(home, "proj"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sep := string(filepath.Separator)
+	if got, err := CanonicalRepoPath("~" + sep + "proj"); err != nil || got != filepath.Join(home, "proj") {
+		t.Fatalf("tilde: %q %v", got, err)
+	}
+	for _, bad := range []string{
+		"relative/dir", filepath.Join(root, "missing"), root + sep + "a\nb", root + sep + "a\x00b", "~" + sep + "x\n" + sep + ".." + sep + "proj",
+		"~" + sep + "x\x1b" + sep + ".." + sep + "proj", sep + strings.Repeat("d", 9000), "~" + sep + strings.Repeat("d", 9000) + sep + ".." + sep + "proj",
+	} {
+		got, err := CanonicalRepoPath(bad)
+		if err == nil || got != "" {
+			t.Errorf("%q accepted as %q", bad, got)
+			continue
+		}
+		if len(err.Error()) > 12000 || strings.ContainsAny(err.Error(), "\x00\x1b\n") {
+			t.Errorf("unsafe error text for %.40q", bad)
+		}
+	}
+}

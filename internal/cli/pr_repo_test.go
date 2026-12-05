@@ -203,17 +203,142 @@ func TestRepoAddRefusesANameAlreadyInPrrsFile(t *testing.T) {
 	}
 }
 
-func TestRepoAddRefusesACanonicalNameInPrrsFile(t *testing.T) {
+func TestRepoAddRefusesAnAnswerForAnotherRepository(t *testing.T) {
 	e := isolateRepos(t)
-	e.writePrr(t, "[repos.\"acme/new\"]\n")
-	gh := ghSays(`{"nameWithOwner":"acme/new","isArchived":false}`)
-	_, err := runAdd(t, gh, "acme/old")
-	if err == nil || !strings.Contains(err.Error(), "already configured in") {
+	_, err := runAdd(t, ghSays(`{"nameWithOwner":"other/new","isArchived":false}`), "acme/old")
+	if err == nil || !strings.Contains(err.Error(), "other/new") || !strings.Contains(err.Error(), "acme/old") {
 		t.Fatalf("err = %v", err)
 	}
-	if e.readOurs(t) != "" {
-		t.Fatal("repos.toml was written")
+	if _, statErr := os.Stat(e.ours()); statErr == nil {
+		t.Fatal("a managed file was created")
 	}
+}
+
+func TestRepoAddRefusesAnIncompleteAnswer(t *testing.T) {
+	e := isolateRepos(t)
+	for label, answer := range map[string]string{
+		"no isArchived":   `{"nameWithOwner":"acme/web"}`,
+		"null isArchived": `{"nameWithOwner":"acme/web","isArchived":null}`,
+		"string archived": `{"nameWithOwner":"acme/web","isArchived":"false"}`,
+		"no name":         `{"isArchived":false}`,
+		"empty":           `{}`,
+		"null":            `null`,
+	} {
+		if _, err := runAdd(t, ghSays(answer), "acme/web"); err == nil {
+			t.Errorf("%s: accepted", label)
+		}
+		if _, statErr := os.Stat(e.ours()); statErr == nil {
+			t.Fatalf("%s: a managed file was created", label)
+		}
+	}
+}
+
+func TestRepoAddKeepsGitHubsCasing(t *testing.T) {
+	e := isolateRepos(t)
+	if _, err := runAdd(t, ghSays(`{"nameWithOwner":"ACME/Web","isArchived":false}`), "acme/web"); err != nil {
+		t.Fatal(err)
+	}
+	if body := e.readOurs(t); !strings.Contains(body, `"ACME/Web"`) {
+		t.Fatalf("repos.toml = %q", body)
+	}
+}
+
+func TestRepoAddUnknownFlagAfterAKnownOneIsSanitized(t *testing.T) {
+	e := isolateRepos(t)
+	for _, flag := range []string{"--bad\x1b[31mred\x00\r", "--" + strings.Repeat("z", 100000)} {
+		_, err := runAdd(t, noGH(t), "acme/web", "--no-check", flag)
+		if err == nil {
+			t.Fatal("unknown flag accepted")
+		}
+		text := err.Error()
+		if strings.ContainsAny(text, "\x00\x1b\r\n") || len(text) > 600 || !strings.HasSuffix(text, "usage: agent-manager "+usagePRRepoAdd) || errors.Is(err, ErrUsageShown) {
+			t.Errorf("err = %.300q (%d bytes)", text, len(text))
+		}
+	}
+	if e.readOurs(t) != "" {
+		t.Fatal("something was written")
+	}
+}
+
+func TestRepoAddAcceptsAPathTheWriterWouldStore(t *testing.T) {
+	e := isolateRepos(t)
+	root := t.TempDir()
+	clone := filepath.Join(root, "clone")
+	if err := os.Mkdir(clone, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sep := string(filepath.Separator)
+	out, err := runAdd(t, noGH(t), "acme/web", "--no-check", "--path", root+sep+"missing"+sep+".."+sep+"clone")
+	if err != nil || !strings.HasPrefix(out, "added acme/web ("+clone+")\n") {
+		t.Fatalf("out = %q err = %v", out, err)
+	}
+	for _, bad := range []string{"~" + sep + "bad\n" + sep + ".." + sep + "clone", "~" + sep + strings.Repeat("d", 5000) + sep + ".." + sep + "clone"} {
+		if _, err := runAdd(t, noGH(t), "acme/api", "--path", bad); err == nil {
+			t.Errorf("%.40q accepted", bad)
+		}
+	}
+	if strings.Contains(e.readOurs(t), "acme/api") {
+		t.Fatal("a bad path was written")
+	}
+}
+
+func TestPrrConfigWithBadGlobalsStopsListAndAdd(t *testing.T) {
+	e := isolateRepos(t)
+	e.writePrr(t, "merge_mode = \"bogus\"\n")
+	if _, err := runList(t); err == nil || !strings.Contains(err.Error(), "merge_mode") || !strings.Contains(err.Error(), e.prr) {
+		t.Fatalf("list err = %v", err)
+	}
+	if _, err := runAdd(t, noGH(t), "acme/web"); err == nil || !strings.Contains(err.Error(), "merge_mode") {
+		t.Fatalf("add err = %v", err)
+	}
+	if _, err := runAdd(t, noGH(t), "acme/web", "--no-check"); err == nil || !strings.Contains(err.Error(), "merge_mode") {
+		t.Fatalf("add --no-check err = %v", err)
+	}
+	if _, statErr := os.Stat(e.ours()); statErr == nil {
+		t.Fatal("a managed file was created")
+	}
+}
+
+func longDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	for i := 0; i < 3; i++ {
+		dir = filepath.Join(dir, strings.Repeat(string(rune('a'+i)), 90))
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Skipf("long directory unavailable: %v", err)
+	}
+	return dir
+}
+
+func TestLongValidPathsAreNeverCut(t *testing.T) {
+	e := isolateRepos(t)
+	clone := longDir(t)
+	if len(clone) < 300 {
+		t.Skip("temp dir too short for the fixture")
+	}
+	out, err := runAdd(t, noGH(t), "acme/web", "--no-check", "--path", clone)
+	if err != nil || !strings.HasPrefix(out, "added acme/web ("+clone+")\n") {
+		t.Fatalf("add: out = %q err = %v", out, err)
+	}
+	list, err := runList(t)
+	if err != nil || !strings.Contains(list, clone+"\n") {
+		t.Fatalf("list: %q %v", list, err)
+	}
+	longPrr := filepath.Join(clone, "prr.toml")
+	if err := os.WriteFile(longPrr, []byte("[repos.\"prr/one\"]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PRR_CONFIG", longPrr)
+	_, err = runAdd(t, noGH(t), "prr/one", "--no-check")
+	if want := "prr/one is already configured in " + longPrr + ": edit that file"; err == nil || err.Error() != want {
+		t.Fatalf("duplicate: err = %v", err)
+	}
+	_, err = runRemove(t, "prr/one")
+	if want := "prr/one comes from " + longPrr + ": edit that file"; err == nil || err.Error() != want {
+		t.Fatalf("remove: err = %v", err)
+	}
+	_ = e
 }
 
 func TestRepoAddWithPathExpandsTilde(t *testing.T) {
@@ -486,6 +611,9 @@ func TestRepoNeverWritesPrrsFileWhenOursIsTheSameFile(t *testing.T) {
 
 func TestUsageErrorsExitNonZero(t *testing.T) {
 	isolateRepos(t)
+	real := prRepoRunner
+	prRepoRunner = noGH(t)
+	t.Cleanup(func() { prRepoRunner = real })
 	pr := Commands("test", nil)["pr"]
 	caller := func() string {
 		t.Fatal("the caller was resolved")

@@ -24,7 +24,11 @@ var (
 	ErrNotFound  = errors.New("prconfig: repo not configured")
 )
 
-const reposLabel = "repos.toml"
+const (
+	reposLabel = "repos.toml"
+	maxNameLen = 140
+	maxPathLen = 4096
+)
 
 var repoNameRE = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
 
@@ -37,7 +41,10 @@ func ReposPath() string {
 	return filepath.Join(dir, "pr", reposLabel)
 }
 
-func validName(name string) error {
+func ValidRepoName(name string) error {
+	if len(name) > maxNameLen {
+		return errors.New("repo name: too long")
+	}
 	owner, repo, _ := strings.Cut(name, "/")
 	switch {
 	case !repoNameRE.MatchString(name):
@@ -73,7 +80,7 @@ func loadOurs() ([]Repo, error) {
 	}
 	var out []Repo
 	for _, name := range sortedKeys(repos) {
-		if err := validName(name); err != nil {
+		if err := ValidRepoName(name); err != nil {
 			return nil, oursError(err)
 		}
 		fr, err := decodeRepo(name, repos[name].(map[string]any))
@@ -195,10 +202,10 @@ func oursError(err error) error {
 }
 
 func appendRepoTo(file, name, path string) (string, error) {
-	if err := validName(name); err != nil {
+	if err := ValidRepoName(name); err != nil {
 		return "", err
 	}
-	stored, err := checkRepoDir(path)
+	stored, err := CanonicalRepoPath(path)
 	if err != nil {
 		return "", err
 	}
@@ -245,16 +252,22 @@ func removeRepoFrom(file, name string) error {
 	return writeDoc(file, doc)
 }
 
-func checkRepoDir(path string) (string, error) {
+// CanonicalRepoPath is the directory AppendRepo stores for path: expanded,
+// cleaned, absolute and existing. Controls and length are checked on the raw
+// and the expanded string so a bad component cancelled by ".." cannot hide.
+func CanonicalRepoPath(path string) (string, error) {
 	if path == "" {
 		return "", nil
+	}
+	if err := checkPathText(path, path); err != nil {
+		return "", err
 	}
 	expanded, err := expandHome(path)
 	if err != nil {
 		return "", err
 	}
-	if !utf8.ValidString(expanded) || strings.IndexFunc(expanded, unicode.IsControl) >= 0 {
-		return "", fmt.Errorf("path %q: control characters and invalid UTF-8 are not allowed", path)
+	if err := checkPathText(path, expanded); err != nil {
+		return "", err
 	}
 	if !filepath.IsAbs(expanded) {
 		return "", fmt.Errorf("path %q: must be absolute", path)
@@ -264,6 +277,16 @@ func checkRepoDir(path string) (string, error) {
 		return "", fmt.Errorf("path %q: not an existing directory", path)
 	}
 	return cleaned, nil
+}
+
+func checkPathText(path, text string) error {
+	if len(text) > maxPathLen {
+		return errors.New("path: too long")
+	}
+	if !utf8.ValidString(text) || strings.IndexFunc(text, unicode.IsControl) >= 0 {
+		return fmt.Errorf("path %q: control characters and invalid UTF-8 are not allowed", path)
+	}
+	return nil
 }
 
 // refuseWrite keeps the writers on a plain file in a plain directory and off

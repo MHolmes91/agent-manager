@@ -97,12 +97,6 @@ func Load(path string) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	if len(f.Repos) == 0 && len(ours) == 0 {
-		if missing {
-			return Config{}, fmt.Errorf("read %s: %w", path, readErr)
-		}
-		return Config{}, ErrNoRepos
-	}
 	c := Config{
 		Login:          f.Login,
 		Teams:          f.Teams,
@@ -117,6 +111,12 @@ func Load(path string) (Config, error) {
 	}
 	if err := checkPromptKeys(path, "[prompts]", f.Prompts); err != nil {
 		return Config{}, err
+	}
+	if len(f.Repos) == 0 && len(ours) == 0 {
+		if missing {
+			return Config{}, fmt.Errorf("read %s: %w", path, readErr)
+		}
+		return Config{}, ErrNoRepos
 	}
 	seen := map[string]bool{}
 	for _, name := range slices.Sorted(maps.Keys(f.Repos)) {
