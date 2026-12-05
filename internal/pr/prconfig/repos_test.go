@@ -813,7 +813,11 @@ func TestTwoFilesDifferingOnlyInCaseAreNotTheSameFile(t *testing.T) {
 	dir := filepath.Join(cfg, "pr")
 	writeAt(t, filepath.Join(dir, "probe.x"), "a")
 	writeAt(t, filepath.Join(dir, "PROBE.X"), "b")
-	if entries, _ := os.ReadDir(dir); len(entries) < 2 {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) < 2 {
 		t.Skip("case-insensitive filesystem: the two spellings are one file")
 	}
 	prr := filepath.Join(dir, "REPOS.TOML")
@@ -825,4 +829,27 @@ func TestTwoFilesDifferingOnlyInCaseAreNotTheSameFile(t *testing.T) {
 		t.Fatalf("a distinct file differing only in case was refused: %v", err)
 	}
 	assertUntouched(t, prr, content, mode, mtime)
+}
+
+func TestAnUnreadableExistingPrrFileRefusesTheWrite(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("permission bits do not apply")
+	}
+	isolate(t)
+	prr := writeConfig(t, "[repos.\"acme/p\"]\n")
+	t.Setenv("PRR_CONFIG", prr)
+	if err := os.Chmod(prr, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(prr, 0o600) })
+	_, err := AppendRepo("acme/a", "")
+	if err == nil || !strings.HasPrefix(err.Error(), "repos.toml: ") || strings.Contains(err.Error(), prr) {
+		t.Fatalf("err = %v, want a repos.toml refusal that does not name the path", err)
+	}
+	if _, err := os.Lstat(ReposPath()); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("written: %v", err)
+	}
+	if err := RemoveRepo("acme/a"); err == nil || errors.Is(err, ErrNotFound) {
+		t.Fatalf("RemoveRepo err = %v", err)
+	}
 }

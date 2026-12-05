@@ -284,12 +284,44 @@ func refuseWrite(file string) error {
 	if fi, err := os.Lstat(filepath.Dir(file)); err == nil && (fi.Mode()&linkLike != 0 || !fi.IsDir()) {
 		return oursError(errors.New("directory is not a plain directory"))
 	}
-	if fb, err := os.Stat(DefaultPath()); err == nil {
-		if fa, err := os.Stat(file); err == nil && os.SameFile(fa, fb) {
-			return errors.New("refusing to write prr's config file")
-		}
+	fb, err := openInfo(DefaultPath())
+	if err != nil {
+		return identityError(err)
+	}
+	if fb == nil {
+		return nil
+	}
+	fa, err := openInfo(file)
+	if err != nil {
+		return identityError(err)
+	}
+	if fa != nil && os.SameFile(fa, fb) {
+		return errors.New("refusing to write prr's config file")
 	}
 	return nil
+}
+
+// openInfo stats through an open handle: on Windows os.SameFile reopens a
+// FileInfo from os.Stat by its original path, which fails past MAX_PATH.
+// A missing file is (nil, nil); any other error must not read as "different".
+func openInfo(path string) (fs.FileInfo, error) {
+	f, err := os.Open(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return f.Stat()
+}
+
+func identityError(err error) error {
+	var pe *fs.PathError
+	if errors.As(err, &pe) {
+		err = pe.Err
+	}
+	return oursError(fmt.Errorf("cannot check prr's config file: %w", err))
 }
 
 // readDoc keeps every value of the file, so a rewrite loses comments, key
