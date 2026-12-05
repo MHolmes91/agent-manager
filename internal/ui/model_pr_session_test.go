@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os/exec"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -202,6 +203,17 @@ func (f *prFakeMailbox) ReviewScope(string, string) (string, error) {
 	return "review scope set to branch", nil
 }
 
+// prRemoteRunner answers the remote lookup of the PR's repository and
+// refuses every other git call.
+type prRemoteRunner struct{}
+
+func (prRemoteRunner) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
+	if slices.Contains(args, "--get-regexp") {
+		return []byte("remote.origin.url https://github.com/acme/web.git\n"), nil
+	}
+	return failingRunner{}.Run(ctx, name, args...)
+}
+
 type prFakeReview struct {
 	mu      sync.Mutex
 	numbers []int
@@ -230,6 +242,11 @@ func prWireReview(t *testing.T, m *Model, f *prFakeReview) string {
 		t.Skip("git not installed")
 	}
 	m.services.gitDrv = drv
+	if m.services.store == nil {
+		st := openTestStore(t, filepath.Join(t.TempDir(), "state.db"))
+		t.Cleanup(func() { st.Close() })
+		m.services.store = st
+	}
 	m.workspace.sessions[prSessionIndex(t, m, prLinkedID)].Cwd = dir
 	old := prReviewDeps
 	prReviewDeps = func(string) prdiff.Deps {
@@ -244,7 +261,7 @@ func prWireReview(t *testing.T, m *Model, f *prFakeReview) string {
 				return prdiff.Refs{Head: "HEAD", Base: "HEAD"}, nil
 			},
 			Mailbox: &f.box,
-			Git:     failingRunner{},
+			Git:     prRemoteRunner{},
 		}
 	}
 	t.Cleanup(func() { prReviewDeps = old })

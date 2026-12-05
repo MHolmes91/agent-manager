@@ -44,9 +44,9 @@ func (m *Model) prWorktreeJob(p domain.PR, sess store.Session) (func(context.Con
 		sessionDir: m.sessionDir(sess), clone: clone.Path, repo: p.Repo, number: p.Number, sessionID: sess.ID,
 		seq: prWorktreeLedger.request(prWorktreesDir(m.services.configDir)),
 	}
-	gen := m.workspace.pr.gen
+	gen, who := m.workspace.pr.gen, m.prIdentityOf(p)
 	return func(ctx context.Context) prDiffMsg {
-		msg := prDiffMsg{gen: gen, seq: w.seq, sessionID: w.sessionID, number: w.number}
+		msg := prDiffMsg{gen: gen, seq: w.seq, sessionID: w.sessionID, number: w.number, who: who}
 		msg.worktree, _, msg.err = w.run(ctx)
 		if msg.err == nil {
 			msg.notice = fmt.Sprintf("PR %d: showing the full PR diff in a throwaway worktree", w.number)
@@ -111,7 +111,7 @@ func (w prWorktreeWork) run(ctx context.Context) (string, uint64, error) {
 	// opens.
 	key := uireviewsource.Canonical(wt.Path)
 	steps := []prStoreStep{
-		{"review-base", func() error { return w.store.SetReviewBase(w.sessionID, key, wt.BaseRef) }},
+		{"review-base", func() error { return w.store.SetReviewBase(w.sessionID, key, wt.BaseSHA) }},
 		{"review-scope", func() error { return w.store.SetReviewScope(w.sessionID, "branch") }},
 	}
 	if w.storeRepo {

@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -23,6 +24,9 @@ const (
 
 	prRoundBusy     = "a review round is already waiting for its session"
 	prRoundReplaced = "round not sent: another start replaced it; the comments stay as drafts"
+	// The branch picker can move a PR review onto a sibling or the clone's
+	// own checkout, whose annotations the PR's session must not receive.
+	prRoundElsewhere = "this review is on another checkout: press esc, then ctrl+r to reopen the PR's own worktree, then send"
 )
 
 // prRound is the review round sent from a PR diff with no session, from the
@@ -50,6 +54,10 @@ func (m *Model) prReviewSend(req uireview.SendRequest) (tea.Cmd, bool) {
 		return nil, false
 	}
 	m.prRoundRollBack(req)
+	if uireviewsource.Canonical(filepath.Clean(req.RepoRoot)) != uireviewsource.Canonical(filepath.Clean(pr.review.path)) {
+		m.reportWarn(list.OneLine(prRoundElsewhere))
+		return nil, true
+	}
 	cmd, why := m.prRoundBegin(req)
 	if why != "" {
 		m.reportWarn(list.OneLine(why))
@@ -195,8 +203,13 @@ func (m *Model) prRoundAdopt(sess store.Session) tea.Cmd {
 	if w := pr.spawnWatch; r.stage != prRoundForm || r.chain != w.chain || w.key != r.key {
 		return nil
 	}
-	r.stage = prRoundSending
 	name := prSessionName(sess)
+	if _, waiting := pr.awaitingSend[sess.ID]; waiting {
+		m.prRoundDrop(false)
+		m.prSendSay("round not sent: "+name+" already has a message waiting; the comments stay as drafts", true)
+		return nil
+	}
+	r.stage = prRoundSending
 	m.prSendSay("sending the review round to "+name+" when it is ready...", false)
 	return m.prAwaitSend(sess.ID, &prAwait{name: name, prompt: r.prompt, phase: prPhaseRest, left: prSendTicks, key: r.key, done: func(sent bool) { m.prRoundDone(sent, name) }})
 }

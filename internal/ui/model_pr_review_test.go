@@ -8,6 +8,7 @@ import (
 	osexec "os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -91,6 +92,7 @@ type prWorktreeRig struct {
 	infoHead       string
 	fetchErr       error
 	fetches, infos int
+	repos, remotes []string
 }
 
 func prGitRun(t *testing.T, dir string, args ...string) string {
@@ -147,15 +149,17 @@ func prWorktreeSetup(t *testing.T) *prWorktreeRig {
 	old := prReviewDeps
 	prReviewDeps = func(string) prdiff.Deps {
 		return prdiff.Deps{
-			Info: func(_ context.Context, _, _ string, number int) (prdiff.Info, error) {
+			Info: func(_ context.Context, _, repo string, number int) (prdiff.Info, error) {
 				r.mu.Lock()
 				defer r.mu.Unlock()
 				r.infos++
+				r.repos = append(r.repos, repo)
 				return prdiff.Info{BaseBranch: "main", HeadSHA: r.infoHead}, nil
 			},
-			Fetch: func(_ context.Context, root, _ string, number int, _ string) (prdiff.Refs, error) {
+			Fetch: func(_ context.Context, root, remote string, number int, _ string) (prdiff.Refs, error) {
 				r.mu.Lock()
 				r.fetches++
+				r.remotes = append(r.remotes, remote)
 				err := r.fetchErr
 				r.mu.Unlock()
 				if err != nil {
@@ -256,7 +260,7 @@ func TestLinkedSessionNotAtHeadOpensTheDiffThroughAWorktree(t *testing.T) {
 	if msg.err != nil {
 		t.Fatalf("the review failed: %v", msg.err)
 	}
-	want := prStoredReview{base: "refs/am-pr/101/base", scope: "branch"}
+	want := prStoredReview{base: r.base, scope: "branch"}
 	if got := r.stored(t); got != want {
 		t.Fatalf("stored %+v, want %+v", got, want)
 	}
@@ -291,7 +295,12 @@ func TestLinkedSessionAtHeadUsesTheSessionTreeAsToday(t *testing.T) {
 	prWireReview(t, m, f)
 	config := t.TempDir()
 	m.services.configDir = config
-	recording := &prexec.Fake{Handler: func(string, []string) ([]byte, error) { return nil, errors.New("no git expected") }}
+	recording := &prexec.Fake{Handler: func(_ string, args []string) ([]byte, error) {
+		if slices.Contains(args, "--get-regexp") {
+			return []byte("remote.origin.url https://github.com/acme/web.git\n"), nil
+		}
+		return nil, errors.New("no other git expected")
+	}}
 	wired := prReviewDeps
 	prReviewDeps = func(dir string) prdiff.Deps { d := wired(dir); d.Git = recording; return d }
 	t.Cleanup(func() { prReviewDeps = wired })
@@ -300,8 +309,8 @@ func TestLinkedSessionAtHeadUsesTheSessionTreeAsToday(t *testing.T) {
 	if msg.err != nil || msg.worktree != "" {
 		t.Fatalf("review err %v, worktree %q", msg.err, msg.worktree)
 	}
-	if len(recording.Calls) != 0 || prDirEntries(t, filepath.Join(config, "pr", "worktrees")) != nil {
-		t.Fatalf("the at-head path ran %v or made %v", recording.Calls, prDirEntries(t, filepath.Join(config, "pr", "worktrees")))
+	if len(recording.Calls) != 1 || !slices.Contains(recording.Calls[0].Args, "--get-regexp") || prDirEntries(t, filepath.Join(config, "pr", "worktrees")) != nil {
+		t.Fatalf("the at-head path ran %v beyond the remote lookup or made %v", recording.Calls, prDirEntries(t, filepath.Join(config, "pr", "worktrees")))
 	}
 	if f.box.sessionID != prLinkedID || !reflect.DeepEqual(f.calls(), []int{101}) {
 		t.Fatalf("mailbox session %q, reviewed %v", f.box.sessionID, f.calls())
@@ -318,7 +327,7 @@ func TestStoreIsWrittenBeforeTheDiffOpens(t *testing.T) {
 	if r.m.base != baseList || r.m.review.Active() {
 		t.Fatal("the diff opened before its answer arrived")
 	}
-	if got := r.stored(t); got.base != "refs/am-pr/101/base" || got.scope != "branch" {
+	if got := r.stored(t); got.base != r.base || got.scope != "branch" {
 		t.Fatalf("stored %+v before the diff opens", got)
 	}
 	_, cmd := r.m.handleMsg(msg)
@@ -415,7 +424,7 @@ func TestNoStoreWriteOnUpdatePath(t *testing.T) {
 		t.Fatalf("the update path ran git %v", r.git.calls)
 	}
 	msg := r.diffMsg(t, cmd)
-	if got := r.stored(t); got.base != "refs/am-pr/101/base" {
+	if got := r.stored(t); got.base != r.base {
 		t.Fatalf("the command stored %+v", got)
 	}
 	if err := r.st.SetReviewScope(prLinkedID, ""); err != nil {
@@ -483,7 +492,7 @@ func TestLinkedSessionOutsideARepoUsesTheConfiguredClone(t *testing.T) {
 	r.git.allow(prLinkedSession(t, r.m).Cwd)
 	r.m.workspace.pr.cfg.Repos[0].Path = r.repo
 	msg := r.diffMsg(t, r.prepare(t))
-	if msg.err != nil || msg.worktree != r.key() || r.stored(t).base != "refs/am-pr/101/base" {
+	if msg.err != nil || msg.worktree != r.key() || r.stored(t).base != r.base {
 		t.Fatalf("err %v, stored %+v", msg.err, r.stored(t))
 	}
 }

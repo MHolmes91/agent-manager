@@ -5,6 +5,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/store"
+	uiquicksend "github.com/YoanWai/agent-manager/internal/ui/quick/send"
 )
 
 // prAddOwned adds a worktree of repo at path and claims it as the prepare
@@ -63,4 +66,60 @@ func TestEnteringThePRViewKeepsAnEditedWorktreeAndSaysSo(t *testing.T) {
 	if got := r.m.errBar.text; !strings.HasPrefix(got, "clearing the PR worktrees: left "+leaked+": ") || strings.Contains(got, "\n") {
 		t.Fatalf("notice %q", got)
 	}
+}
+
+func TestASendFromAnotherCheckoutIsRefusedRolledBackAndNeverSpawns(t *testing.T) {
+	r := prSendSetup(t)
+	r.comment(t, "rename this")
+	r.runLane(t)
+	begin := r.m.review.BeginSend()
+	if begin.Requests.Send == nil {
+		t.Fatalf("BeginSend sent nothing: %q", begin.Error)
+	}
+	req := *begin.Requests.Send
+	sibling := filepath.Join(filepath.Dir(r.worktree()), "sibling-checkout")
+	if err := os.MkdirAll(sibling, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r.m.workspace.pr.review.path = sibling
+
+	cmd, ok := r.m.prReviewSend(req)
+	if !ok || cmd != nil {
+		t.Fatalf("handled %t, cmd %v", ok, cmd != nil)
+	}
+	want := "this review is on another checkout: press esc, then ctrl+r to reopen the PR's own worktree, then send"
+	if r.m.errBar.text != want || !r.m.errBar.warned() {
+		t.Fatalf("notice %q (warned %t), want %q", r.m.errBar.text, r.m.errBar.warned(), want)
+	}
+	pr := &r.m.workspace.pr
+	if pr.round.pending() || r.m.form() != nil || prHasEffect[uiquicksend.SendRequest](r.m) {
+		t.Fatalf("a round, a form or a send was started: %+v", pr.round)
+	}
+	r.runLane(t)
+	r.wantDrafts(t, "rename this")
+	if got := r.m.review.SavedState(); len(got.Comments) != 1 || got.Comments[0].Round != 0 {
+		t.Fatalf("the review's own drafts are %+v", got.Comments)
+	}
+}
+
+func TestAdoptingARoundNeverReplacesAMessageAlreadyWaiting(t *testing.T) {
+	r := prSendSetup(t)
+	r.diverted(t)
+	pr := &r.m.workspace.pr
+	waiting := &prAwait{name: "pr-web-101", prompt: "an accepted revive-and-send", phase: prPhaseRevive, left: prSendTicks, key: pr.round.key}
+	pr.awaitingSend = map[string]*prAwait{"adopted-id": waiting}
+
+	cmd := r.m.prRoundAdopt(store.Session{ID: "adopted-id", Name: "pr-web-101"})
+	if cmd != nil || pr.awaitingSend["adopted-id"] != waiting || waiting.prompt != "an accepted revive-and-send" || waiting.done != nil {
+		t.Fatalf("the waiting message was replaced: cmd %v, %+v", cmd != nil, pr.awaitingSend["adopted-id"])
+	}
+	want := "round not sent: pr-web-101 already has a message waiting; the comments stay as drafts"
+	if r.m.errBar.text != want || !r.m.errBar.warned() {
+		t.Fatalf("notice %q (warned %t), want %q", r.m.errBar.text, r.m.errBar.warned(), want)
+	}
+	if pr.round.pending() || prHasEffect[uiquicksend.SendRequest](r.m) {
+		t.Fatalf("the round was not dropped: %+v", pr.round)
+	}
+	r.runLane(t)
+	r.wantDrafts(t, "rename this")
 }

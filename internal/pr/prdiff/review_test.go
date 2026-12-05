@@ -328,3 +328,22 @@ func TestPhase1DiffCommandUnchanged(t *testing.T) {
 		t.Fatalf("message = %q", msg)
 	}
 }
+
+func TestReviewForReportsTheRootAndTheBaseCommitItPointedAt(t *testing.T) {
+	root, commit := newRepo(t)
+	first := commit("a")
+	head := commit("b")
+	f := newReviewFixture(t, head)
+	f.deps.Fetch = func(_ context.Context, repoRoot, _ string, number int, _ string) (Refs, error) {
+		gitIn(t, repoRoot, "update-ref", "refs/am-pr/12/head", head)
+		gitIn(t, repoRoot, "update-ref", "refs/am-pr/12/base", first)
+		return Refs{Head: "refs/am-pr/12/head", Base: "refs/am-pr/12/base"}, nil
+	}
+	var got ReviewResult
+	if _, err := ReviewFor(context.Background(), f.deps, "s1", root, 12, "", ReviewOptions{Result: &got}); err != nil {
+		t.Fatal(err)
+	}
+	if want := (ReviewResult{Root: gitIn(t, root, "rev-parse", "--show-toplevel"), BaseSHA: first}); got != want {
+		t.Fatalf("result = %+v, want %+v", got, want)
+	}
+}

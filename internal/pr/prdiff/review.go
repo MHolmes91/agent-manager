@@ -29,7 +29,14 @@ type ReviewOptions struct {
 	// Repo is the PR's "owner/name". Empty fetches from origin and lets gh
 	// pick the repository, as phase 1 did.
 	Repo string
+	// Result, when set, receives what the review was pointed at, so a
+	// caller can open it without waiting for the mailbox to be applied.
+	Result *ReviewResult
 }
+
+// ReviewResult is the repository root a review was pointed at and the
+// commit its diff is taken from.
+type ReviewResult struct{ Root, BaseSHA string }
 
 // Review points the session's review screen at PR number, diffing from last
 // when it is still an ancestor of the PR head. Nothing is written to the
@@ -70,6 +77,14 @@ func ReviewFor(ctx context.Context, d Deps, sessionID, cwd string, number int, l
 	base, err := Choose(ctx, root, refs.Base, "HEAD", last)
 	if err != nil {
 		return "", err
+	}
+
+	if o.Result != nil {
+		baseSHA, err := revParse(ctx, root, base.Ref)
+		if err != nil {
+			return "", err
+		}
+		*o.Result = ReviewResult{Root: root, BaseSHA: baseSHA}
 	}
 
 	var lines []string

@@ -12,12 +12,48 @@ import (
 	"github.com/YoanWai/agent-manager/internal/pr/domain"
 	"github.com/YoanWai/agent-manager/internal/pr/link"
 	"github.com/YoanWai/agent-manager/internal/pr/list"
+	"github.com/YoanWai/agent-manager/internal/pr/prconfig"
 	"github.com/YoanWai/agent-manager/internal/pr/prdiff"
 	"github.com/YoanWai/agent-manager/internal/sessioncmd"
 	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/store"
+	uireviewsource "github.com/YoanWai/agent-manager/internal/ui/review/source"
 	tea "github.com/charmbracelet/bubbletea"
 )
+
+// prIdentity is what a prepare was started for: the row, the session its
+// link resolved to, that session's launch and the configured clone. The
+// cursor is no part of it, so it is the same wherever the user has moved.
+type prIdentity struct {
+	row, repo, session, clone string
+	launch                    int64
+}
+
+func (m *Model) prIdentityOf(p domain.PR) prIdentity {
+	pr := &m.workspace.pr
+	who := prIdentity{row: list.RowKey(p), repo: p.Repo, session: pr.resolved[list.RowKey(p)].SessionID}
+	if sess, ok := m.sessionByID(who.session); ok {
+		who.launch = sess.LaunchTime().UnixNano()
+	}
+	who.clone = prCloneOf(pr.cfg, p.Repo)
+	return who
+}
+
+func prCloneOf(cfg prconfig.Config, repo string) string {
+	clone, _ := cfg.RepoByName(repo)
+	return clone.Path
+}
+
+// prIdentityChanged is whether the row was relinked or its session
+// relaunched, or the configured clone changed, since who was taken.
+func (m *Model) prIdentityChanged(who prIdentity) bool {
+	pr := &m.workspace.pr
+	now := prIdentity{row: who.row, repo: who.repo, session: pr.resolved[who.row].SessionID, clone: prCloneOf(pr.cfg, who.repo)}
+	if sess, ok := m.sessionByID(now.session); ok {
+		now.launch = sess.LaunchTime().UnixNano()
+	}
+	return now != who
+}
 
 type prHeadsMsg struct {
 	gen   uint64
@@ -38,7 +74,12 @@ type prDiffMsg struct {
 	// worktree is the throwaway PR worktree the review opens on, empty when
 	// it opens on the session's own checkout.
 	worktree string
-	err      error
+	// who is the row, link, launch and clone the prepare started from.
+	who prIdentity
+	// root is the resolved root of the session's own checkout the review
+	// was pointed at, empty on the worktree route.
+	root string
+	err  error
 }
 
 var (
@@ -274,29 +315,51 @@ func (m *Model) prStartReview(sess store.Session, s prRowState) tea.Cmd {
 	m.reportDone("preparing the diff for " + list.OneLine(p.Repo) + "#" + strconv.Itoa(p.Number))
 	deps, gen, id, cwd, number, timeout := prReviewDeps(m.services.configDir), pr.gen, sess.ID, m.sessionDir(sess), p.Number, prReviewTimeout
 	worktree, seq := m.prWorktreeJob(p, sess)
-	dir := prWorktreesDir(m.services.configDir)
+	who := m.prIdentityOf(p)
+	dir, st, repo := prWorktreesDir(m.services.configDir), m.services.store, p.Repo
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
-		notice, err := prReviewFenced(ctx, deps, dir, seq, id, cwd, number)
+		notice, root, err := prReviewFenced(ctx, deps, st, dir, seq, id, cwd, repo, number)
 		if notAt := (*prdiff.NotAtHeadError)(nil); errors.As(err, &notAt) {
 			return worktree(ctx)
 		}
-		return prDiffMsg{gen: gen, seq: seq, sessionID: id, number: number, notice: notice, err: err}
+		return prDiffMsg{gen: gen, seq: seq, sessionID: id, number: number, notice: notice, root: root, who: who, err: err}
 	}
 }
 
-// prReviewFenced is prdiff.Review under the worktree ledger: its fetch writes
-// refs in the session's repository and its mailbox lines are writes too, so
-// a request a newer one overtook must not start them. The lock is let go
-// before the caller's worktree fallback, which takes it again.
-func prReviewFenced(ctx context.Context, deps prdiff.Deps, dir string, seq uint64, id, cwd string, number int) (string, error) {
+// prReviewFenced is prdiff.ReviewFor under the worktree ledger: its fetch
+// writes refs in the session's repository and its mailbox lines are writes
+// too, so a request a newer one overtook must not start them. The lock is
+// let go before the caller's worktree fallback, which takes it again. The
+// mailbox is applied only on a later poll, so the scope and base commit are
+// stored here too, and the review opens on the answered root without
+// racing it.
+func prReviewFenced(ctx context.Context, deps prdiff.Deps, st *store.Store, dir string, seq uint64, id, cwd, repo string, number int) (string, string, error) {
 	prWorktreeLedger.Lock()
 	defer prWorktreeLedger.Unlock()
 	if !prWorktreeLedger.current(dir, seq) {
-		return "", errPRSuperseded
+		return "", "", errPRSuperseded
 	}
-	return prdiff.Review(ctx, deps, id, cwd, number, "")
+	var res prdiff.ReviewResult
+	notice, err := prdiff.ReviewFor(ctx, deps, id, cwd, number, "", prdiff.ReviewOptions{Repo: repo, Result: &res})
+	if err != nil {
+		return "", "", err
+	}
+	if !prWorktreeLedger.current(dir, seq) {
+		return notice, "", nil
+	}
+	root := uireviewsource.Canonical(res.Root)
+	if st == nil {
+		return "", "", errors.New("the session store is not open")
+	}
+	if err := st.SetReviewBase(id, root, res.BaseSHA); err != nil {
+		return "", "", fmt.Errorf("review-base: %w", err)
+	}
+	if err := st.SetReviewScope(id, "branch"); err != nil {
+		return "", "", fmt.Errorf("review-scope: %w", err)
+	}
+	return notice, root, nil
 }
 
 // prDiffArrived refuses a result under a card, since openDiff would close
@@ -310,7 +373,7 @@ func (m *Model) prDiffArrived(msg prDiffMsg) tea.Cmd {
 		pr.reviewing = 0
 	}
 	switch {
-	case m.effects.Quitting, errors.Is(msg.err, errPRSuperseded), m.prOvertaken(msg.seq):
+	case m.effects.Quitting, errors.Is(msg.err, errPRSuperseded), m.prOvertaken(msg.seq), m.prIdentityChanged(msg.who):
 		return nil
 	case msg.err != nil:
 		m.reportErr(list.OneLine(prFirstLine(msg.err.Error())))
@@ -332,6 +395,8 @@ func (m *Model) prDiffArrived(msg prDiffMsg) tea.Cmd {
 	pr.list.SetStatus("")
 	if msg.worktree != "" {
 		m.prPickWorktree(sess.ID, msg.worktree)
+	} else if msg.root != "" {
+		m.prPickWorktree(sess.ID, msg.root)
 	}
 	cmd := m.openDiff()
 	if m.base == baseReview {

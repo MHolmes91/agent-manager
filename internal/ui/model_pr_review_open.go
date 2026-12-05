@@ -36,6 +36,7 @@ type prSessionless struct {
 type prSessionlessMsg struct {
 	gen, seq uint64
 	target   prSessionless
+	who      prIdentity
 	err      error
 }
 
@@ -151,11 +152,11 @@ func (m *Model) prOpenSessionlessReview(s prRowState) tea.Cmd {
 		seq: prWorktreeLedger.request(prWorktreesDir(m.services.configDir)),
 	}
 	target := prSessionless{id: id, key: list.RowKey(p), repo: p.Repo, n: p.Number}
-	gen, timeout := pr.gen, prReviewTimeout
+	gen, timeout, who := pr.gen, prReviewTimeout, m.prIdentityOf(p)
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
-		msg := prSessionlessMsg{gen: gen, seq: w.seq, target: target}
+		msg := prSessionlessMsg{gen: gen, seq: w.seq, target: target, who: who}
 		msg.target.path, msg.target.epoch, msg.err = w.run(ctx)
 		return msg
 	}
@@ -171,7 +172,7 @@ func (m *Model) prSessionlessArrived(msg prSessionlessMsg) tea.Cmd {
 		pr.reviewing = 0
 	}
 	t := msg.target
-	if errors.Is(msg.err, errPRSuperseded) || m.prOvertaken(msg.seq) {
+	if errors.Is(msg.err, errPRSuperseded) || m.prOvertaken(msg.seq) || (!m.effects.Quitting && m.prIdentityChanged(msg.who)) {
 		if t.path != "" {
 			pr.reviewDone = append(pr.reviewDone, t)
 		}

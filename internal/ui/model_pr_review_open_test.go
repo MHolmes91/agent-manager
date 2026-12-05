@@ -150,7 +150,7 @@ func TestCtrlROnARowWithNoSessionOpensTheDiffFromTheClone(t *testing.T) {
 	if msg.target.id != prSyntheticID || msg.target.path != r.wtKey() || msg.target.n != 101 || msg.target.repo != "acme/web" {
 		t.Fatalf("target %+v", msg.target)
 	}
-	want := prStoredReview{repo: r.wtKey(), base: "refs/am-pr/101/base", scope: "branch"}
+	want := prStoredReview{repo: r.wtKey(), base: r.base, scope: "branch"}
 	if got := r.storedFor(t, prSyntheticID); got != want {
 		t.Fatalf("stored %+v, want %+v", got, want)
 	}
@@ -263,7 +263,7 @@ func TestSyntheticTargetLoadsPreferencesAndTheDiff(t *testing.T) {
 	for _, f := range snap.Set.Files {
 		files = append(files, f.File.Path)
 	}
-	if !reflect.DeepEqual(files, []string{"main.go"}) || snap.Set.BaseOverride != "refs/am-pr/101/base" {
+	if !reflect.DeepEqual(files, []string{"main.go"}) || snap.Set.BaseOverride != r.base {
 		t.Fatalf("files %v, base %q", files, snap.Set.BaseOverride)
 	}
 	if !strings.Contains(ansi.Strip(preparedView(r.m)), "review · acme/web#101") {
@@ -387,7 +387,7 @@ func TestTwoReposWithTheSameNumberHaveDifferentTargetIds(t *testing.T) {
 	r := prSessionlessSetup(t)
 	for _, write := range []func() error{
 		func() error { return r.st.SetReviewRepo(api, r.wtKey()) },
-		func() error { return r.st.SetReviewBase(api, r.wtKey(), "refs/am-pr/101/base") },
+		func() error { return r.st.SetReviewBase(api, r.wtKey(), r.base) },
 		func() error { return r.st.SetReviewScope(api, "branch") },
 		func() error {
 			return r.st.SetReviewState(api, r.wtKey(), store.ReviewState{Reviewed: map[string]uint64{"main.go": 1}})
@@ -401,7 +401,7 @@ func TestTwoReposWithTheSameNumberHaveDifferentTargetIds(t *testing.T) {
 	if msg := r.closeAndClear(t); msg.err != nil {
 		t.Fatal(msg.err)
 	}
-	want := prStoredReview{repo: r.wtKey(), base: "refs/am-pr/101/base", scope: "branch"}
+	want := prStoredReview{repo: r.wtKey(), base: r.base, scope: "branch"}
 	if got := r.storedFor(t, api); got != want || len(r.state(t, api).Reviewed) != 1 {
 		t.Fatalf("closing acme/web#101 touched acme/api#101: %+v", got)
 	}
@@ -504,7 +504,7 @@ func TestAClearQueuedBeforeAReopenLeavesTheNewWorktree(t *testing.T) {
 	if prDirEntries(t, r.dir()) == nil {
 		t.Fatal("the old clear swept the reopened worktree")
 	}
-	want := prStoredReview{repo: r.wtKey(), base: "refs/am-pr/101/base", scope: "branch"}
+	want := prStoredReview{repo: r.wtKey(), base: r.base, scope: "branch"}
 	if got := r.storedFor(t, prSyntheticID); got != want {
 		t.Fatalf("the old clear deleted the reopened rows: %+v", got)
 	}
