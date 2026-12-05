@@ -268,6 +268,9 @@ func TestRepoAddAcceptsAPathTheWriterWouldStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	sep := string(filepath.Separator)
+	if err := os.Mkdir(filepath.Join(e.home, "clone"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	out, err := runAdd(t, noGH(t), "acme/web", "--no-check", "--path", root+sep+"missing"+sep+".."+sep+"clone")
 	if err != nil || !strings.HasPrefix(out, "added acme/web ("+clone+")\n") {
 		t.Fatalf("out = %q err = %v", out, err)
@@ -658,5 +661,49 @@ func TestHelpListsThePRRepoVerbs(t *testing.T) {
 		if !strings.Contains(help, "agent-manager "+line+"\n") {
 			t.Errorf("help lacks %q", line)
 		}
+	}
+}
+
+func TestHostileGhAndConfigTextIsBoundedPerField(t *testing.T) {
+	e := isolateRepos(t)
+	huge := strings.Repeat("x", 100000)
+	_, err := runAdd(t, &prexec.Fake{Script: []prexec.Result{{Err: prexec.Failure(huge + "\nnext")}}}, "acme/web")
+	if err == nil || len(err.Error()) > 700 || !strings.Contains(err.Error(), "cannot check acme/web with gh: ") || !strings.Contains(err.Error(), "--no-check") {
+		t.Fatalf("gh stderr: err = %.200v (%d bytes)", err, len(err.Error()))
+	}
+	e.writePrr(t, "[repos.\""+huge+"/y\"]\n[repos.\"acme/api\"]\npath = \"/x/api\"\n")
+	out, err := runList(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("lines = %d", len(lines))
+	}
+	for _, line := range lines {
+		if len(line) > 400 || !strings.Contains(line, "prr") {
+			t.Errorf("line of %d bytes: %.120q", len(line), line)
+		}
+	}
+	if !strings.HasSuffix(lines[0], "/x/api") && !strings.HasSuffix(lines[1], "/x/api") {
+		t.Fatalf("the valid path was cut: %q", out)
+	}
+	if strings.Index(lines[0], "prr") > 400 {
+		t.Fatal("the name column widened the table")
+	}
+}
+
+func TestAMaximumLengthValidNameIsNeverCut(t *testing.T) {
+	isolateRepos(t)
+	name := strings.Repeat("o", 39) + "/" + strings.Repeat("r", 100)
+	out, err := runAdd(t, noGH(t), name, "--no-check")
+	if err != nil || !strings.HasPrefix(out, "added "+name+" (") {
+		t.Fatalf("add: %q %v", out, err)
+	}
+	if _, err := runAdd(t, noGH(t), name, "--no-check"); err == nil || err.Error() != name+" is already added" {
+		t.Fatalf("duplicate: %v", err)
+	}
+	if out, err := runRemove(t, name); err != nil || out != "removed "+name+"\n" {
+		t.Fatalf("remove: %q %v", out, err)
 	}
 }

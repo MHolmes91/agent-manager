@@ -854,15 +854,15 @@ func TestAnUnreadableExistingPrrFileRefusesTheWrite(t *testing.T) {
 	}
 }
 
-func TestValidRepoName(t *testing.T) {
+func TestCheckRepoName(t *testing.T) {
 	for _, name := range []string{"acme/web", "a/b", "A_b.c-d/e.f_g-h", strings.Repeat("a", 39) + "/" + strings.Repeat("b", 100)} {
-		if err := ValidRepoName(name); err != nil {
+		if err := CheckRepoName(name); err != nil {
 			t.Errorf("%q: %v", name, err)
 		}
 	}
 	for _, name := range []string{"", "acme", "-x/y", "x/-y", "a/b/c", "a/..", "../b", "./b", "a b/c", "a/b\n", "a/b\x00", "a/\x1b[0m", "/b", "a/",
 		strings.Repeat("a", 40) + "/b", "a/" + strings.Repeat("b", 101), strings.Repeat("a", 100000) + "/b"} {
-		err := ValidRepoName(name)
+		err := CheckRepoName(name)
 		if err == nil {
 			t.Errorf("%q accepted", name)
 			continue
@@ -908,4 +908,53 @@ func TestCanonicalRepoPath(t *testing.T) {
 			t.Errorf("unsafe error text for %.40q", bad)
 		}
 	}
+}
+
+func TestCanonicalRepoPathChecksTheExpandedTextBeforeCleaningIt(t *testing.T) {
+	isolate(t)
+	sep := string(filepath.Separator)
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "clone"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Run("control character in the home directory", func(t *testing.T) {
+		home := filepath.Join(root, "bad\n")
+		if err := os.Mkdir(home, 0o755); err != nil {
+			t.Skipf("filesystem refuses the fixture: %v", err)
+		}
+		t.Setenv("HOME", home)
+		t.Setenv("USERPROFILE", home)
+		got, err := CanonicalRepoPath("~" + sep + ".." + sep + "clone")
+		if err == nil || got != "" {
+			t.Fatalf("accepted as %q", got)
+		}
+		if strings.ContainsAny(err.Error(), "\n\x00\x1b") {
+			t.Fatalf("unsafe error text %q", err.Error())
+		}
+		if _, err := AppendRepo("acme/web", "~"+sep+".."+sep+"clone"); err == nil {
+			t.Fatal("AppendRepo stored the cancelled path")
+		}
+		if _, err := os.Stat(ReposPath()); err == nil {
+			t.Fatal("something was written")
+		}
+	})
+	t.Run("expanded text over the limit", func(t *testing.T) {
+		home := root
+		for i := 0; i < 3; i++ {
+			home = filepath.Join(home, strings.Repeat(string(rune('a'+i)), 90))
+		}
+		if err := os.MkdirAll(filepath.Join(home, "clone"), 0o755); err != nil {
+			t.Skipf("long directory unavailable: %v", err)
+		}
+		t.Setenv("HOME", home)
+		t.Setenv("USERPROFILE", home)
+		const k = 19
+		raw := "~" + sep + strings.Repeat(strings.Repeat("d", 200)+sep, k) + strings.Repeat(".."+sep, k) + "clone"
+		if len(raw) > 4096 || len(home)+len(raw) <= 4096 {
+			t.Fatalf("fixture sizes: raw %d, home %d", len(raw), len(home))
+		}
+		if got, err := CanonicalRepoPath(raw); err == nil || got != "" {
+			t.Fatalf("accepted as %q", got)
+		}
+	})
 }

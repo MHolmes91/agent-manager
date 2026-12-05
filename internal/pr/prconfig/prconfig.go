@@ -178,8 +178,12 @@ func nonEmpty(m map[string]string) map[string]string {
 	return m
 }
 
+func tilde(p string) bool {
+	return p == "~" || strings.HasPrefix(p, "~/") || strings.HasPrefix(p, "~"+string(filepath.Separator))
+}
+
 func expandHome(p string) (string, error) {
-	if p != "~" && !strings.HasPrefix(p, "~/") && !strings.HasPrefix(p, "~"+string(filepath.Separator)) {
+	if !tilde(p) {
 		return p, nil
 	}
 	home, err := os.UserHomeDir()

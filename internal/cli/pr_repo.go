@@ -28,6 +28,7 @@ const (
 
 	prRepoGHTimeout  = 30 * time.Second
 	prRepoInputLimit = 100
+	prRepoGHLimit    = 300
 )
 
 var prRepoRunner prexec.Runner = prexec.OS{}
@@ -70,12 +71,20 @@ func prRepoCommand() command {
 	}
 }
 
-func prRepoInput(s string) string {
+func prRepoBound(s string, limit int) string {
 	s = list.OneLine(s)
-	if utf8.RuneCountInString(s) > prRepoInputLimit {
-		s = string([]rune(s)[:prRepoInputLimit]) + "..."
+	if utf8.RuneCountInString(s) > limit {
+		s = string([]rune(s)[:limit]) + "..."
 	}
 	return s
+}
+
+// prRepoInput leaves a valid name whole and bounds only text that failed validation.
+func prRepoInput(s string) string {
+	if prconfig.CheckRepoName(s) == nil {
+		return s
+	}
+	return prRepoBound(s, prRepoInputLimit)
 }
 
 func prRepoErrorf(format string, args ...any) error {
@@ -127,10 +136,11 @@ func runPRRepoAdd(out io.Writer, runner prexec.Runner, args []string) error {
 		return usageError(usagePRRepoAdd)
 	}
 	name := operands[0]
-	if err := prconfig.ValidRepoName(name); err != nil {
+	if err := prconfig.CheckRepoName(name); err != nil {
 		return prRepoErrorf("%v", err)
 	}
-	if _, err := prconfig.CanonicalRepoPath(*path); err != nil {
+	stored, err := prconfig.CanonicalRepoPath(*path)
+	if err != nil {
 		return prRepoErrorf("%v", err)
 	}
 	cfg, err := prRepoLoad()
@@ -147,11 +157,7 @@ func runPRRepoAdd(out io.Writer, runner prexec.Runner, args []string) error {
 		}
 		name = canonical
 	}
-	stored, err := prconfig.CanonicalRepoPath(*path)
-	if err != nil {
-		return prRepoErrorf("%v", err)
-	}
-	if _, err := prconfig.AppendRepo(name, *path); err != nil {
+	if _, err := prconfig.AppendRepo(name, stored); err != nil {
 		if errors.Is(err, prconfig.ErrDuplicate) {
 			return prRepoErrorf("%s is already added", prRepoInput(name))
 		}
@@ -179,7 +185,7 @@ func prRepoCheck(runner prexec.Runner, name string) (string, error) {
 		NameWithOwner string `json:"nameWithOwner"`
 		IsArchived    *bool  `json:"isArchived"`
 	}
-	if err := json.Unmarshal(data, &view); err != nil || view.IsArchived == nil || prconfig.ValidRepoName(view.NameWithOwner) != nil {
+	if err := json.Unmarshal(data, &view); err != nil || view.IsArchived == nil || prconfig.CheckRepoName(view.NameWithOwner) != nil {
 		return "", prRepoErrorf("cannot check %s with gh: incomplete answer (--no-check skips the check)", name)
 	}
 	if !strings.EqualFold(view.NameWithOwner, name) {
@@ -199,7 +205,7 @@ func prRepoGHCause(err error) string {
 	}
 	for _, line := range strings.Split(failure.Stderr, "\n") {
 		if line = strings.TrimSpace(list.OneLine(line)); line != "" {
-			return line
+			return prRepoBound(line, prRepoGHLimit)
 		}
 	}
 	if errors.Is(failure.Err, osexec.ErrNotFound) {
@@ -227,7 +233,7 @@ func runPRRepoList(out io.Writer, args []string) error {
 		if path == "" {
 			path = "-"
 		}
-		fmt.Fprintf(table, "%s\t%s\t%s\n", list.OneLine(repo.Name), list.OneLine(repo.Source), path)
+		fmt.Fprintf(table, "%s\t%s\t%s\n", prRepoInput(repo.Name), list.OneLine(repo.Source), path)
 	}
 	return table.Flush()
 }
@@ -243,7 +249,7 @@ func runPRRepoRemove(out io.Writer, args []string) error {
 	if repo, ok := cfg.RepoByName(name); ok && repo.Source == prconfig.SourcePrr {
 		return prRepoErrorf("%s comes from %s: edit that file", prRepoInput(name), prconfig.DefaultPath())
 	}
-	if prconfig.ValidRepoName(name) == nil {
+	if prconfig.CheckRepoName(name) == nil {
 		err = prconfig.RemoveRepo(name)
 	} else {
 		err = prconfig.ErrNotFound

@@ -41,7 +41,9 @@ func ReposPath() string {
 	return filepath.Join(dir, "pr", reposLabel)
 }
 
-func ValidRepoName(name string) error {
+// CheckRepoName returns nil when name is a usable owner/name: the same rule
+// AppendRepo applies, so a caller can refuse a name before any other work.
+func CheckRepoName(name string) error {
 	if len(name) > maxNameLen {
 		return errors.New("repo name: too long")
 	}
@@ -80,7 +82,7 @@ func loadOurs() ([]Repo, error) {
 	}
 	var out []Repo
 	for _, name := range sortedKeys(repos) {
-		if err := ValidRepoName(name); err != nil {
+		if err := CheckRepoName(name); err != nil {
 			return nil, oursError(err)
 		}
 		fr, err := decodeRepo(name, repos[name].(map[string]any))
@@ -202,7 +204,7 @@ func oursError(err error) error {
 }
 
 func appendRepoTo(file, name, path string) (string, error) {
-	if err := ValidRepoName(name); err != nil {
+	if err := CheckRepoName(name); err != nil {
 		return "", err
 	}
 	stored, err := CanonicalRepoPath(path)
@@ -252,9 +254,10 @@ func removeRepoFrom(file, name string) error {
 	return writeDoc(file, doc)
 }
 
-// CanonicalRepoPath is the directory AppendRepo stores for path: expanded,
-// cleaned, absolute and existing. Controls and length are checked on the raw
-// and the expanded string so a bad component cancelled by ".." cannot hide.
+// CanonicalRepoPath returns exactly the directory AppendRepo stores for path:
+// "" for an empty path (a repo with no clone), otherwise the absolute, cleaned,
+// existing directory. The text is checked for controls, UTF-8 and length raw,
+// then expanded and still uncleaned, so ".." cannot cancel a bad component.
 func CanonicalRepoPath(path string) (string, error) {
 	if path == "" {
 		return "", nil
@@ -262,9 +265,13 @@ func CanonicalRepoPath(path string) (string, error) {
 	if err := checkPathText(path, path); err != nil {
 		return "", err
 	}
-	expanded, err := expandHome(path)
-	if err != nil {
-		return "", err
+	expanded := path
+	if tilde(path) {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", fmt.Errorf("expand %q: %w", path, err)
+		}
+		expanded = home + path[1:]
 	}
 	if err := checkPathText(path, expanded); err != nil {
 		return "", err
