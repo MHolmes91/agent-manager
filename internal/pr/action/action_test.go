@@ -206,6 +206,20 @@ func TestCheckoutSentenceAdded(t *testing.T) {
 	}
 }
 
+func TestStartPromptIsTheURLLineAndTheCheckoutSentence(t *testing.T) {
+	pr := testPR()
+	pr.URL = "https://github.com/acme/web/pull/42\x1b[31m"
+	if got, want := StartPrompt(pr), "https://github.com/acme/web/pull/42[31m\n"+wantCheckout; got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestCleanStripsControlAndFormatCharacters(t *testing.T) {
+	if got, want := Clean("a\x1b[0m\x07b\u200bc\u2028d\te\n"), "a[0mbcde"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
 func TestCheckoutSentenceNotDuplicated(t *testing.T) {
 	pr := testPR()
 	it := classify.Item{PR: pr, State: classify.NewDirect}

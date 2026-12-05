@@ -163,6 +163,13 @@ func RenderBody(template string, pr domain.PR) string {
 	).Replace(template)
 }
 
+// StartPrompt is the short prompt of a session started for a PR that has none: the PR's URL and the
+// checkout sentence, with no template of the row's own.
+func StartPrompt(pr domain.PR) string { return Render(withCheckout("{url}"), pr) }
+
+// Clean drops the control and format characters of text that reaches a session as a prompt.
+func Clean(s string) string { return clean(s) }
+
 func clean(s string) string {
 	return strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == '\u2028' || r == '\u2029' {

@@ -73,37 +73,48 @@ func prComposerCuts(text string) (bool, int) {
 // be started, then the clone, and only then opens agent-manager's New
 // Session form prefilled, which is the confirmation.
 func (m *Model) prStartSession(s prRowState) tea.Cmd {
-	pr := &m.workspace.pr
+	if m.workspace.pr.round.pending() {
+		m.prSay(prRoundBusy)
+		return nil
+	}
 	item := s.Item
-	plan, prompt, err := m.prSpacePlan(item, s.View == list.Own, link.Resolution{})
+	plan, _, err := m.prSpacePlan(item, s.View == list.Own, link.Resolution{})
 	if err != nil {
 		m.prSay(prSpaceError(err))
 		return nil
 	}
-	repo, _ := pr.cfg.RepoByName(item.PR.Repo)
-	if repo.Path == "" {
-		m.prSay(prNoClone(item.PR.Repo))
-		return nil
+	cmd, why := m.prSpawnStart(item.PR, plan)
+	if why != "" {
+		m.prSay(why)
 	}
-	if cut, limit := prComposerCuts(prompt); cut {
-		m.prSay(fmt.Sprintf("prompt over %d characters: shorten the PR prompt in the prr config", limit))
-		return nil
+	return cmd
+}
+
+// prSpawnStart numbers a request to start a session for p from plan and
+// returns the clone check that answers it, or why it cannot start.
+func (m *Model) prSpawnStart(p domain.PR, plan action.Plan) (tea.Cmd, string) {
+	pr := &m.workspace.pr
+	repo, _ := pr.cfg.RepoByName(p.Repo)
+	if repo.Path == "" {
+		return nil, prNoClone(p.Repo)
 	}
 	spawnStep, ok := prSpawnStep(plan)
 	if !ok {
-		m.prSay(prNoSession)
-		return nil
+		return nil, prNoSession
+	}
+	if cut, limit := prComposerCuts(spawnStep.Prompt); cut {
+		return nil, fmt.Sprintf("prompt over %d characters: shorten the PR prompt in the prr config", limit)
 	}
 	pr.spawnSeq++
 	msg := prSpawnReadyMsg{
-		gen: pr.gen, seq: pr.spawnSeq, key: list.RowKey(item.PR), repo: item.PR.Repo,
+		gen: pr.gen, seq: pr.spawnSeq, key: list.RowKey(p), repo: p.Repo,
 		req: prSpawnRequest{name: spawnStep.Name, dir: repo.Path, group: spawnStep.Group, prompt: spawnStep.Prompt},
 	}
 	return func() tea.Msg {
 		info, err := os.Stat(msg.req.dir)
 		msg.cloneOK = err == nil && info.IsDir()
 		return msg
-	}
+	}, ""
 }
 
 func prSpawnStep(plan action.Plan) (action.Step, bool) {
@@ -193,7 +204,7 @@ func (m *Model) prSpawnTicked(msg prSpawnTickMsg) tea.Cmd {
 			return nil
 		}
 		w.closed = true
-		linked = m.prLinkStarted(w.key, m.workspace.sessions[i].ID)
+		linked = tea.Batch(m.prLinkStarted(w.key, m.workspace.sessions[i].ID), m.prRoundAdopt(m.workspace.sessions[i]))
 	}
 	w.scans++
 	scan := m.prHeadsCmd()

@@ -84,6 +84,9 @@ type prState struct {
 	// closed ones whose rows and worktree are still to clear.
 	review     prSessionless
 	reviewDone []prSessionless
+	// round is the review round sent from a diff with no session, until it
+	// is delivered or dropped.
+	round prRound
 
 	// inflight counts the work in flight that shows the clock, and reading
 	// every poller read in flight, quiet or not, so r can tell one runs.
@@ -181,6 +184,7 @@ func (m *Model) prEnter() tea.Cmd {
 	if m.workspace.pr.list == nil {
 		m.workspace.pr.list = list.New(m.prOptions(), m.prPalette())
 	}
+	m.prRoundDrop(false)
 	m.workspace.pr.on = true
 	m.workspace.pr.gen++
 	m.workspace.pr.ticking = false
@@ -199,6 +203,7 @@ func (m *Model) prLeave() {
 	}
 	m.prChecksDrop()
 	m.prAbandonSends("left the PR view")
+	m.prRoundDrop(false)
 	m.workspace.pr.on = false
 	m.workspace.pr.gen++
 	m.workspace.pr.ticking = false
@@ -287,6 +292,7 @@ func (m *Model) routePRMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 	m.prPickFollow()
 	m.prReviewFollow()
 	model, cmd, ok := m.prRoute(msg)
+	m.prRoundFollow()
 	if !ok {
 		return model, cmd, false
 	}
@@ -336,7 +342,9 @@ func (m *Model) prRoute(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 	case prReviewHeadsMsg:
 		return m, m.prReviewHeadsArrived(msg), true
 	case prSpawnReadyMsg:
-		return m, m.prSpawnReady(msg), true
+		cmd := m.prSpawnReady(msg)
+		m.prRoundOpened(msg)
+		return m, cmd, true
 	case prSpawnTickMsg:
 		return m, m.prSpawnTicked(msg), true
 	case prTickMsg:

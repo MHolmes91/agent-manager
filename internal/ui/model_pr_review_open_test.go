@@ -510,9 +510,12 @@ func TestAClearQueuedBeforeAReopenLeavesTheNewWorktree(t *testing.T) {
 	}
 }
 
-func TestSendToThePRTargetIsRefusedAndKeepsTheDrafts(t *testing.T) {
+// A send for the PR's target that reaches the lane after its review closed
+// is still refused by the worker, which finds no session.
+func TestALateSendToThePRTargetIsRefusedAndKeepsTheDrafts(t *testing.T) {
 	r := prSessionlessSetup(t)
 	r.opened(t)
+	r.m.workspace.pr.review.open = false
 	drafts := store.ReviewState{Comments: []store.ReviewComment{{ID: "c1", File: "main.go", Line: 3, Text: "a draft"}}}
 	if err := r.st.SetReviewState(prSyntheticID, r.wtKey(), drafts); err != nil {
 		t.Fatal(err)

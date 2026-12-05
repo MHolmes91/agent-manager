@@ -51,6 +51,9 @@ type prAwait struct {
 	key       string
 	jobID     uint64
 	priorSame bool
+	// done, when set, is told how the prompt ended, once: true when the
+	// session showed it, false when it was given up or abandoned.
+	done func(sent bool)
 }
 
 // prSendTickMsg carries the visit and the chain it belongs to, so a tick of
@@ -277,23 +280,20 @@ func (m *Model) prAdvanceSend(id string, e *prAwait) tea.Cmd {
 	pr := &m.workspace.pr
 	sess, ok := m.sessionByID(id)
 	if !ok {
-		delete(pr.awaitingSend, id)
-		m.prSendSay("not sent to "+e.name+": the session is gone", true)
+		m.prSendFail(id, e, "not sent to "+e.name+": the session is gone")
 		return nil
 	}
 	if e.left--; e.left < 0 {
-		delete(pr.awaitingSend, id)
 		if e.phase == prPhaseSent {
-			m.prSendSay("could not confirm that "+e.name+" got the prompt", true)
+			m.prSendFail(id, e, "could not confirm that "+e.name+" got the prompt")
 		} else {
-			m.prSendSay("gave up waiting for "+e.name+": the prompt was not sent", true)
+			m.prSendFail(id, e, "gave up waiting for "+e.name+": the prompt was not sent")
 		}
 		return nil
 	}
 	if e.phase != prPhaseSent {
 		if why := m.prLinkLost(e, id); why != "" {
-			delete(pr.awaitingSend, id)
-			m.prSendSay("not sent to "+e.name+": "+why, true)
+			m.prSendFail(id, e, "not sent to "+e.name+": "+why)
 			return nil
 		}
 	}
@@ -302,15 +302,16 @@ func (m *Model) prAdvanceSend(id string, e *prAwait) tea.Cmd {
 	case prPhaseSent:
 		switch {
 		case e.jobID == 0:
-			delete(pr.awaitingSend, id)
-			m.prSendSay("not sent to "+e.name, true)
+			m.prSendFail(id, e, "not sent to "+e.name)
 		case m.prOnLane(e.jobID):
 		case e.priorSame:
-			delete(pr.awaitingSend, id)
-			m.prSendSay("could not confirm that "+e.name+" got the prompt", true)
+			m.prSendFail(id, e, "could not confirm that "+e.name+" got the prompt")
 		case sess.LastPrompt == e.prompt:
 			delete(pr.awaitingSend, id)
 			m.prSendSay("sent to "+e.name, false)
+			if e.done != nil {
+				e.done(true)
+			}
 		}
 	case prPhaseRestore:
 		if pending || sess.Archived {
@@ -328,6 +329,17 @@ func (m *Model) prAdvanceSend(id string, e *prAwait) tea.Cmd {
 		}
 	}
 	return nil
+}
+
+// prSendFail gives a prompt up and says why. A review round that was given
+// up says its comments are still drafts.
+func (m *Model) prSendFail(id string, e *prAwait, text string) {
+	delete(m.workspace.pr.awaitingSend, id)
+	if e.done != nil {
+		text += "; the review comments stay as drafts"
+		e.done(false)
+	}
+	m.prSendSay(text, true)
 }
 
 // prLinkLost says why a prompt no longer belongs to the session it waits
@@ -373,11 +385,20 @@ func (m *Model) prAbandonSends(reason string) {
 		ids = append(ids, id)
 	}
 	slices.Sort(ids)
-	for _, id := range ids {
-		if e := pr.awaitingSend[id]; e.phase != prPhaseSent {
-			m.reportWarn(list.OneLine("not sent to " + e.name + ": " + reason))
-		}
-	}
+	waiting := pr.awaitingSend
 	pr.awaitingSend, pr.sending = nil, false
 	pr.sendChain++
+	for _, id := range ids {
+		e := waiting[id]
+		if e.phase != prPhaseSent {
+			text := "not sent to " + e.name + ": " + reason
+			if e.done != nil {
+				text += "; the review comments stay as drafts"
+			}
+			m.reportWarn(list.OneLine(text))
+		}
+		if e.done != nil {
+			e.done(false)
+		}
+	}
 }

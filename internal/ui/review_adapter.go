@@ -89,6 +89,9 @@ func (m *Model) reviewHandleCmd(req uireview.HandleCommentRequest) tea.Cmd {
 // and ack clear run in one ordered job behind every earlier Review
 // mutation.
 func (m *Model) reviewSendCmd(req uireview.SendRequest) tea.Cmd {
+	if cmd, ok := m.prReviewSend(req); ok {
+		return cmd
+	}
 	session, _ := m.diffSession()
 	m.enqueueEffect(uireviewsource.Change{Request: uireviewsource.Request{
 		Op:            uireviewsource.Send,
