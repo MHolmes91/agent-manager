@@ -124,6 +124,7 @@ func (m *Model) prHeadsArrived(msg prHeadsMsg) tea.Cmd {
 	}
 	pr.heads = msg.heads
 	m.prSetData()
+	m.prFollowSettle()
 	return m.prLinkCmd()
 }
 
@@ -136,6 +137,7 @@ func (m *Model) prSetData() {
 	}
 	pr.list.SetOptions(m.prOptions())
 	pr.list.SetData(list.Data{Others: pr.others, Own: pr.own, Sessions: m.prSessions(), Hidden: pr.hidden, Busy: pr.busy, Banner: banner})
+	m.prFollowApply()
 	m.prRefreshCards()
 }
 

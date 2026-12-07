@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/YoanWai/agent-manager/internal/keybind"
@@ -59,9 +60,20 @@ func (m *Model) prViewToggle(s legendSection) legendSection {
 		return s
 	}
 	at := slices.IndexFunc(s.Pairs, func(pair [2]string) bool { return pair[1] == "navigate" }) + 1
-	s.Pairs = slices.Insert(slices.Clone(s.Pairs), at, [2]string{glyph, "PRs"})
+	s.Pairs = slices.Insert(slices.Clone(s.Pairs), at, [2]string{glyph, m.prViewLabel()})
 	s.ActionPairs = slices.Insert(slices.Clone(s.ActionPairs), at, true)
 	return s
+}
+
+// prViewLabel is PR #n when the selected agent has a listed PR, the one P
+// puts the cursor on, and PRs otherwise.
+func (m *Model) prViewLabel() string {
+	if sess, ok := m.selected(); ok {
+		if _, number, ok := m.prFollowPick(sess.ID, sess.ParentID); ok {
+			return "PR #" + list.OneLine(strconv.Itoa(number))
+		}
+	}
+	return "PRs"
 }
 
 func (m *Model) prContentLines(width, height int) ([]contentLine, bool) {

@@ -122,6 +122,9 @@ type prState struct {
 	// reference is built again only when a binding or the table changes.
 	refKey string
 	refs   [][]legendSection
+	// follow is where the cursor goes once the rows have the PR of the agent
+	// that was selected when P opened the view.
+	follow prFollow
 }
 
 type prFetchMsg struct {
@@ -187,6 +190,7 @@ func (m *Model) prEnter() tea.Cmd {
 	m.prRoundDrop(false)
 	m.workspace.pr.on = true
 	m.workspace.pr.gen++
+	m.workspace.pr.follow = prFollow{}
 	m.workspace.pr.ticking = false
 	m.workspace.pr.stateWarn, m.workspace.pr.lateStateWarn = m.workspace.pr.lateStateWarn, ""
 	m.workspace.pr.savedFrame = m.layout.displayedRail
@@ -206,6 +210,7 @@ func (m *Model) prLeave() {
 	m.prRoundDrop(false)
 	m.workspace.pr.on = false
 	m.workspace.pr.gen++
+	m.workspace.pr.follow = prFollow{}
 	m.workspace.pr.ticking = false
 	m.prStatusReset()
 	m.layout.displayedRail = m.workspace.pr.savedFrame
@@ -234,10 +239,14 @@ func (m *Model) prKeyPress(msg tea.KeyMsg) (tea.Cmd, bool) {
 	action, _ := m.services.listKeys.ActionFor(name)
 	if !m.prActive() {
 		if action == keybind.PRView && m.prCanEnter() {
+			if sess, ok := m.selected(); ok {
+				return m.prEnterFor(sess), true
+			}
 			return m.prEnter(), true
 		}
 		return nil, false
 	}
+	m.workspace.pr.follow = prFollow{}
 	m.takeForeground()
 	l := m.workspace.pr.list
 	if l.Searching() {
@@ -424,6 +433,7 @@ func (m *Model) prFetched(msg prFetchMsg) tea.Cmd {
 		pr.banner = list.Banner{Err: prFirstLine(msg.err.Error()), Stale: len(pr.others)+len(pr.own) > 0}
 	} else {
 		pr.takeRead(msg.res)
+		pr.follow.fetched = true
 		pr.banner = list.Banner{Warnings: msg.res.Warnings}
 	}
 	m.prSetData()
@@ -445,6 +455,7 @@ func (m *Model) prMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd, bool) {
 	split := m.layout.split
 	l := m.workspace.pr.list
 	if tea.MouseEvent(msg).IsWheel() {
+		m.workspace.pr.follow = prFollow{}
 		if !split.ResizeMode && !split.Dragging && !m.swallowsFlick(prNow()) {
 			l.Wheel(presentation.WheelStep(msg))
 		}
@@ -461,6 +472,9 @@ func (m *Model) prMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd, bool) {
 	}
 	y0, y1 := m.bodyYRange()
 	inList := msg.Y >= y0 && msg.Y < y1 && (m.prefs.fullLayout || msg.X < m.dividerX())
+	if isLeftPress(msg) {
+		m.workspace.pr.follow = prFollow{}
+	}
 	if isLeftPress(msg) && inList && l.Click(msg.X-1, msg.Y-y0, prNow()).Intent == list.Open {
 		return m, m.prOpen(), true
 	}
