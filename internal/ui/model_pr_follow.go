@@ -8,6 +8,8 @@ import (
 
 	"github.com/YoanWai/agent-manager/internal/pr/link"
 	"github.com/YoanWai/agent-manager/internal/pr/list"
+	"github.com/YoanWai/agent-manager/internal/pr/prconfig"
+	"github.com/YoanWai/agent-manager/internal/pr/refresh"
 	"github.com/YoanWai/agent-manager/internal/store"
 	tea "github.com/charmbracelet/bubbletea"
 )
@@ -18,9 +20,13 @@ import (
 type prFollow struct {
 	id, parentID string
 	waiting      bool
-	// fetched is set once a read of this visit answered, so the heads answer
-	// that follows it can tell a PR that is not listed from one still loading.
-	fetched bool
+	// fetched is set once a read of this visit was accepted; read holds the
+	// repos that read covered, and settleSeq is the first heads request issued
+	// after it. Only a reply to that request or a later one can tell a PR that
+	// is not listed from one still loading.
+	fetched   bool
+	read      map[string]bool
+	settleSeq uint64
 }
 
 func (m *Model) prEnterFor(sess store.Session) tea.Cmd {
@@ -37,6 +43,10 @@ func (m *Model) prEnterFor(sess store.Session) tea.Cmd {
 func (m *Model) prFollowApply() {
 	pr := &m.workspace.pr
 	if !pr.follow.waiting || pr.list == nil {
+		return
+	}
+	if m.effects.Quitting {
+		pr.follow = prFollow{}
 		return
 	}
 	l := pr.list
@@ -80,51 +90,81 @@ func (m *Model) prFollowApply() {
 	}
 }
 
-// prFollowSettle runs after a heads answer. Once a read of the visit has
-// answered and the heads are in, a PR that is still not listed is not coming.
-func (m *Model) prFollowSettle() {
-	pr := &m.workspace.pr
-	f := pr.follow
-	if !f.waiting || !f.fetched {
+// followFetched records the accepted read: which repos it covered and the
+// heads request that will start after it.
+func (pr *prState) followFetched(res refresh.Result) {
+	if !pr.follow.waiting {
 		return
 	}
+	read := make(map[string]bool, len(res.Repos))
+	for repo := range res.Repos {
+		read[repo] = true
+	}
+	pr.follow.fetched, pr.follow.read, pr.follow.settleSeq = true, read, pr.headsSeq+1
+}
+
+// prFollowSettle runs after a heads answer. Once a read of the visit was
+// accepted, a reply to a heads request issued after it, with every repo the
+// agent's PR could be in read, shows that the PR is not listed. An older reply
+// updates the heads but never settles; a partial read leaves the follow armed.
+func (m *Model) prFollowSettle(seq uint64) {
+	pr := &m.workspace.pr
+	f := pr.follow
+	if !f.waiting || !f.fetched || seq < f.settleSeq {
+		return
+	}
+	if m.effects.Quitting {
+		pr.follow = prFollow{}
+		return
+	}
+	sess, ok := m.sessionByID(f.id)
+	if !ok {
+		pr.follow = prFollow{}
+		return
+	}
+	repos, expected := m.prFollowExpected(sess, f.parentID)
+	if !expected {
+		repos = nil
+		for _, r := range pr.cfg.Repos {
+			repos = append(repos, r.Name)
+		}
+	}
+	for _, repo := range repos {
+		if !f.read[repo] && slices.ContainsFunc(pr.cfg.Repos, func(r prconfig.Repo) bool { return r.Name == repo }) {
+			return
+		}
+	}
 	pr.follow = prFollow{}
-	if sess, ok := m.sessionByID(f.id); ok && m.prFollowExpectsPR(sess, f.parentID) {
+	if expected {
 		m.prSay("no open PR in the list for " + sess.Name)
 	}
 }
 
-// prFollowExpectsPR is whether the agent was made for a PR: it has an explicit
-// link, or it carries the name a session started for a configured repo's PR
-// does. A plain agent with no PR says nothing.
-func (m *Model) prFollowExpectsPR(sess store.Session, parentID string) bool {
+// prFollowExpected is whether the agent was made for a PR, and the repos that
+// PR could be in: the repo of each explicit link it holds, or it carries the
+// name a session started for a configured repo's PR does. A plain agent with
+// no PR says nothing.
+func (m *Model) prFollowExpected(sess store.Session, parentID string) (repos []string, ok bool) {
 	pr := &m.workspace.pr
 	names := []string{sess.Name}
-	if parent, ok := m.sessionByID(parentID); ok {
+	if parent, found := m.sessionByID(parentID); found {
 		names = append(names, parent.Name)
 	}
-	for _, id := range []string{sess.ID, parentID} {
-		if id != "" && slices.Contains(mapValues(pr.links), id) {
-			return true
+	for key, id := range pr.links {
+		if id != "" && (id == sess.ID || id == parentID) {
+			repo, _, _ := strings.Cut(key, "#")
+			repos, ok = append(repos, repo), true
 		}
 	}
 	for _, name := range names {
 		for _, repo := range pr.cfg.Repos {
 			base := repo.Name[strings.LastIndex(repo.Name, "/")+1:]
-			if n, ok := strings.CutPrefix(name, "pr-"+base+"-"); ok && isNumber(n) {
-				return true
+			if n, found := strings.CutPrefix(name, "pr-"+base+"-"); found && isNumber(n) {
+				repos, ok = append(repos, repo.Name), true
 			}
 		}
 	}
-	return false
-}
-
-func mapValues(m map[string]string) []string {
-	out := make([]string, 0, len(m))
-	for _, v := range m {
-		out = append(out, v)
-	}
-	return out
+	return repos, ok
 }
 
 func isNumber(s string) bool {

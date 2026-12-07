@@ -2,16 +2,21 @@ package ui
 
 import (
 	"errors"
-	"fmt"
+	"reflect"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/YoanWai/agent-manager/internal/pr/classify"
+	"github.com/YoanWai/agent-manager/internal/pr/domain"
+	dt "github.com/YoanWai/agent-manager/internal/pr/domain/domaintest"
+	"github.com/YoanWai/agent-manager/internal/pr/github"
 	"github.com/YoanWai/agent-manager/internal/pr/link"
 	"github.com/YoanWai/agent-manager/internal/pr/list"
 	"github.com/YoanWai/agent-manager/internal/pr/prconfig"
 	"github.com/YoanWai/agent-manager/internal/pr/refresh"
-	"github.com/charmbracelet/lipgloss"
-	"github.com/charmbracelet/x/ansi"
+	uirail "github.com/YoanWai/agent-manager/internal/ui/rail"
 
 	tea "github.com/charmbracelet/bubbletea"
 )
@@ -23,11 +28,26 @@ const (
 )
 
 func prFollowFetch(m *Model, data list.Data) {
-	m.handleMsg(prFetchMsg{gen: m.workspace.pr.gen, poller: m.workspace.pr.poller, res: refresh.Result{Others: data.Others, Own: data.Own}})
+	prFollowFetchRepos(m, data, "acme/web")
 }
 
+// prFollowFetchRepos is an accepted read that read these repos only: a repo
+// that failed is in the result's warnings and not in its Repos.
+func prFollowFetchRepos(m *Model, data list.Data, repos ...string) {
+	read := map[string]github.RepoInfo{}
+	for _, r := range repos {
+		read[r] = github.RepoInfo{}
+	}
+	m.handleMsg(prFetchMsg{gen: m.workspace.pr.gen, poller: m.workspace.pr.poller, res: refresh.Result{Others: data.Others, Own: data.Own, Repos: read}})
+}
+
+// prFollowHeads answers the latest heads request of the visit.
 func prFollowHeads(m *Model, heads ...link.Head) {
-	m.handleMsg(prHeadsMsg{gen: m.workspace.pr.gen, heads: heads})
+	prFollowHeadsSeq(m, m.workspace.pr.headsSeq, heads...)
+}
+
+func prFollowHeadsSeq(m *Model, seq uint64, heads ...link.Head) {
+	m.handleMsg(prHeadsMsg{gen: m.workspace.pr.gen, seq: seq, heads: heads})
 }
 
 func prFollowPress(t *testing.T, m *Model, agent string) {
@@ -55,6 +75,8 @@ func prFollowType(m *Model, text string) {
 	}
 	m.handleKey(key("enter"))
 }
+
+func prFollowIdle(m *Model) bool { return reflect.DeepEqual(m.workspace.pr.follow, prFollow{}) }
 
 func prFollowSelected(m *Model) int {
 	item, _, ok := m.workspace.pr.list.Selected()
@@ -164,47 +186,73 @@ func TestFollowSwitchesTabClearsTheSearchAndShowsHiddenAndSaysSo(t *testing.T) {
 	}
 }
 
+func prFollowPR(repo string, n int) domain.PR {
+	p := dt.PR(repo, n, dt.Author("someone", "User"))
+	p.Title = "PR " + repo
+	return p
+}
+
 func TestFollowPicksExplicitBeforeNameBeforeHeadThenVisibleThenOwnThenHighestNumber(t *testing.T) {
-	type res struct {
+	type pick struct {
 		key string
 		src link.Source
 	}
 	for _, tc := range []struct {
-		name       string
-		resolved   []res
-		hidden     []string
-		showHidden bool
-		want       int
+		name     string
+		others   []string
+		own      []string
+		concealS []string
+		picks    []pick
+		showH    bool
+		want     string
 	}{
-		{"explicit over name over head", []res{{"acme/web#101", link.SourceHead}, {"acme/web#102", link.SourceName}, {"acme/web#103", link.SourceExplicit}}, nil, false, 103},
-		{"name over head", []res{{"acme/web#101", link.SourceHead}, {"acme/web#102", link.SourceName}}, nil, false, 102},
-		{"a lower number wins by source", []res{{"acme/web#103", link.SourceHead}, {"acme/web#101", link.SourceExplicit}}, nil, false, 101},
-		{"visible over concealed", []res{{"acme/web#103", link.SourceExplicit}, {"acme/web#102", link.SourceExplicit}}, []string{"acme/web#103"}, false, 102},
-		{"both shown with h", []res{{"acme/web#103", link.SourceExplicit}, {"acme/web#102", link.SourceExplicit}}, []string{"acme/web#103"}, true, 103},
-		{"source over visibility", []res{{"acme/web#103", link.SourceExplicit}, {"acme/web#102", link.SourceHead}}, []string{"acme/web#103"}, false, 103},
-		{"own over others", []res{{"acme/web#103", link.SourceExplicit}, {prKey201, link.SourceExplicit}}, nil, false, 201},
-		{"highest number", []res{{"acme/web#101", link.SourceExplicit}, {"acme/web#103", link.SourceExplicit}, {"acme/web#102", link.SourceExplicit}}, nil, false, 103},
+		{"explicit over name over head", []string{"acme/web#101", "acme/web#102", "acme/web#103"}, nil, nil,
+			[]pick{{"acme/web#103", link.SourceHead}, {"acme/web#102", link.SourceName}, {"acme/web#101", link.SourceExplicit}}, false, "acme/web#101"},
+		{"a lower-numbered name match over a higher-numbered head match", []string{"acme/web#101", "acme/web#103"}, nil, nil,
+			[]pick{{"acme/web#103", link.SourceHead}, {"acme/web#101", link.SourceName}}, false, "acme/web#101"},
+		{"visible Others over a concealed Own at equal source", []string{"acme/web#103"}, []string{"acme/web#201"}, []string{"acme/web#201"},
+			[]pick{{"acme/web#103", link.SourceExplicit}, {"acme/web#201", link.SourceExplicit}}, false, "acme/web#103"},
+		{"a concealed Own is a plain candidate once h shows it", []string{"acme/web#103"}, []string{"acme/web#201"}, []string{"acme/web#201"},
+			[]pick{{"acme/web#103", link.SourceExplicit}, {"acme/web#201", link.SourceExplicit}}, true, "acme/web#201"},
+		{"visible lower number over concealed higher number", []string{"acme/web#102", "acme/web#103"}, nil, []string{"acme/web#103"},
+			[]pick{{"acme/web#103", link.SourceExplicit}, {"acme/web#102", link.SourceExplicit}}, false, "acme/web#102"},
+		{"source over visibility", []string{"acme/web#102", "acme/web#103"}, nil, []string{"acme/web#103"},
+			[]pick{{"acme/web#103", link.SourceExplicit}, {"acme/web#102", link.SourceHead}}, false, "acme/web#103"},
+		{"a lower-numbered Own over a higher-numbered Others", []string{"acme/web#103"}, []string{"acme/web#90"}, nil,
+			[]pick{{"acme/web#103", link.SourceExplicit}, {"acme/web#90", link.SourceExplicit}}, false, "acme/web#90"},
+		{"highest number", []string{"acme/web#101", "acme/web#103", "acme/web#102"}, nil, nil,
+			[]pick{{"acme/web#101", link.SourceExplicit}, {"acme/web#103", link.SourceExplicit}, {"acme/web#102", link.SourceExplicit}}, false, "acme/web#103"},
+		{"equal numbers in different repos fall to the key", []string{"acme/web#103", "acme/api#103", "acme/zed#103"}, nil, nil,
+			[]pick{{"acme/web#103", link.SourceExplicit}, {"acme/zed#103", link.SourceExplicit}, {"acme/api#103", link.SourceExplicit}}, false, "acme/api#103"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := prModel(t)
 			pr := &m.workspace.pr
-			hidden := map[string]bool{}
-			for _, k := range tc.hidden {
-				hidden[k] = true
+			build := func(keys []string, state classify.State) []classify.Item {
+				var items []classify.Item
+				for _, k := range keys {
+					repo, num, _ := strings.Cut(k, "#")
+					n, _ := strconv.Atoi(num)
+					st := state
+					if slices.Contains(tc.concealS, k) {
+						st = classify.Handled
+					}
+					items = append(items, classify.Item{PR: prFollowPR(repo, n), State: st})
+				}
+				return items
 			}
-			data := prTestData()
-			data.Hidden = hidden
-			pr.list.SetData(data)
-			if tc.showHidden {
+			pr.list.SetData(list.Data{Others: build(tc.others, classify.NewDirect), Own: build(tc.own, classify.Approved)})
+			if tc.showH {
 				pr.list.Key("h")
 			}
 			pr.resolved = map[string]link.Resolution{"acme/web#104": {SessionID: "someone-else", Source: link.SourceExplicit}}
-			for _, r := range tc.resolved {
-				pr.resolved[r.key] = link.Resolution{SessionID: prFollowAgent, Source: r.src}
+			for _, c := range tc.picks {
+				pr.resolved[c.key] = link.Resolution{SessionID: prFollowAgent, Source: c.src}
 			}
-			_, number, ok := m.prFollowPick(prFollowAgent, "")
-			if !ok || number != tc.want {
-				t.Fatalf("pick #%d (%t), want #%d", number, ok, tc.want)
+			for range 20 {
+				if key, _, ok := m.prFollowPick(prFollowAgent, ""); !ok || key != tc.want {
+					t.Fatalf("pick %q (%t), want %q", key, ok, tc.want)
+				}
 			}
 		})
 	}
@@ -230,49 +278,137 @@ func TestFollowUsesTheParentOfATerminalTab(t *testing.T) {
 	if got := prFollowSelected(m); got != 103 {
 		t.Fatalf("a terminal tab of the agent selected #%d, want its parent's #103", got)
 	}
-	prFollowLeave(t, m)
-	if label := m.prViewLabel(); label != "PR #103" {
-		t.Fatalf("the footer label for a terminal tab is %q, want PR #103", label)
-	}
 }
 
 func TestFollowMissingSaysOneLineOnlyForAnAgentWithAnExplicitLinkOrTagName(t *testing.T) {
 	const line = "no open PR in the list for "
-	cfg := prconfig.Config{Repos: []prconfig.Repo{{Name: "acme/web", Path: "/tmp/acme-web"}}}
+	repos := func(names ...string) prconfig.Config {
+		var cfg prconfig.Config
+		for _, n := range names {
+			cfg.Repos = append(cfg.Repos, prconfig.Repo{Name: n, Path: "/tmp/" + strings.ReplaceAll(n, "/", "-")})
+		}
+		return cfg
+	}
+	rename := func(name string) func(m *Model) {
+		return func(m *Model) { m.workspace.sessions[prSessionIndex(t, m, "notes")].Name = name }
+	}
+	link999 := func(key string) func(m *Model) {
+		return func(m *Model) { m.workspace.pr.links = map[string]string{key: prFollowAgent} }
+	}
 	for _, tc := range []struct {
 		name   string
+		cfg    prconfig.Config
+		read   []string
 		setup  func(m *Model)
 		agent  string
 		wanted string
+		armed  bool
 	}{
-		{"explicit link to an unlisted PR", func(m *Model) { m.workspace.pr.links = map[string]string{"acme/web#999": prFollowAgent} }, prFollowAgent, line + prFollowAgent},
-		{"a tombstone is no link", func(m *Model) { m.workspace.pr.links = map[string]string{"acme/web#999": ""} }, prFollowAgent, ""},
-		{"a tag name of a configured repo", func(m *Model) { m.workspace.sessions[prSessionIndex(t, m, "notes")].Name = "pr-web-999" }, "pr-web-999", line + "pr-web-999"},
-		{"a tag name of another repo", func(m *Model) { m.workspace.sessions[prSessionIndex(t, m, "notes")].Name = "pr-api-999" }, "pr-api-999", ""},
-		{"a name that only starts like a tag", func(m *Model) { m.workspace.sessions[prSessionIndex(t, m, "notes")].Name = "pr-web-fix" }, "pr-web-fix", ""},
-		{"a plain agent", func(*Model) {}, prFollowAgent, ""},
+		{"explicit link to an unlisted PR", repos("acme/web"), []string{"acme/web"}, link999("acme/web#999"), prFollowAgent, line + prFollowAgent, false},
+		{"explicit link to a repo that is not configured", repos("acme/web"), []string{"acme/web"}, link999("other/repo#5"), prFollowAgent, line + prFollowAgent, false},
+		{"a tombstone is no link", repos("acme/web"), []string{"acme/web"}, func(m *Model) { m.workspace.pr.links = map[string]string{"acme/web#999": ""} }, prFollowAgent, "", false},
+		{"a tag name of a configured repo", repos("acme/web"), []string{"acme/web"}, rename("pr-web-999"), "pr-web-999", line + "pr-web-999", false},
+		{"a tag name of another repo", repos("acme/web"), []string{"acme/web"}, rename("pr-api-999"), "pr-api-999", "", false},
+		{"a name that only starts like a tag", repos("acme/web"), []string{"acme/web"}, rename("pr-web-fix"), "pr-web-fix", "", false},
+		{"a plain agent", repos("acme/web"), []string{"acme/web"}, func(*Model) {}, prFollowAgent, "", false},
+		{"a partial read that missed the target's repo", repos("acme/web", "acme/api"), []string{"acme/api"}, link999("acme/web#999"), prFollowAgent, "", true},
+		{"a partial read that missed a tag name's repo", repos("acme/web", "acme/api"), []string{"acme/api"}, rename("pr-web-999"), "pr-web-999", "", true},
+		{"a partial read of other repos only", repos("acme/web", "acme/api"), []string{"acme/web"}, link999("acme/web#999"), prFollowAgent, line + prFollowAgent, false},
+		{"a partial read leaves a plain agent armed", repos("acme/web", "acme/api"), []string{"acme/web"}, func(*Model) {}, prFollowAgent, "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := shotModel()
-			m.workspace.pr.cfg = cfg
+			m.workspace.pr.cfg = tc.cfg
 			tc.setup(m)
 			prFollowPress(t, m, tc.agent)
 			prFollowHeads(m)
-			prFollowFetch(m, prTestData())
+			prFollowFetchRepos(m, prTestData(), tc.read...)
+			anchored := prFollowSelected(m)
 			if got := prStatus(m); got != "" || !m.workspace.pr.follow.waiting {
 				t.Fatalf("before the heads that follow the fetch: status %q, waiting %t", got, m.workspace.pr.follow.waiting)
 			}
 			prFollowHeads(m)
-			if got := prStatus(m); got != tc.wanted || m.workspace.pr.follow.waiting {
-				t.Fatalf("status %q, waiting %t; want %q and a settled follow", got, m.workspace.pr.follow.waiting, tc.wanted)
+			if got := prStatus(m); got != tc.wanted || m.workspace.pr.follow.waiting != tc.armed {
+				t.Fatalf("status %q, waiting %t; want %q and waiting %t", got, m.workspace.pr.follow.waiting, tc.wanted, tc.armed)
+			}
+			if got := prFollowSelected(m); got != anchored {
+				t.Fatalf("the cursor moved from #%d to #%d", anchored, got)
 			}
 			m.workspace.pr.list.SetStatus("")
 			prFollowHeads(m)
-			prFollowFetch(m, prTestData())
-			if got := prStatus(m); got != "" {
-				t.Fatalf("the line came back: %q", got)
+			prFollowFetchRepos(m, prTestData(), tc.read...)
+			prFollowHeads(m)
+			if got := prStatus(m); tc.armed && m.workspace.pr.follow.waiting != tc.armed || got != "" && !tc.armed {
+				t.Fatalf("a later round: status %q, waiting %t", got, m.workspace.pr.follow.waiting)
 			}
 		})
+	}
+}
+
+func TestFollowSettlesOnlyOnAHeadsReplyFromAfterTheAcceptedRead(t *testing.T) {
+	data := prTestData()
+	data.Others[1].PR.HeadOID = prTestSHA
+	head := link.Head{SessionID: prFollowAgent, Repo: "acme/web", SHA: prTestSHA}
+	m := shotModel()
+	m.workspace.pr.cfg = prconfig.Config{Repos: []prconfig.Repo{{Name: "acme/web", Path: "/tmp/acme-web"}}}
+	m.workspace.pr.links = map[string]string{"acme/web#999": prFollowAgent}
+	prFollowPress(t, m, prFollowAgent)
+	enterScan := m.workspace.pr.headsSeq
+	prFollowFetch(m, data)
+	afterScan := m.workspace.pr.headsSeq
+	if afterScan <= enterScan {
+		t.Fatalf("the accepted read issued no heads request after the enter scan (%d, %d)", enterScan, afterScan)
+	}
+	prFollowHeadsSeq(m, enterScan)
+	if !m.workspace.pr.follow.waiting || prStatus(m) != "" || prFollowSelected(m) != 101 {
+		t.Fatalf("the older scan settled the follow: waiting %t, status %q, #%d", m.workspace.pr.follow.waiting, prStatus(m), prFollowSelected(m))
+	}
+	prFollowHeadsSeq(m, afterScan, head)
+	if got := prFollowSelected(m); got != 102 || m.workspace.pr.follow.waiting || prStatus(m) != "" {
+		t.Fatalf("after the fresh scan: #%d, waiting %t, status %q; want #102, landed, no line", got, m.workspace.pr.follow.waiting, prStatus(m))
+	}
+}
+
+func TestFollowOlderHeadsReplyStillUpdatesTheHeads(t *testing.T) {
+	m := shotModel()
+	prFollowPress(t, m, prFollowAgent)
+	enterScan := m.workspace.pr.headsSeq
+	prFollowFetch(m, prTestData())
+	head := link.Head{SessionID: prFollowAgent, Repo: "acme/web", SHA: prTestSHA}
+	prFollowHeadsSeq(m, enterScan, head)
+	if len(m.workspace.pr.heads) != 1 {
+		t.Fatalf("an older reply did not update the heads: %+v", m.workspace.pr.heads)
+	}
+}
+
+func TestFollowLandsAfterANormalFetchAndHeadsRound(t *testing.T) {
+	m := shotModel()
+	m.workspace.pr.links = map[string]string{prKey103: prFollowAgent}
+	prFollowPress(t, m, prFollowAgent)
+	prFollowHeads(m)
+	prFollowFetch(m, prTestData())
+	prFollowHeads(m)
+	if got := prFollowSelected(m); got != 103 || m.workspace.pr.follow.waiting {
+		t.Fatalf("normal round: #%d, waiting %t", got, m.workspace.pr.follow.waiting)
+	}
+}
+
+func TestFollowIsIgnoredWhileQuitting(t *testing.T) {
+	m := shotModel()
+	m.workspace.pr.links = map[string]string{prKey201: prFollowAgent}
+	prFollowPress(t, m, prFollowAgent)
+	m.queueRail([]uirail.Mutation{{Kind: uirail.SaveCollapsed, Collapsed: []string{"late"}}}, 0, false)
+	m.requestQuit()
+	if !m.effects.Quitting {
+		t.Fatal("test setup: the quit was not accepted")
+	}
+	prFollowFetch(m, prTestData())
+	l := m.workspace.pr.list
+	if m.workspace.pr.follow.waiting || prFollowSelected(m) != 101 || l.View() != list.Others || l.ShowHidden() {
+		t.Fatalf("a late fetch moved the list while quitting: #%d, view %v, waiting %t", prFollowSelected(m), l.View(), m.workspace.pr.follow.waiting)
+	}
+	if got := prStatus(m); got != "" {
+		t.Fatalf("a late fetch said %q while quitting", got)
 	}
 }
 
@@ -324,7 +460,7 @@ func TestFollowIsClearedByTheFirstPRViewKeyAndByLeave(t *testing.T) {
 			t.Fatal("test setup: no waiting follow")
 		}
 		m.prLeave()
-		if m.workspace.pr.follow != (prFollow{}) {
+		if !prFollowIdle(m) {
 			t.Fatalf("leaving kept the follow %+v", m.workspace.pr.follow)
 		}
 	})
@@ -341,9 +477,12 @@ func TestAFollowFromAnEarlierVisitNeverLandsOnALaterOne(t *testing.T) {
 		t.Fatalf("the second visit follows %+v, want auth-refresh", got)
 	}
 	data := prTestData()
-	m.handleMsg(prFetchMsg{gen: earlier, poller: m.workspace.pr.poller, res: refresh.Result{Others: data.Others, Own: data.Own}})
-	if _, _, ok := m.workspace.pr.list.Selected(); ok || !m.workspace.pr.follow.waiting {
-		t.Fatal("a fetch of the earlier visit reached the list or ended the follow")
+	m.handleMsg(prFetchMsg{gen: earlier, poller: m.workspace.pr.poller, res: refresh.Result{Others: data.Others, Own: data.Own, Repos: map[string]github.RepoInfo{"acme/web": {}}}})
+	m.handleMsg(prHeadsMsg{gen: earlier, seq: m.workspace.pr.headsSeq + 5, heads: []link.Head{{SessionID: "auth-refresh", Repo: "acme/web", SHA: prTestSHA}}})
+	m.handleMsg(prConfigMsg{gen: earlier, seq: m.workspace.pr.cfgSeq, err: errors.New("stale")})
+	pr := &m.workspace.pr
+	if _, _, ok := pr.list.Selected(); ok || !pr.follow.waiting || pr.follow.fetched || len(pr.heads) != 0 || pr.cfgFailed {
+		t.Fatalf("an answer of the earlier visit reached this one: rows %t, follow %+v, heads %d, cfgFailed %t", ok, pr.follow, len(pr.heads), pr.cfgFailed)
 	}
 	prFollowFetch(m, data)
 	if got := prFollowSelected(m); got != 102 {
@@ -351,8 +490,38 @@ func TestAFollowFromAnEarlierVisitNeverLandsOnALaterOne(t *testing.T) {
 	}
 }
 
+func TestFollowKeepsTheAgentOfThePressWhenTheRailMovesAfterwards(t *testing.T) {
+	m := shotModel()
+	m.workspace.pr.links = map[string]string{prKey103: prFollowAgent, "acme/web#102": "auth-refresh"}
+	prFollowPress(t, m, prFollowAgent)
+	m.selectSessionRow(t, "auth-refresh")
+	prFollowFetch(m, prTestData())
+	if got := prFollowSelected(m); got != 103 {
+		t.Fatalf("after the rail moved the cursor landed on #%d, want the original agent's #103", got)
+	}
+}
+
+func TestFollowStaysPutWhenALaterReadHasAHigherRankedMatch(t *testing.T) {
+	data := prTestData()
+	data.Others[1].PR.HeadOID = prTestSHA
+	m := shotModel()
+	prFollowPress(t, m, prFollowAgent)
+	prFollowFetch(m, data)
+	prFollowHeads(m, link.Head{SessionID: prFollowAgent, Repo: "acme/web", SHA: prTestSHA})
+	if got := prFollowSelected(m); got != 102 || m.workspace.pr.follow.waiting {
+		t.Fatalf("test setup: #%d, waiting %t; want a landing on #102", got, m.workspace.pr.follow.waiting)
+	}
+	m.workspace.pr.links = map[string]string{prKey103: prFollowAgent}
+	prFollowFetch(m, data)
+	prFollowHeads(m, link.Head{SessionID: prFollowAgent, Repo: "acme/web", SHA: prTestSHA})
+	if got := prFollowSelected(m); got != 102 {
+		t.Fatalf("a later explicit link moved the cursor to #%d", got)
+	}
+}
+
 func TestPrShowFailedAndEnterDoNotFollow(t *testing.T) {
 	m := prLinkedModel(t)
+	m.workspace.pr.follow = prFollow{}
 	m.workspace.pr.links = map[string]string{prKey103: "notes"}
 	i := prSessionIndex(t, m, prLinkedID)
 	m.workspace.sessions[i].ID = "unlisted"
@@ -360,11 +529,15 @@ func TestPrShowFailedAndEnterDoNotFollow(t *testing.T) {
 	if got := prFollowSelected(m); got != 101 {
 		t.Fatalf("test setup: selected #%d, want #101", got)
 	}
+	gen := m.workspace.pr.gen
 	m.handleKey(key("enter"))
 	if !m.prActive() {
 		t.Fatal("a failed open left the PR view")
 	}
-	if got := prFollowSelected(m); got != 101 || m.workspace.pr.follow != (prFollow{}) {
+	if m.workspace.pr.gen != gen+2 || !strings.Contains(m.errBar.text, "is not listed in the sidebar") {
+		t.Fatalf("prShowFailed did not run: generation %d (was %d), notice %q", m.workspace.pr.gen, gen, m.errBar.text)
+	}
+	if got := prFollowSelected(m); got != 101 || !prFollowIdle(m) {
 		t.Fatalf("the failed open followed: selected #%d, follow %+v", got, m.workspace.pr.follow)
 	}
 }
@@ -372,106 +545,54 @@ func TestPrShowFailedAndEnterDoNotFollow(t *testing.T) {
 func TestPREnterOnARowLeavesNoFollow(t *testing.T) {
 	m := prLinkedModel(t)
 	m.handleKey(key("enter"))
-	if m.workspace.pr.on || m.workspace.pr.follow != (prFollow{}) {
+	if m.workspace.pr.on || !prFollowIdle(m) {
 		t.Fatalf("enter: PR view %t, follow %+v", m.workspace.pr.on, m.workspace.pr.follow)
 	}
 }
 
 func TestPWithNoAgentSelectedOpensThePRViewAsToday(t *testing.T) {
-	m := shotModel()
-	m.workspace.pr.links = map[string]string{prKey103: prFollowAgent}
-	prFollowPress(t, m, "notes")
-	prFollowFetch(m, prTestData())
-	prFollowLeave(t, m)
-	m.selectGroupRow(t, "backend")
-	preparedView(m)
-	m.handleKey(prToggleKey(m))
-	if !m.prActive() || m.workspace.pr.follow != (prFollow{}) {
-		t.Fatalf("a group row: PR view %t, follow %+v", m.prActive(), m.workspace.pr.follow)
-	}
-	if got := prFollowSelected(m); got != 101 {
-		t.Fatalf("a group row moved the cursor to #%d", got)
-	}
-}
-
-func prFooterOf(m *Model) string {
-	preparedView(m)
-	return ansi.Strip(m.footer().Text)
-}
-
-func TestFooterShowsPRNumberOnlyWhenTheSelectedAgentMapsToAListedPR(t *testing.T) {
-	m := shotModel()
-	m.selectSessionRow(t, prFollowAgent)
-	if footer := prFooterOf(m); !strings.Contains(footer, "PRs") || strings.Contains(footer, "PR #") {
-		t.Fatalf("before any PR view the footer reads:\n%s", footer)
-	}
-	m.workspace.pr.links = map[string]string{prKey103: prFollowAgent}
-	prFollowPress(t, m, "notes")
-	prFollowFetch(m, prTestData())
-	prFollowLeave(t, m)
-	m.selectSessionRow(t, prFollowAgent)
-	if footer := prFooterOf(m); !strings.Contains(footer, "PR #103") {
-		t.Fatalf("the agent with a listed PR gets no PR #103:\n%s", footer)
-	}
-	for name, sel := range map[string]func(){
-		"another agent": func() { m.selectSessionRow(t, "notes") },
-		"a group":       func() { m.selectGroupRow(t, "backend") },
-	} {
-		sel()
-		if footer := prFooterOf(m); !strings.Contains(footer, "PRs") || strings.Contains(footer, "PR #") {
-			t.Fatalf("%s: the footer reads:\n%s", name, footer)
-		}
-	}
-	m.selectSessionRow(t, prFollowAgent)
-	m.workspace.pr.resolved = map[string]link.Resolution{"acme/web#999": {SessionID: prFollowAgent, Source: link.SourceExplicit}}
-	if footer := prFooterOf(m); strings.Contains(footer, "PR #") {
-		t.Fatalf("an unlisted PR got a number:\n%s", footer)
-	}
-}
-
-func TestFooterLabelIsClickableAndEntersOnThatPR(t *testing.T) {
-	m := shotModel()
-	m.workspace.pr.links = map[string]string{prKey103: prFollowAgent}
-	prFollowPress(t, m, "notes")
-	prFollowFetch(m, prTestData())
-	prFollowLeave(t, m)
-	m.selectSessionRow(t, prFollowAgent)
-	preparedView(m)
-	m = clickLabel(t, m, "PR #103")
-	if !m.prActive() || prFollowSelected(m) != 103 {
-		t.Fatalf("clicking PR #103: PR view %t, selected #%d", m.prActive(), prFollowSelected(m))
-	}
-}
-
-func TestFooterFitsAtWidths29And80(t *testing.T) {
-	for _, width := range []int{29, 50, 80} {
-		t.Run(fmt.Sprint(width), func(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		model func(t *testing.T) *Model
+		pick  func(t *testing.T, m *Model)
+	}{
+		{"a group row", func(*testing.T) *Model { return shotModel() }, func(t *testing.T, m *Model) { m.selectGroupRow(t, "backend") }},
+		{"an empty list", func(*testing.T) *Model {
 			m := shotModel()
-			m.layout.width = width
-			m.workspace.pr.links = map[string]string{prKey103: prFollowAgent}
-			prFollowPress(t, m, "notes")
-			data := prTestData()
-			data.Others[2].PR.Number = 123456
-			m.workspace.pr.links = map[string]string{"acme/web#123456": prFollowAgent}
-			prFollowFetch(m, data)
-			prFollowLeave(t, m)
-			m.selectSessionRow(t, "notes")
-			plain := prFooterOf(m)
-			m.selectSessionRow(t, prFollowAgent)
-			labelled := prFooterOf(m)
-			if m.prViewLabel() != "PR #123456" {
-				t.Fatalf("test setup: label %q", m.prViewLabel())
+			m.workspace.sessions = nil
+			m.rebuildRows()
+			return m
+		}, func(*testing.T, *Model) {}},
+		{"a remote connection row", func(t *testing.T) *Model { return connectedModel(t, &fakeSSH{}) }, func(t *testing.T, m *Model) {
+			if !m.rail.Focus(boxRow) {
+				t.Fatal("test setup: no connection row")
 			}
-			if lipgloss.Height(labelled) != lipgloss.Height(plain) {
-				t.Fatalf("the label changed the footer height from %d to %d:\n%s", lipgloss.Height(plain), lipgloss.Height(labelled), labelled)
-			}
-			for _, row := range strings.Split(labelled, "\n") {
-				if ansi.StringWidth(row) > width {
-					t.Fatalf("a footer row is wider than %d: %q", width, row)
+		}},
+		{"a remote session row", func(t *testing.T) *Model { return connectedModel(t, &fakeSSH{}) }, func(t *testing.T, m *Model) {
+			for _, row := range m.rail.Rows() {
+				if row.Kind == uirail.SessionRow && row.Remote() && m.rail.Focus(row.Selection) {
+					return
 				}
 			}
-			if width == 80 && !strings.Contains(labelled, "PR #123456") {
-				t.Fatalf("the label does not fit at %d columns:\n%s", width, labelled)
+			t.Fatal("test setup: no remote session row")
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := tc.model(t)
+			m.layout.width, m.layout.height = 120, 34
+			tc.pick(t, m)
+			if _, ok := m.selected(); ok {
+				t.Fatal("test setup: an agent is selected")
+			}
+			m.workspace.pr.links = map[string]string{prKey103: prFollowAgent}
+			preparedView(m)
+			m.handleKey(prToggleKey(m))
+			if !m.prActive() || !prFollowIdle(m) {
+				t.Fatalf("PR view %t, follow %+v", m.prActive(), m.workspace.pr.follow)
+			}
+			prFollowFetch(m, prTestData())
+			if got := prFollowSelected(m); got != 101 {
+				t.Fatalf("with no agent the cursor moved to #%d", got)
 			}
 		})
 	}

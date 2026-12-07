@@ -141,3 +141,21 @@ func TestSelectNeverChangesTheQueryOrShowHidden(t *testing.T) {
 		}
 	}
 }
+
+func TestSelectTakesASelectableOffTabCopyWhenTheCurrentTabsCopyIsNotSelectable(t *testing.T) {
+	d := fixture()
+	d.Others = append(d.Others, item(classify.Handled, pr(3900, "Handled here", "x")))
+	d.Own = append(d.Own, item(classify.ReplyHuman, pr(3900, "Visible there", "me")))
+	l := newList(d, Options{})
+	if l.View() != Others {
+		t.Fatal("test setup: not on the others tab")
+	}
+	if got := l.Select(keyOf(3900)); got != Selected || l.View() != Own {
+		t.Fatalf("Select = %v on view %v, want the selectable own copy", got, l.View())
+	}
+	press(l, "1")
+	press(l, "h")
+	if got := l.Select(keyOf(3900)); got != Selected || l.View() != Others {
+		t.Fatalf("with h on both copies are selectable: Select = %v on view %v, want the current tab", got, l.View())
+	}
+}

@@ -125,6 +125,8 @@ type prState struct {
 	// follow is where the cursor goes once the rows have the PR of the agent
 	// that was selected when P opened the view.
 	follow prFollow
+	// headsSeq counts the heads requests issued, across visits.
+	headsSeq uint64
 }
 
 type prFetchMsg struct {
@@ -433,7 +435,7 @@ func (m *Model) prFetched(msg prFetchMsg) tea.Cmd {
 		pr.banner = list.Banner{Err: prFirstLine(msg.err.Error()), Stale: len(pr.others)+len(pr.own) > 0}
 	} else {
 		pr.takeRead(msg.res)
-		pr.follow.fetched = true
+		pr.followFetched(msg.res)
 		pr.banner = list.Banner{Warnings: msg.res.Warnings}
 	}
 	m.prSetData()

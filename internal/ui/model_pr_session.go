@@ -61,7 +61,10 @@ func (m *Model) prIdentityChanged(who prIdentity) bool {
 }
 
 type prHeadsMsg struct {
-	gen   uint64
+	gen uint64
+	// seq numbers the request in prState.headsSeq: the enter's scan and the
+	// one a read starts are both of one generation, and the older may answer last.
+	seq   uint64
 	heads []link.Head
 }
 
@@ -103,7 +106,8 @@ func (m *Model) prHeadsCmd() tea.Cmd {
 			dirs = append(dirs, link.Dir{SessionID: sess.ID, Dir: m.sessionDir(sess)})
 		}
 	}
-	gen, read, timeout := m.workspace.pr.gen, prReadHeads, prHeadsTimeout
+	m.workspace.pr.headsSeq++
+	gen, seq, read, timeout := m.workspace.pr.gen, m.workspace.pr.headsSeq, prReadHeads, prHeadsTimeout
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
@@ -113,7 +117,7 @@ func (m *Model) prHeadsCmd() tea.Cmd {
 		if ctx.Err() != nil {
 			return nil
 		}
-		return prHeadsMsg{gen: gen, heads: heads}
+		return prHeadsMsg{gen: gen, seq: seq, heads: heads}
 	}
 }
 
@@ -124,7 +128,7 @@ func (m *Model) prHeadsArrived(msg prHeadsMsg) tea.Cmd {
 	}
 	pr.heads = msg.heads
 	m.prSetData()
-	m.prFollowSettle()
+	m.prFollowSettle(msg.seq)
 	return m.prLinkCmd()
 }
 
