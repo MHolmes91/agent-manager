@@ -44,10 +44,15 @@ func prCloneOf(cfg prconfig.Config, repo string) string {
 	return clone.Path
 }
 
-// prIdentityChanged is whether the row was relinked or its session
-// relaunched, or the configured clone changed, since who was taken.
+// prIdentityChanged is whether the row left the list, was relinked or its
+// session relaunched, or the configured clone changed, since who was taken.
+// A row that left reads as unlinked, which a session-less row also is, so
+// membership is asked by key.
 func (m *Model) prIdentityChanged(who prIdentity) bool {
 	pr := &m.workspace.pr
+	if !m.prHasRow(who.row) {
+		return true
+	}
 	now := prIdentity{row: who.row, repo: who.repo, session: pr.resolved[who.row].SessionID, clone: prCloneOf(pr.cfg, who.repo)}
 	if sess, ok := m.sessionByID(now.session); ok {
 		now.launch = sess.LaunchTime().UnixNano()

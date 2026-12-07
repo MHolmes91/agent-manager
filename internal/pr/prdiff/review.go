@@ -29,8 +29,10 @@ type ReviewOptions struct {
 	// Repo is the PR's "owner/name". Empty fetches from origin and lets gh
 	// pick the repository, as phase 1 did.
 	Repo string
-	// Result, when set, receives what the review was pointed at, so a
-	// caller can open it without waiting for the mailbox to be applied.
+	// Result, when set, receives what the review was pointed at and the
+	// mailbox is not written: the caller stores the repository, the base
+	// commit and the scope itself, so a ref that moves before the first
+	// load cannot replace the commit it stored.
 	Result *ReviewResult
 }
 
@@ -95,6 +97,10 @@ func ReviewFor(ctx context.Context, d Deps, sessionID, cwd string, number int, l
 		lines = append(lines, "force-pushed since your last review: showing the full PR diff")
 	default:
 		lines = append(lines, fmt.Sprintf("PR %d: showing the full PR diff", number))
+	}
+
+	if o.Result != nil {
+		return lines[0], nil
 	}
 
 	for _, step := range []struct {

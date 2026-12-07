@@ -22,6 +22,7 @@ import (
 	"github.com/YoanWai/agent-manager/internal/tmux"
 	focusruntime "github.com/YoanWai/agent-manager/internal/ui/focus/runtime"
 	"github.com/YoanWai/agent-manager/internal/ui/presentation"
+	uireviewsource "github.com/YoanWai/agent-manager/internal/ui/review/source"
 	uilifecycle "github.com/YoanWai/agent-manager/internal/ui/session/lifecycle"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
@@ -294,8 +295,11 @@ func TestPRReviewKeyRunsPrdiffReviewForTheMatchedSession(t *testing.T) {
 	if got := f.calls(); !reflect.DeepEqual(got, []int{101}) {
 		t.Fatalf("reviewed PRs %v, want [101]", got)
 	}
-	if f.box.sessionID != prLinkedID || f.box.cwd != dir || f.box.ref != "HEAD" {
-		t.Fatalf("mailbox got session %q cwd %q ref %q", f.box.sessionID, f.box.cwd, f.box.ref)
+	if f.box.sessionID != "" {
+		t.Fatalf("mailbox got session %q cwd %q ref %q, want nothing: the view stores the base itself", f.box.sessionID, f.box.cwd, f.box.ref)
+	}
+	if base, err := m.services.store.ReviewBase(prLinkedID, uireviewsource.Canonical(dir)); err != nil || base != prGitRun(t, dir, "rev-parse", "HEAD") {
+		t.Fatalf("the stored base is %q (%v), want the checkout's head", base, err)
 	}
 	m.handleMsg(msg)
 	if !m.workspace.pr.on || m.base != baseReview || m.review.SessionID() != prLinkedID {
@@ -357,7 +361,7 @@ func TestPRReviewResultForAnUnlistedSessionStaysInPRMode(t *testing.T) {
 	m.workspace.sessions[i].Name = "un\x1b]52;c;aGk=\x07listed\u009b"
 	before, beforeOK := m.rail.Selected()
 	gen := m.workspace.pr.gen
-	m.handleMsg(prDiffMsg{gen: m.workspace.pr.gen, sessionID: "unlisted", number: 101, notice: "PR 101: showing the full PR diff"})
+	m.handleMsg(prDiffMsg{gen: m.workspace.pr.gen, sessionID: "unlisted", number: 101, notice: "PR 101: showing the full PR diff", who: m.prIdentityOf(m.prAllPRs()[0])})
 	if m.base != baseList || m.review.Active() || !m.prActive() {
 		t.Fatalf("a review for an unlisted session: base %v, review %t, PR view %t", m.base, m.review.Active(), m.prActive())
 	}

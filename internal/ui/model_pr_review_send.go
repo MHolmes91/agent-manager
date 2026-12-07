@@ -48,14 +48,16 @@ func (r prRound) pending() bool { return r.stage != prRoundNone }
 
 // prReviewSend takes a send from the PR's own review, which has no session
 // to type into: the round waits for one the New Session form starts. A send
-// from any other review is left to the review's own worker.
+// from any other review is left to the review's own worker. The root is
+// compared as text with the canonical one the open command stored: this runs
+// on the update path, where no filesystem call belongs.
 func (m *Model) prReviewSend(req uireview.SendRequest) (tea.Cmd, bool) {
 	pr := &m.workspace.pr
 	if !pr.review.open || req.Target.ID != pr.review.id {
 		return nil, false
 	}
 	m.prRoundRollBack(req)
-	if uireviewsource.Canonical(filepath.Clean(req.RepoRoot)) != uireviewsource.Canonical(filepath.Clean(pr.review.path)) {
+	if filepath.Clean(req.RepoRoot) != filepath.Clean(pr.review.path) {
 		m.reportWarn(list.OneLine(prRoundElsewhere))
 		return nil, true
 	}

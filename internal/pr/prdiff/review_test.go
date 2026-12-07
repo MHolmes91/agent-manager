@@ -347,3 +347,26 @@ func TestReviewForReportsTheRootAndTheBaseCommitItPointedAt(t *testing.T) {
 		t.Fatalf("result = %+v, want %+v", got, want)
 	}
 }
+
+func TestReviewForWithAResultWritesNothingToTheMailbox(t *testing.T) {
+	root, commit := newRepo(t)
+	first := commit("a")
+	head := commit("b")
+	f := newReviewFixture(t, head)
+	f.deps.Fetch = func(_ context.Context, repoRoot, _ string, number int, _ string) (Refs, error) {
+		gitIn(t, repoRoot, "update-ref", "refs/am-pr/12/head", head)
+		gitIn(t, repoRoot, "update-ref", "refs/am-pr/12/base", first)
+		return Refs{Head: "refs/am-pr/12/head", Base: "refs/am-pr/12/base"}, nil
+	}
+	var got ReviewResult
+	msg, err := ReviewFor(context.Background(), f.deps, "s1", root, 12, "", ReviewOptions{Result: &got})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.mb.calls) != 0 {
+		t.Fatalf("mailbox calls = %q, want none: the caller stores the base itself", f.mb.calls)
+	}
+	if got.BaseSHA != first || !strings.HasPrefix(msg, "PR 12: showing the full PR diff") {
+		t.Fatalf("result %+v, message %q", got, msg)
+	}
+}

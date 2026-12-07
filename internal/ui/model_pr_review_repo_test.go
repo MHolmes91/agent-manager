@@ -46,6 +46,19 @@ func TestTheAtHeadReviewAsksForTheRowsRepoAndFetchesFromItsRemote(t *testing.T) 
 	}
 }
 
+func TestTheAtHeadReviewQueuesNoMailboxLineSoAMovedRefCannotChangeTheBase(t *testing.T) {
+	r := prAtHeadRig(t)
+	r.atHead(t)
+	root := uireviewsource.Canonical(r.repo)
+	if r.box.sessionID != "" || r.box.cwd != "" || r.box.ref != "" {
+		t.Fatalf("the review wrote to the mailbox: %+v", r.box)
+	}
+	prGitRun(t, r.repo, "update-ref", "refs/am-pr/101/base", prGitRun(t, r.repo, "rev-parse", "HEAD"))
+	if base, err := r.st.ReviewBase(prLinkedID, root); err != nil || base != r.base {
+		t.Fatalf("the stored base is %q (%v) after the cached ref moved, want %s", base, err, r.base)
+	}
+}
+
 func prSeedStale(t *testing.T, r *prWorktreeRig, key string) {
 	t.Helper()
 	for _, err := range []error{
@@ -180,4 +193,33 @@ func TestARowThatGotASessionDuringTheSessionlessPrepareDropsTheAnswer(t *testing
 	r.m.workspace.pr.links = map[string]string{"acme/web#101": prLinkedID}
 	r.m.prSetData()
 	prDroppedSessionless(t, r, msg)
+}
+
+func prDropRow(r *prWorktreeRig) {
+	pr := &r.m.workspace.pr
+	pr.own, pr.others = nil, nil
+	r.m.prSetData()
+}
+
+func TestARowThatLeftTheListDuringTheSessionlessPrepareDropsTheAnswerAndClearsTheTarget(t *testing.T) {
+	r := prSessionlessSetup(t)
+	msg := r.openSessionless(t)
+	if msg.err != nil {
+		t.Fatal(msg.err)
+	}
+	prDropRow(r)
+	if r.m.prHasRow("acme/web#101") {
+		t.Fatal("test setup: the row is still listed")
+	}
+	prDroppedSessionless(t, r, msg)
+}
+
+func TestARowThatLeftTheListDuringTheLinkedPrepareDropsTheAnswerQuietly(t *testing.T) {
+	r := prWorktreeSetup(t)
+	msg := r.diffMsg(t, r.prepare(t))
+	prDropRow(r)
+	if r.m.prHasRow("acme/web#101") {
+		t.Fatal("test setup: the row is still listed")
+	}
+	prQuietDrop(t, r.m, msg, r.m.errBar.text)
 }

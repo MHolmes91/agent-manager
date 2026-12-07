@@ -312,7 +312,7 @@ func TestLinkedSessionAtHeadUsesTheSessionTreeAsToday(t *testing.T) {
 	if len(recording.Calls) != 1 || !slices.Contains(recording.Calls[0].Args, "--get-regexp") || prDirEntries(t, filepath.Join(config, "pr", "worktrees")) != nil {
 		t.Fatalf("the at-head path ran %v beyond the remote lookup or made %v", recording.Calls, prDirEntries(t, filepath.Join(config, "pr", "worktrees")))
 	}
-	if f.box.sessionID != prLinkedID || !reflect.DeepEqual(f.calls(), []int{101}) {
+	if f.box.sessionID != "" || !reflect.DeepEqual(f.calls(), []int{101}) {
 		t.Fatalf("mailbox session %q, reviewed %v", f.box.sessionID, f.calls())
 	}
 	m.handleMsg(msg)
@@ -655,7 +655,7 @@ func TestPRWorktreePickDoesNotLeakAcrossTwoOpens(t *testing.T) {
 	r.m.closeDiff()
 	// A second answer delivered with no message between the close and it
 	// must still put back the session's own pick, not the first worktree.
-	r.m.prDiffArrived(prDiffMsg{gen: r.m.workspace.pr.gen, sessionID: prLinkedID, number: 101, worktree: "/elsewhere/acme-web-101", notice: "PR 101"})
+	r.m.prDiffArrived(prDiffMsg{gen: r.m.workspace.pr.gen, sessionID: prLinkedID, number: 101, worktree: "/elsewhere/acme-web-101", notice: "PR 101", who: r.m.prIdentityOf(r.m.prAllPRs()[0])})
 	if got, _ := r.pick(); got != "/elsewhere/acme-web-101" {
 		t.Fatalf("the third open picks %q", got)
 	}

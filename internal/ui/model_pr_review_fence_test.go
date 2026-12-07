@@ -282,8 +282,7 @@ func TestAStaleDirectReviewLeavesTheOpenReviewAlone(t *testing.T) {
 	if m.base != baseReview || m.review.SessionID() != prLinkedID {
 		t.Fatalf("the diff did not open: base %v", m.base)
 	}
-	calls, box, status := f.calls(), f.box.sessionID, m.errBar.text
-	f.box.sessionID = ""
+	calls, status := f.calls(), m.errBar.text
 
 	stale := old().(prDiffMsg)
 	if !errors.Is(stale.err, errPRSuperseded) {
@@ -292,8 +291,8 @@ func TestAStaleDirectReviewLeavesTheOpenReviewAlone(t *testing.T) {
 	if got := f.calls(); len(got) != len(calls) {
 		t.Fatalf("the old review asked gh and fetched: %v, was %v", got, calls)
 	}
-	if f.box.sessionID != "" || box == "" {
-		t.Fatalf("the old review wrote the mailbox for %q (the new one wrote for %q)", f.box.sessionID, box)
+	if f.box.sessionID != "" {
+		t.Fatalf("a review wrote the mailbox for %q", f.box.sessionID)
 	}
 	_, cmd := m.handleMsg(stale)
 	if cmd != nil || m.errBar.text != status || m.base != baseReview {

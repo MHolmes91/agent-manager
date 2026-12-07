@@ -3,6 +3,7 @@ package ui
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -101,6 +102,35 @@ func TestASendFromAnotherCheckoutIsRefusedRolledBackAndNeverSpawns(t *testing.T)
 	if got := r.m.review.SavedState(); len(got.Comments) != 1 || got.Comments[0].Round != 0 {
 		t.Fatalf("the review's own drafts are %+v", got.Comments)
 	}
+}
+
+func TestTheSendRootGuardComparesTextAndNeverResolvesAPath(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need privileges on Windows")
+	}
+	r := prSendSetup(t)
+	r.comment(t, "rename this")
+	r.runLane(t)
+	begin := r.m.review.BeginSend()
+	if begin.Requests.Send == nil {
+		t.Fatalf("BeginSend sent nothing: %q", begin.Error)
+	}
+	req := *begin.Requests.Send
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(req.RepoRoot, alias); err != nil {
+		t.Fatal(err)
+	}
+	req.RepoRoot = alias
+
+	cmd, ok := r.m.prReviewSend(req)
+	if !ok || cmd != nil || !strings.Contains(r.m.errBar.text, "this review is on another checkout") {
+		t.Fatalf("handled %t, cmd %v, notice %q: a symlinked spelling of the root must not be resolved", ok, cmd != nil, r.m.errBar.text)
+	}
+	if r.m.workspace.pr.round.pending() {
+		t.Fatal("a round started for a root that is not the stored one")
+	}
+	r.runLane(t)
+	r.wantDrafts(t, "rename this")
 }
 
 func TestAdoptingARoundNeverReplacesAMessageAlreadyWaiting(t *testing.T) {
