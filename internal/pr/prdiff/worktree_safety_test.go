@@ -126,25 +126,6 @@ func TestSweepSaysATreeMayBePartiallyRemovedWhenGitFailedWhileRemoving(t *testin
 	}
 }
 
-func TestSweepDoesNotSayPartiallyRemovedWhenGitRefusedBeforeStarting(t *testing.T) {
-	r := newPRRepo(t, "acme/widgets", 7)
-	dir := wtDir(t)
-	wt := filepath.Join(dir, "acme-widgets-7")
-	addOwned(t, r.clone, wt)
-	real := promptlessGit{}
-	fake := &prexec.Fake{Handler: func(name string, args []string) ([]byte, error) {
-		if args[len(args)-2] == "remove" {
-			return nil, prexec.Failure("fatal: refused")
-		}
-		return real.Run(context.Background(), name, args...)
-	}}
-
-	err := SweepWorktrees(context.Background(), Deps{Git: fake}, dir)
-	if err == nil || err.Error() != "left "+wt+": fatal: refused" {
-		t.Fatalf("err = %v", err)
-	}
-}
-
 func TestPrepareWorktreeKeepsACleanPreviousTreeWhenTheFetchFails(t *testing.T) {
 	r := newPRRepo(t, "acme/widgets", 7)
 	dir := wtDir(t)

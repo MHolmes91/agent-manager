@@ -69,8 +69,9 @@ type Prepared struct{ Path, HeadSHA, BaseRef, BaseSHA string }
 // Left is a worktree a sweep did not remove, and why.
 type Left struct{ Path, Reason string }
 
-// LeftError reports every tree a sweep left in place. Nothing in it was
-// deleted, so the user can inspect, commit or remove each by hand.
+// LeftError reports every tree a sweep left in place, each with its reason.
+// A tree we refused ourselves is untouched; one whose reason says it may be
+// partially removed is where git stopped, so inspect it before trusting it.
 type LeftError struct{ Trees []Left }
 
 func (e *LeftError) Error() string {
@@ -86,7 +87,9 @@ func (e *LeftError) Error() string {
 // a detached worktree of repoRoot at <dir>/<owner>-<name>-<n>. The path is
 // built from the validated repo and number only, and repoRoot's own checkout
 // is never touched. A tree of the same name that cannot be removed cleanly
-// stops the prepare before any ref is written.
+// stops the prepare before any ref is written. That tree is the one the sweep
+// skips: it is removed only at the add, so a failed sweep of its siblings
+// cannot lose it.
 func PrepareWorktree(ctx context.Context, d Deps, dir, repoRoot, repo string, n int) (Prepared, error) {
 	owner, name, err := splitRepo(repo)
 	if err != nil {
@@ -119,11 +122,8 @@ func PrepareWorktree(ctx context.Context, d Deps, dir, repoRoot, repo string, n 
 		return Prepared{}, err
 	}
 
-	if _, err := sweep(ctx, d, dir); err != nil {
+	if _, err := sweep(ctx, d, dir, path); err != nil {
 		return Prepared{}, fmt.Errorf("clear %s: %w", dir, err)
-	}
-	if err := clearSameName(ctx, d, repoRoot, path); err != nil {
-		return Prepared{}, err
 	}
 	if err := ctx.Err(); err != nil {
 		return Prepared{}, err
@@ -131,13 +131,17 @@ func PrepareWorktree(ctx context.Context, d Deps, dir, repoRoot, repo string, n 
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return Prepared{}, err
 	}
+	if err := clearSameName(ctx, d, repoRoot, path); err != nil {
+		return Prepared{}, err
+	}
 	if err := dropStaleRegistration(ctx, d, repoRoot, path); err != nil {
 		return Prepared{}, err
 	}
 	// A post-checkout hook (husky's, git-lfs's) would run the repository's
-	// own scripts in a tree we only read, so none runs.
+	// own scripts in a tree we only read, so none runs. The verified commit,
+	// not refs.Head, is what is added: that ref can move after the check.
 	if _, err := d.git().Run(ctx, "git", isolated([]string{"-C", repoRoot},
-		"worktree", "add", "--detach", path, refs.Head)...); err != nil {
+		"worktree", "add", "--detach", path, head)...); err != nil {
 		return Prepared{}, fmt.Errorf("add a worktree for PR %d: %w", n, err)
 	}
 	common, reg := registration(path)
@@ -208,7 +212,7 @@ func stillExists(repoRoot, path string) error {
 // provably ours is left alone without a word. dir must be an absolute, clean
 // .../pr/worktrees that, like its pr parent, is not a symlink.
 func SweepWorktrees(ctx context.Context, d Deps, dir string) error {
-	left, err := sweep(ctx, d, dir)
+	left, err := sweep(ctx, d, dir, "")
 	if err != nil {
 		return err
 	}
@@ -218,7 +222,7 @@ func SweepWorktrees(ctx context.Context, d Deps, dir string) error {
 	return nil
 }
 
-func sweep(ctx context.Context, d Deps, dir string) ([]Left, error) {
+func sweep(ctx context.Context, d Deps, dir, skip string) ([]Left, error) {
 	if err := checkWorktreeDir(dir); err != nil {
 		return nil, err
 	}
@@ -234,7 +238,11 @@ func sweep(ctx context.Context, d Deps, dir string) ([]Left, error) {
 		if !e.IsDir() || !worktreeName.MatchString(e.Name()) {
 			continue
 		}
-		l, err := removeOwned(ctx, d, filepath.Join(dir, e.Name()))
+		entry := filepath.Join(dir, e.Name())
+		if entry == skip {
+			continue
+		}
+		l, err := removeOwned(ctx, d, entry)
 		if err != nil {
 			return left, err
 		}
@@ -291,9 +299,10 @@ func notRemovable(ctx context.Context, d Deps, path, reg string) string {
 }
 
 // removeOwned removes path with git worktree remove, without force, when it
-// is ours and holds nothing of the user's. A refusal, for any reason, leaves
-// the tree and its registration as they were, with no deletion by other
-// means and no prune. A canceled context stops before git is asked.
+// is ours and holds nothing of the user's. A tree we refuse ourselves stays
+// as it was, with no deletion by other means and no prune, and a canceled
+// context stops before git is asked. Once git has started, a failure or a
+// cancellation may have left the tree partially removed, and says so.
 func removeOwned(ctx context.Context, d Deps, path string) (*Left, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -309,14 +318,10 @@ func removeOwned(ctx context.Context, d Deps, path string) (*Left, error) {
 		return &Left{Path: path, Reason: reason}, nil
 	}
 	if err := gitRemove(ctx, d, common, path); err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
+		if cerr := ctx.Err(); cerr != nil {
+			return nil, fmt.Errorf("%s may be partially removed: %w", path, cerr)
 		}
-		reason := firstLine(err)
-		if c, _ := registration(path); c == "" {
-			reason += " (the tree may be partially removed)"
-		}
-		return &Left{Path: path, Reason: reason}, nil
+		return &Left{Path: path, Reason: firstLine(err) + " (the tree may be partially removed)"}, nil
 	}
 	return nil, nil
 }
@@ -383,26 +388,30 @@ func dropStaleRegistration(ctx context.Context, d Deps, repoRoot, path string) e
 }
 
 // staleHolds is the check made immediately before a registration is deleted,
-// after the git call and the directory scan that found it: the context is
-// still live, the tree is still absent, and reg is still a real directory
-// (not a link someone swapped in) that is ours, unlocked, and names path.
+// after the git call and the directory scan that found it: reg is still a
+// real directory (not a link someone swapped in) that is ours, unlocked, and
+// names path. The context and the absence of the tree are checked last, after
+// the registration reads, so the window left is the delete call itself.
 func staleHolds(ctx context.Context, reg, path string, want map[string]bool) (bool, error) {
+	info, err := os.Lstat(reg)
+	if err != nil || !info.IsDir() || !isRegular(filepath.Join(reg, ownedMarker)) || pathExists(filepath.Join(reg, "locked")) {
+		return false, ctx.Err()
+	}
+	raw, err := readRegistrationFile(filepath.Join(reg, "gitdir"))
+	if err != nil {
+		return false, ctx.Err()
+	}
+	holds := want[absUnder(reg, strings.TrimSpace(string(raw)))]
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
 	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}
-	info, err := os.Lstat(reg)
-	if err != nil || !info.IsDir() || !isRegular(filepath.Join(reg, ownedMarker)) || pathExists(filepath.Join(reg, "locked")) {
-		return false, nil
-	}
-	raw, err := os.ReadFile(filepath.Join(reg, "gitdir"))
-	if err != nil {
-		return false, nil
-	}
-	return want[absUnder(reg, strings.TrimSpace(string(raw)))], nil
+	return holds, nil
 }
+
+var readRegistrationFile = os.ReadFile
 
 func pathExists(path string) bool {
 	_, err := os.Lstat(path)
