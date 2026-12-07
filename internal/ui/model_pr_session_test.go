@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/YoanWai/agent-manager/internal/git"
+	"github.com/YoanWai/agent-manager/internal/pr/domain"
 	"github.com/YoanWai/agent-manager/internal/pr/link"
 	"github.com/YoanWai/agent-manager/internal/pr/list"
 	"github.com/YoanWai/agent-manager/internal/pr/prdiff"
@@ -180,15 +181,22 @@ func TestPRReviewOnAnArchivedSessionUsesTheCloneOrSaysToSetOne(t *testing.T) {
 		t.Fatalf("ctrl+r on an archived session says %q, want %q", prStatus(m), want)
 	}
 	m.prefs.fullLayout = false
-	if frame := ansi.Strip(preparedView(m)); !strings.Contains(frame, "is archived: space restores it; u unlinks it,") || strings.Contains(frame, "none checked out") {
+	if frame := ansi.Strip(preparedView(m)); !strings.Contains(frame, "is archived: space restores it; u unlinks") || strings.Contains(frame, "none checked out") {
 		t.Fatalf("the detail pane of an archived session:\n%s", frame)
 	}
 }
 
 func TestTheArchivedTextNamesTheWayToThePRsOwnDrafts(t *testing.T) {
-	got := prArchivedText(link.Resolution{Name: "add-rate-limiting"})
-	want := "add-rate-limiting is archived: space restores it; u unlinks it, then ctrl+r reopens this PR's own drafts (this changes the link)"
+	p := domain.PR{Repo: "acme/web", Number: 101}
+	res := link.Resolution{Name: "add-rate-limiting"}
+	got := prArchivedText(res, p, true)
+	want := "add-rate-limiting is archived: space restores it; u unlinks acme/web#101, then ctrl+r reopens this PR's own drafts (this changes the link)"
 	if got != want {
+		t.Fatalf("text %q, want %q", got, want)
+	}
+	got = prArchivedText(res, p, false)
+	want = `add-rate-limiting is archived: space restores it; u unlinks acme/web#101, then set repos."acme/web".path or run agent-manager pr repo add acme/web --path <dir> to reopen this PR's own drafts (this changes the link)`
+	if got != want || strings.Contains(got, "ctrl+r") {
 		t.Fatalf("text %q, want %q", got, want)
 	}
 }

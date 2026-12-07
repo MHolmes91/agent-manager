@@ -83,8 +83,20 @@ func (e *readError) Error() string { return "pr state: " + e.err.Error() }
 func (e *readError) Unwrap() error { return e.err }
 
 // readInto decodes into a fresh value and keeps it only when the whole file
-// parses, so a rejected file leaves nothing behind.
+// parses, so a rejected file leaves nothing behind. A file that is not a
+// regular file is unreadable without being opened: a pipe with no writer
+// would block the open for good.
 func readInto[T any](path string, into *T) error {
+	info, err := os.Stat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return &readError{err: err}
+	}
+	if !info.Mode().IsRegular() {
+		return &readError{err: fmt.Errorf("%s is not a regular file", path)}
+	}
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil

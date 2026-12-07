@@ -174,8 +174,17 @@ func (m *Model) prLinkedArchived(p domain.PR) bool {
 	return ok && sess.Archived
 }
 
-func prArchivedText(res link.Resolution) string {
-	return prResName(res) + " is archived: space restores it; u unlinks it, then ctrl+r reopens this PR's own drafts (this changes the link)"
+// prArchivedText names the PR row by repo and number, since the cursor may
+// move before u is pressed, and promises ctrl+r only where a configured clone
+// lets it start.
+func prArchivedText(res link.Resolution, p domain.PR, hasClone bool) string {
+	row := list.OneLine(p.Repo) + "#" + strconv.Itoa(p.Number)
+	text := prResName(res) + " is archived: space restores it; u unlinks " + row + ", then "
+	if hasClone {
+		return text + "ctrl+r reopens this PR's own drafts (this changes the link)"
+	}
+	repo := list.OneLine(p.Repo)
+	return text + `set repos."` + repo + `".path or run agent-manager pr repo add ` + repo + " --path <dir> to reopen this PR's own drafts (this changes the link)"
 }
 
 // prReviewHeadsMsg answers the read of one session's checkout that a

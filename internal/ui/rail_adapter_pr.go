@@ -124,7 +124,7 @@ func (m *Model) prDetail(item classify.Item, inner int) []string {
 	case ok:
 		add(label, list.OneLine(sess.Name)+" ("+list.OneLine(sess.Status)+")", value)
 	case m.prLinkedArchived(pr):
-		add(label, prArchivedText(m.workspace.pr.resolved[list.RowKey(pr)]), uitheme.MutedStyle())
+		add(label, prArchivedText(m.workspace.pr.resolved[list.RowKey(pr)], pr, prCloneOf(m.workspace.pr.cfg, pr.Repo) != ""), uitheme.MutedStyle())
 	default:
 		add(label, "none checked out", uitheme.MutedStyle())
 	}
