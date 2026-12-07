@@ -1,6 +1,7 @@
 package prdiff
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -56,8 +57,11 @@ func checkWorktreeDir(dir string) error {
 // ownedMarker is the file PrepareWorktree writes in a worktree's
 // registration (inside the git admin directory, so the tree stays clean) to
 // claim it: a name alone proves nothing, and the user's editor can be open on
-// the tree.
+// the tree. It holds the commit the tree was prepared at, so a removal can
+// tell a commit made in the tree from the one it was given.
 const ownedMarker = "am-pr-owned"
+
+var commitID = regexp.MustCompile(`^([0-9a-fA-F]{40}|[0-9a-fA-F]{64})$`)
 
 // Prepared is a throwaway worktree detached at a PR's head.
 type Prepared struct{ Path, HeadSHA, BaseRef, BaseSHA string }
@@ -99,7 +103,7 @@ func PrepareWorktree(ctx context.Context, d Deps, dir, repoRoot, repo string, n 
 	}
 
 	path := filepath.Join(dir, fmt.Sprintf("%s-%s-%d", owner, name, n))
-	if err := clearSameName(ctx, d, path); err != nil {
+	if err := checkSameName(ctx, d, repoRoot, path); err != nil {
 		return Prepared{}, err
 	}
 	remote, err := RemoteFor(ctx, d, repoRoot, repo)
@@ -118,7 +122,7 @@ func PrepareWorktree(ctx context.Context, d Deps, dir, repoRoot, repo string, n 
 	if _, err := sweep(ctx, d, dir); err != nil {
 		return Prepared{}, fmt.Errorf("clear %s: %w", dir, err)
 	}
-	if err := clearSameName(ctx, d, path); err != nil {
+	if err := clearSameName(ctx, d, repoRoot, path); err != nil {
 		return Prepared{}, err
 	}
 	if err := ctx.Err(); err != nil {
@@ -140,7 +144,7 @@ func PrepareWorktree(ctx context.Context, d Deps, dir, repoRoot, repo string, n 
 	if common == "" {
 		return Prepared{}, fmt.Errorf("the worktree for PR %d is not registered where git says", n)
 	}
-	if err := os.WriteFile(filepath.Join(reg, ownedMarker), nil, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(reg, ownedMarker), []byte(head+"\n"), 0o600); err != nil {
 		_ = gitRemove(ctx, d, common, path)
 		return Prepared{}, fmt.Errorf("mark the worktree for PR %d: %w", n, err)
 	}
@@ -151,19 +155,49 @@ func PrepareWorktree(ctx context.Context, d Deps, dir, repoRoot, repo string, n 
 	return Prepared{Path: path, HeadSHA: head, BaseRef: refs.Base, BaseSHA: baseSHA}, nil
 }
 
-// clearSameName makes room for path: an entry there that is ours and clean
-// is removed, anything else stops the prepare with the tree untouched.
-func clearSameName(ctx context.Context, d Deps, path string) error {
+// checkSameName refuses, before any network call, a tree at path that is not
+// ours or that holds anything of the user's. A clean tree of ours passes and
+// stays where it is: it is removed only once the new head is verified, so a
+// failed prepare keeps the review tree it had.
+func checkSameName(ctx context.Context, d Deps, repoRoot, path string) error {
 	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
-	if _, err := removeOwned(ctx, d, path); err != nil {
+	_, reg, ok := ownedTree(path)
+	if !ok {
+		return stillExists(repoRoot, path)
+	}
+	reason := notRemovable(ctx, d, path, reg)
+	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("worktree %s still exists: remove it, or commit or discard its changes", path)
+	if reason != "" {
+		return &LeftError{Trees: []Left{{Path: path, Reason: reason}}}
 	}
 	return nil
+}
+
+// clearSameName makes room for path: an entry there that is ours and clean
+// is removed, anything else stops the prepare with the tree untouched.
+func clearSameName(ctx context.Context, d Deps, repoRoot, path string) error {
+	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	l, err := removeOwned(ctx, d, path)
+	if err != nil {
+		return err
+	}
+	if l != nil {
+		return &LeftError{Trees: []Left{*l}}
+	}
+	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+		return stillExists(repoRoot, path)
+	}
+	return nil
+}
+
+func stillExists(repoRoot, path string) error {
+	return fmt.Errorf("worktree %s still exists: inspect it, then remove it with git -C %s worktree remove %s (add --force only if you are sure)", path, repoRoot, path)
 }
 
 // SweepWorktrees removes the clean worktrees of ours directly under dir: a
@@ -211,27 +245,78 @@ func sweep(ctx context.Context, d Deps, dir string) ([]Left, error) {
 	return left, nil
 }
 
+// ownedTree is the registration of path when path is a directory whose
+// registration points back at it and carries our marker.
+func ownedTree(path string) (common, reg string, ok bool) {
+	info, err := os.Lstat(path)
+	if err != nil || !info.IsDir() {
+		return "", "", false
+	}
+	common, reg = registration(path)
+	if common == "" || !isRegular(filepath.Join(reg, ownedMarker)) {
+		return "", "", false
+	}
+	return common, reg, true
+}
+
+// notRemovable says why the tree at path, ours by its marker, must stay, or
+// "" when removing it loses nothing the user could have made. git worktree
+// remove refuses tracked changes only: it deletes ignored files, deletes
+// untracked ones when status.showUntrackedFiles is off, and drops the only
+// reference to a commit made on the detached HEAD. So the status is asked
+// for everything with explicit flags, and HEAD must still be the commit the
+// tree was prepared at.
+func notRemovable(ctx context.Context, d Deps, path, reg string) string {
+	raw, err := os.ReadFile(filepath.Join(reg, ownedMarker))
+	prepared := strings.TrimSpace(string(raw))
+	if err != nil || !commitID.MatchString(prepared) {
+		return "the ownership marker is not a commit id"
+	}
+	out, err := d.git().Run(ctx, "git", isolated([]string{"-C", path}, "rev-parse", "HEAD")...)
+	if err != nil {
+		return firstLine(err)
+	}
+	if head := strings.TrimSpace(string(out)); !strings.EqualFold(head, prepared) {
+		return "HEAD moved from " + shortSHA(prepared) + " to " + shortSHA(head)
+	}
+	out, err = d.git().Run(ctx, "git", isolated([]string{"-C", path},
+		"status", "--porcelain", "--ignored", "--untracked-files=all", "--ignore-submodules=none")...)
+	if err != nil {
+		return firstLine(err)
+	}
+	if len(bytes.TrimSpace(out)) > 0 {
+		return "has local changes, ignored or untracked files"
+	}
+	return ""
+}
+
 // removeOwned removes path with git worktree remove, without force, when it
-// is ours. A refusal, for any reason, leaves the tree and its registration
-// as they were, with no deletion by other means and no prune. A canceled
-// context stops before git is asked.
+// is ours and holds nothing of the user's. A refusal, for any reason, leaves
+// the tree and its registration as they were, with no deletion by other
+// means and no prune. A canceled context stops before git is asked.
 func removeOwned(ctx context.Context, d Deps, path string) (*Left, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	info, err := os.Lstat(path)
-	if err != nil || !info.IsDir() {
+	common, reg, ok := ownedTree(path)
+	if !ok {
 		return nil, nil
 	}
-	common, reg := registration(path)
-	if common == "" || !isRegular(filepath.Join(reg, ownedMarker)) {
-		return nil, nil
+	if reason := notRemovable(ctx, d, path, reg); reason != "" {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		return &Left{Path: path, Reason: reason}, nil
 	}
 	if err := gitRemove(ctx, d, common, path); err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return &Left{Path: path, Reason: firstLine(err)}, nil
+		reason := firstLine(err)
+		if c, _ := registration(path); c == "" {
+			reason += " (the tree may be partially removed)"
+		}
+		return &Left{Path: path, Reason: reason}, nil
 	}
 	return nil, nil
 }
@@ -283,11 +368,11 @@ func dropStaleRegistration(ctx context.Context, d Deps, repoRoot, path string) e
 	}
 	for _, e := range list {
 		reg := filepath.Join(common, "worktrees", e.Name())
-		if !e.IsDir() || !isRegular(filepath.Join(reg, ownedMarker)) || pathExists(filepath.Join(reg, "locked")) {
-			continue
+		ok, err := staleHolds(ctx, reg, path, want)
+		if err != nil {
+			return err
 		}
-		raw, err := os.ReadFile(filepath.Join(reg, "gitdir"))
-		if err != nil || !want[filepath.Clean(strings.TrimSpace(string(raw)))] {
+		if !ok {
 			continue
 		}
 		if err := os.RemoveAll(reg); err != nil {
@@ -295,6 +380,28 @@ func dropStaleRegistration(ctx context.Context, d Deps, repoRoot, path string) e
 		}
 	}
 	return nil
+}
+
+// staleHolds is the check made immediately before a registration is deleted,
+// after the git call and the directory scan that found it: the context is
+// still live, the tree is still absent, and reg is still a real directory
+// (not a link someone swapped in) that is ours, unlocked, and names path.
+func staleHolds(ctx context.Context, reg, path string, want map[string]bool) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	info, err := os.Lstat(reg)
+	if err != nil || !info.IsDir() || !isRegular(filepath.Join(reg, ownedMarker)) || pathExists(filepath.Join(reg, "locked")) {
+		return false, nil
+	}
+	raw, err := os.ReadFile(filepath.Join(reg, "gitdir"))
+	if err != nil {
+		return false, nil
+	}
+	return want[absUnder(reg, strings.TrimSpace(string(raw)))], nil
 }
 
 func pathExists(path string) bool {

@@ -16,7 +16,8 @@ func prAddOwned(t *testing.T, repo, path string) {
 	t.Helper()
 	prGitRun(t, repo, "worktree", "add", "--detach", path, "HEAD")
 	gitDir := prGitRun(t, path, "rev-parse", "--absolute-git-dir")
-	if err := os.WriteFile(filepath.Join(gitDir, "am-pr-owned"), nil, 0o600); err != nil {
+	head := prGitRun(t, path, "rev-parse", "HEAD")
+	if err := os.WriteFile(filepath.Join(gitDir, "am-pr-owned"), []byte(head+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -138,4 +139,22 @@ func TestSendForAPRThatGotASessionNamesTheWayToTheDrafts(t *testing.T) {
 	}
 	r.runLane(t)
 	r.wantDrafts(t, "rename this")
+}
+
+func TestClosingAReviewKeepsAnUntrackedFileGitStatusHidesAndSaysSo(t *testing.T) {
+	r := prSessionlessSetup(t)
+	r.opened(t)
+	prGitRun(t, r.repo, "config", "status.showUntrackedFiles", "no")
+	keep := filepath.Join(r.worktree(), "scratch.txt")
+	if err := os.WriteFile(keep, []byte("mine"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	msg := r.closeAndClear(t)
+	if msg.err == nil || !strings.HasPrefix(msg.err.Error(), "left "+r.worktree()+": ") {
+		t.Fatalf("clear err = %v, want it to name the tree it left", msg.err)
+	}
+	if body, err := os.ReadFile(keep); err != nil || string(body) != "mine" {
+		t.Fatalf("the file is %q, %v", body, err)
+	}
 }

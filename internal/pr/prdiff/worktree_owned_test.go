@@ -21,7 +21,8 @@ func addOwned(t *testing.T, clone, path string) {
 	if reg == "" {
 		t.Fatalf("%s is not a registered worktree", path)
 	}
-	if err := os.WriteFile(filepath.Join(reg, ownedMarker), nil, 0o600); err != nil {
+	sha := gitIn(t, path, "rev-parse", "HEAD")
+	if err := os.WriteFile(filepath.Join(reg, ownedMarker), []byte(sha+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -64,7 +65,7 @@ func TestSweepKeepsAnEditSavedInAnOwnedWorktreeAndSaysSo(t *testing.T) {
 	if !errors.As(err, &left) || len(left.Trees) != 1 || left.Trees[0].Path != wt {
 		t.Fatalf("err = %v, want a LeftError naming %s", err, wt)
 	}
-	if !strings.HasPrefix(err.Error(), "left "+wt+": ") || strings.Contains(err.Error(), "\n") || !strings.Contains(err.Error(), "use --force") {
+	if !strings.HasPrefix(err.Error(), "left "+wt+": ") || strings.Contains(err.Error(), "\n") || !strings.Contains(err.Error(), "has local changes, ignored or untracked files") {
 		t.Fatalf("err = %q, want left <path>: <first line of git's reason>", err)
 	}
 	if body, err := os.ReadFile(edit); err != nil || string(body) != "my edit" {
@@ -114,8 +115,8 @@ func TestSweepRemovesACleanOwnedWorktreeWithItsRegistration(t *testing.T) {
 	if n := worktreeCount(t, r.clone); n != 1 {
 		t.Fatalf("the clone has %d worktrees, want 1", n)
 	}
-	if log.ran("prune") || len(log.calls) != 1 {
-		t.Fatalf("git calls = %q, want one worktree remove", log.calls)
+	if log.ran("prune") || !log.ran("remove") {
+		t.Fatalf("git calls = %q, want a worktree remove and no prune", log.calls)
 	}
 }
 
@@ -155,8 +156,8 @@ func TestSweepNeverFallsBackToDeletingWhenGitFails(t *testing.T) {
 	if err == nil || err.Error() != "left "+wt+": fatal: simulated failure" {
 		t.Fatalf("err = %v", err)
 	}
-	if len(fake.Calls) != 1 || fake.Calls[0].Args[len(fake.Calls[0].Args)-2] != "remove" {
-		t.Fatalf("git calls = %+v, want one remove and nothing after it", fake.Calls)
+	if len(fake.Calls) != 1 {
+		t.Fatalf("git calls = %+v, want the first failing check and nothing after it", fake.Calls)
 	}
 	if got := entries(t, dir); strings.Join(got, " ") != "acme-widgets-7" {
 		t.Fatalf("dir holds %q", got)
@@ -187,7 +188,7 @@ func TestPrepareWorktreeRefusesASameNamedTreeThatHoldsEdits(t *testing.T) {
 	}
 
 	_, err := PrepareWorktree(context.Background(), d, dir, r.clone, "acme/widgets", 7)
-	want := "worktree " + wt + " still exists: remove it, or commit or discard its changes"
+	want := "left " + wt + ": has local changes, ignored or untracked files"
 	if err == nil || err.Error() != want {
 		t.Fatalf("err = %v, want %q", err, want)
 	}
@@ -216,7 +217,7 @@ func TestPrepareWorktreeRefusesAnUnmarkedSameNamedDirectoryUntouched(t *testing.
 	d := Deps{Info: ghSays(&asked, map[string]string{"acme/widgets": r.prSHA}), Fetch: Fetch}
 
 	_, err := PrepareWorktree(context.Background(), d, dir, r.clone, "acme/widgets", 7)
-	if err == nil || !strings.Contains(err.Error(), "still exists: remove it, or commit or discard its changes") {
+	if err == nil || !strings.Contains(err.Error(), "still exists: inspect it, then remove it with git -C "+r.clone+" worktree remove ") {
 		t.Fatalf("err = %v", err)
 	}
 	if _, err := os.Stat(keep); err != nil {
