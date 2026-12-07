@@ -127,6 +127,9 @@ type prState struct {
 	follow prFollow
 	// headsSeq counts the heads requests issued, across visits.
 	headsSeq uint64
+	// appliedHeadsSeq is the newest heads reply applied: an older one is a
+	// scan of a checkout that may have moved since, and never replaces it.
+	appliedHeadsSeq uint64
 }
 
 type prFetchMsg struct {

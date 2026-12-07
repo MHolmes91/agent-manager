@@ -126,6 +126,10 @@ func (m *Model) prHeadsArrived(msg prHeadsMsg) tea.Cmd {
 	if msg.gen != pr.gen || !pr.on {
 		return nil
 	}
+	if msg.seq < pr.appliedHeadsSeq {
+		return nil
+	}
+	pr.appliedHeadsSeq = msg.seq
 	pr.heads = msg.heads
 	m.prSetData()
 	m.prFollowSettle(msg.seq)

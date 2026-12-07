@@ -2,13 +2,11 @@ package ui
 
 import (
 	"cmp"
-	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/YoanWai/agent-manager/internal/pr/link"
 	"github.com/YoanWai/agent-manager/internal/pr/list"
-	"github.com/YoanWai/agent-manager/internal/pr/prconfig"
 	"github.com/YoanWai/agent-manager/internal/pr/refresh"
 	"github.com/YoanWai/agent-manager/internal/store"
 	tea "github.com/charmbracelet/bubbletea"
@@ -130,7 +128,7 @@ func (m *Model) prFollowSettle(seq uint64) {
 		}
 	}
 	for _, repo := range repos {
-		if !f.read[repo] && slices.ContainsFunc(pr.cfg.Repos, func(r prconfig.Repo) bool { return r.Name == repo }) {
+		if configured, known := pr.cfg.RepoByName(repo); known && !f.read[configured.Name] {
 			return
 		}
 	}

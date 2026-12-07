@@ -249,10 +249,31 @@ func TestFollowPicksExplicitBeforeNameBeforeHeadThenVisibleThenOwnThenHighestNum
 			for _, c := range tc.picks {
 				pr.resolved[c.key] = link.Resolution{SessionID: prFollowAgent, Source: c.src}
 			}
-			for range 20 {
-				if key, _, ok := m.prFollowPick(prFollowAgent, ""); !ok || key != tc.want {
-					t.Fatalf("pick %q (%t), want %q", key, ok, tc.want)
-				}
+			if key, _, ok := m.prFollowPick(prFollowAgent, ""); !ok || key != tc.want {
+				t.Fatalf("pick %q (%t), want %q", key, ok, tc.want)
+			}
+		})
+	}
+}
+
+func TestFollowCandidateOrderIsDecidedByEachComparisonInTurn(t *testing.T) {
+	base := prCandidate{key: "acme/web#103", source: link.SourceExplicit, number: 103}
+	for _, tc := range []struct {
+		name         string
+		better, then func(c *prCandidate)
+	}{
+		{"source", func(c *prCandidate) { c.source = link.SourceName }, func(c *prCandidate) { c.source = link.SourceHead }},
+		{"visibility", func(c *prCandidate) {}, func(c *prCandidate) { c.hidden = true }},
+		{"own tab", func(c *prCandidate) { c.own = true }, func(c *prCandidate) {}},
+		{"number", func(c *prCandidate) { c.number = 104 }, func(c *prCandidate) { c.number = 103 }},
+		{"key", func(c *prCandidate) { c.key = "acme/api#103" }, func(c *prCandidate) { c.key = "acme/web#103" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, b := base, base
+			tc.better(&a)
+			tc.then(&b)
+			if !a.before(b) || b.before(a) {
+				t.Fatalf("%+v must come before %+v and not the reverse", a, b)
 			}
 		})
 	}
@@ -314,6 +335,8 @@ func TestFollowMissingSaysOneLineOnlyForAnAgentWithAnExplicitLinkOrTagName(t *te
 		{"a partial read that missed the target's repo", repos("acme/web", "acme/api"), []string{"acme/api"}, link999("acme/web#999"), prFollowAgent, "", true},
 		{"a partial read that missed a tag name's repo", repos("acme/web", "acme/api"), []string{"acme/api"}, rename("pr-web-999"), "pr-web-999", "", true},
 		{"a partial read of other repos only", repos("acme/web", "acme/api"), []string{"acme/web"}, link999("acme/web#999"), prFollowAgent, line + prFollowAgent, false},
+		{"a partial read where the configured spelling differs", repos("Acme/Web", "acme/api"), []string{"acme/api"}, link999("acme/web#999"), prFollowAgent, "", true},
+		{"a full read under the configured spelling", repos("Acme/Web", "acme/api"), []string{"Acme/Web", "acme/api"}, link999("acme/web#999"), prFollowAgent, line + prFollowAgent, false},
 		{"a partial read leaves a plain agent armed", repos("acme/web", "acme/api"), []string{"acme/web"}, func(*Model) {}, prFollowAgent, "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -338,8 +361,8 @@ func TestFollowMissingSaysOneLineOnlyForAnAgentWithAnExplicitLinkOrTagName(t *te
 			prFollowHeads(m)
 			prFollowFetchRepos(m, prTestData(), tc.read...)
 			prFollowHeads(m)
-			if got := prStatus(m); tc.armed && m.workspace.pr.follow.waiting != tc.armed || got != "" && !tc.armed {
-				t.Fatalf("a later round: status %q, waiting %t", got, m.workspace.pr.follow.waiting)
+			if got := prStatus(m); got != "" || m.workspace.pr.follow.waiting != tc.armed {
+				t.Fatalf("a later round: status %q, waiting %t; want no status and waiting %t", got, m.workspace.pr.follow.waiting, tc.armed)
 			}
 		})
 	}
@@ -557,12 +580,26 @@ func TestPWithNoAgentSelectedOpensThePRViewAsToday(t *testing.T) {
 		pick  func(t *testing.T, m *Model)
 	}{
 		{"a group row", func(*testing.T) *Model { return shotModel() }, func(t *testing.T, m *Model) { m.selectGroupRow(t, "backend") }},
-		{"an empty list", func(*testing.T) *Model {
+		{"the root row", func(*testing.T) *Model { return shotModel() }, func(t *testing.T, m *Model) {
+			if !m.rail.Focus(uirail.Selection{Kind: uirail.GroupRow}) {
+				t.Fatal("test setup: no root row")
+			}
+		}},
+		{"an empty list reconciled to the root row", func(*testing.T) *Model {
 			m := shotModel()
 			m.workspace.sessions = nil
 			m.rebuildRows()
 			return m
 		}, func(*testing.T, *Model) {}},
+		{"a rail never reconciled, with no selection", func(*testing.T) *Model {
+			m := shotModel()
+			m.rail = uirail.New(nil)
+			return m
+		}, func(t *testing.T, m *Model) {
+			if _, ok := m.rail.Selected(); ok {
+				t.Fatal("test setup: the empty rail selects a row")
+			}
+		}},
 		{"a remote connection row", func(t *testing.T) *Model { return connectedModel(t, &fakeSSH{}) }, func(t *testing.T, m *Model) {
 			if !m.rail.Focus(boxRow) {
 				t.Fatal("test setup: no connection row")
@@ -596,4 +633,83 @@ func TestPWithNoAgentSelectedOpensThePRViewAsToday(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestFollowIgnoresAStalePositiveHeadsReplyAfterAFresherOne(t *testing.T) {
+	data := prTestData()
+	data.Others[1].PR.HeadOID = prTestSHA
+	head := link.Head{SessionID: prFollowAgent, Repo: "acme/web", SHA: prTestSHA}
+	setup := func(t *testing.T) (*Model, uint64, uint64) {
+		m := shotModel()
+		m.workspace.pr.cfg = prconfig.Config{Repos: []prconfig.Repo{{Name: "acme/web", Path: "/tmp/acme-web"}, {Name: "acme/api", Path: "/tmp/acme-api"}}}
+		m.workspace.pr.links = map[string]string{"acme/api#999": prFollowAgent}
+		prFollowPress(t, m, prFollowAgent)
+		enterScan := m.workspace.pr.headsSeq
+		prFollowFetchRepos(m, data, "acme/web")
+		return m, enterScan, m.workspace.pr.headsSeq
+	}
+	t.Run("the fresh no-match reply first", func(t *testing.T) {
+		m, enterScan, afterScan := setup(t)
+		prFollowHeadsSeq(m, afterScan)
+		if !m.workspace.pr.follow.waiting || prFollowSelected(m) != 101 {
+			t.Fatalf("test setup: waiting %t, #%d", m.workspace.pr.follow.waiting, prFollowSelected(m))
+		}
+		prFollowHeadsSeq(m, enterScan, head)
+		if len(m.workspace.pr.heads) != 0 || prFollowSelected(m) != 101 || !m.workspace.pr.follow.waiting || prStatus(m) != "" {
+			t.Fatalf("the stale scan was applied: heads %d, #%d, waiting %t, status %q",
+				len(m.workspace.pr.heads), prFollowSelected(m), m.workspace.pr.follow.waiting, prStatus(m))
+		}
+	})
+	t.Run("in order both apply", func(t *testing.T) {
+		m, enterScan, afterScan := setup(t)
+		prFollowHeadsSeq(m, enterScan, head)
+		if len(m.workspace.pr.heads) != 1 || prFollowSelected(m) != 102 {
+			t.Fatalf("the older scan, first, did not apply: heads %d, #%d", len(m.workspace.pr.heads), prFollowSelected(m))
+		}
+		prFollowHeadsSeq(m, afterScan, head)
+		if len(m.workspace.pr.heads) != 1 || prFollowSelected(m) != 102 {
+			t.Fatalf("the newer scan did not apply: heads %d, #%d", len(m.workspace.pr.heads), prFollowSelected(m))
+		}
+	})
+}
+
+func TestFollowAnAcceptedReadReplacesTheRepoSetAndTheThreshold(t *testing.T) {
+	cfg := prconfig.Config{Repos: []prconfig.Repo{{Name: "acme/web", Path: "/tmp/acme-web"}, {Name: "acme/api", Path: "/tmp/acme-api"}}}
+	setup := func(t *testing.T) *Model {
+		m := shotModel()
+		m.workspace.pr.cfg = cfg
+		m.workspace.pr.links = map[string]string{"acme/web#999": prFollowAgent}
+		prFollowPress(t, m, prFollowAgent)
+		return m
+	}
+	t.Run("partial then full", func(t *testing.T) {
+		m := setup(t)
+		prFollowFetchRepos(m, prTestData(), "acme/api")
+		first := m.workspace.pr.headsSeq
+		prFollowFetchRepos(m, prTestData(), "acme/web", "acme/api")
+		second := m.workspace.pr.headsSeq
+		prFollowHeadsSeq(m, first)
+		if !m.workspace.pr.follow.waiting || prStatus(m) != "" {
+			t.Fatalf("the scan of the first read settled the second: waiting %t, status %q", m.workspace.pr.follow.waiting, prStatus(m))
+		}
+		prFollowHeadsSeq(m, second)
+		if m.workspace.pr.follow.waiting || prStatus(m) != "no open PR in the list for "+prFollowAgent {
+			t.Fatalf("the scan of the full read: waiting %t, status %q", m.workspace.pr.follow.waiting, prStatus(m))
+		}
+	})
+	t.Run("full then partial", func(t *testing.T) {
+		m := setup(t)
+		prFollowFetchRepos(m, prTestData(), "acme/web", "acme/api")
+		first := m.workspace.pr.headsSeq
+		prFollowFetchRepos(m, prTestData(), "acme/api")
+		second := m.workspace.pr.headsSeq
+		prFollowHeadsSeq(m, second)
+		if !m.workspace.pr.follow.waiting || prStatus(m) != "" {
+			t.Fatalf("the first, full read still counted: waiting %t, status %q", m.workspace.pr.follow.waiting, prStatus(m))
+		}
+		prFollowHeadsSeq(m, first)
+		if !m.workspace.pr.follow.waiting || prStatus(m) != "" {
+			t.Fatalf("the older scan settled: waiting %t, status %q", m.workspace.pr.follow.waiting, prStatus(m))
+		}
+	})
 }
