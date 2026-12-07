@@ -7,7 +7,9 @@ import (
 
 	"github.com/YoanWai/agent-manager/internal/git"
 	"github.com/YoanWai/agent-manager/internal/pr/link"
+	uireview "github.com/YoanWai/agent-manager/internal/ui/review"
 	uireviewsource "github.com/YoanWai/agent-manager/internal/ui/review/source"
+	uisettings "github.com/YoanWai/agent-manager/internal/ui/settings"
 	tea "github.com/charmbracelet/bubbletea"
 )
 
@@ -222,4 +224,39 @@ func TestARowThatLeftTheListDuringTheLinkedPrepareDropsTheAnswerQuietly(t *testi
 		t.Fatal("test setup: the row is still listed")
 	}
 	prQuietDrop(t, r.m, msg, r.m.errBar.text)
+}
+
+func TestTheAtHeadReviewStoresRepoBaseAndScopeAndAPlainReviewLoadsThem(t *testing.T) {
+	r := prAtHeadRig(t)
+	root := uireviewsource.Canonical(r.repo)
+	if err := r.st.SetReviewRepo(prLinkedID, "/sibling/repo"); err != nil {
+		t.Fatal(err)
+	}
+
+	r.atHead(t)
+
+	if repo, err := r.st.ReviewRepo(prLinkedID); err != nil || repo != root {
+		t.Fatalf("the stored repo is %q (%v), want the session's own checkout %q in place of the sibling", repo, err, root)
+	}
+	if base, err := r.st.ReviewBase(prLinkedID, root); err != nil || base != r.base {
+		t.Fatalf("the stored base is %q (%v), want %s", base, err, r.base)
+	}
+	if scope, err := r.st.ReviewScope(prLinkedID); err != nil || scope != "branch" {
+		t.Fatalf("the stored scope is %q (%v), want branch", scope, err)
+	}
+	sess := *prLinkedSession(t, r.m)
+	plain := prMsgOf[uireviewsource.PreferencesMsg](t, uireviewsource.PreferencesCmd(r.st, sess, uireview.LoadRequest{}, "", false, uisettings.ReviewScopeSetting))
+	if plain.Preferred != root || plain.Scope != git.ScopeBranch {
+		t.Fatalf("a plain review opens on %q in scope %v, want %q in branch scope", plain.Preferred, plain.Scope, root)
+	}
+}
+
+func TestTheWorktreeReviewStoresNoRepo(t *testing.T) {
+	r := prWorktreeSetup(t)
+
+	r.diffMsg(t, r.prepare(t))
+
+	if repo, err := r.st.ReviewRepo(prLinkedID); err != nil || repo != "" {
+		t.Fatalf("the worktree review stored repo %q (%v), want none", repo, err)
+	}
 }

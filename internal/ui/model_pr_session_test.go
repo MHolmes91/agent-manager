@@ -195,7 +195,7 @@ func TestTheArchivedTextNamesTheWayToThePRsOwnDrafts(t *testing.T) {
 		t.Fatalf("text %q, want %q", got, want)
 	}
 	got = prArchivedText(res, p, false)
-	want = `add-rate-limiting is archived: space restores it; u unlinks acme/web#101, then set repos."acme/web".path or run agent-manager pr repo add acme/web --path <dir> to reopen this PR's own drafts (this changes the link)`
+	want = `add-rate-limiting is archived: space restores it; u unlinks acme/web#101, then set path for acme/web in the config entry, then press r to reopen this PR's own drafts (this changes the link)`
 	if got != want || strings.Contains(got, "ctrl+r") {
 		t.Fatalf("text %q, want %q", got, want)
 	}

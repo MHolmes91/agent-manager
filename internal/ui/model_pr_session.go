@@ -176,7 +176,8 @@ func (m *Model) prLinkedArchived(p domain.PR) bool {
 
 // prArchivedText names the PR row by repo and number, since the cursor may
 // move before u is pressed, and promises ctrl+r only where a configured clone
-// lets it start.
+// lets it start. A listed repo is already configured, so the entry is edited,
+// not added again.
 func prArchivedText(res link.Resolution, p domain.PR, hasClone bool) string {
 	row := list.OneLine(p.Repo) + "#" + strconv.Itoa(p.Number)
 	text := prResName(res) + " is archived: space restores it; u unlinks " + row + ", then "
@@ -184,7 +185,7 @@ func prArchivedText(res link.Resolution, p domain.PR, hasClone bool) string {
 		return text + "ctrl+r reopens this PR's own drafts (this changes the link)"
 	}
 	repo := list.OneLine(p.Repo)
-	return text + `set repos."` + repo + `".path or run agent-manager pr repo add ` + repo + " --path <dir> to reopen this PR's own drafts (this changes the link)"
+	return text + "set path for " + repo + " in the config entry, then press r to reopen this PR's own drafts (this changes the link)"
 }
 
 // prReviewHeadsMsg answers the read of one session's checkout that a
@@ -346,9 +347,9 @@ func (m *Model) prStartReview(sess store.Session, s prRowState) tea.Cmd {
 // writes refs in the session's repository and its mailbox lines are writes
 // too, so a request a newer one overtook must not start them. The lock is
 // let go before the caller's worktree fallback, which takes it again. The
-// mailbox is applied only on a later poll, so the scope and base commit are
-// stored here too, and the review opens on the answered root without
-// racing it.
+// mailbox is applied only on a later poll, so the repo (the session's own
+// checkout, never a disposable worktree), base commit and scope are stored
+// here too, and the review opens on the answered root without racing it.
 func prReviewFenced(ctx context.Context, deps prdiff.Deps, st *store.Store, dir string, seq uint64, id, cwd, repo string, number int) (string, string, error) {
 	prWorktreeLedger.Lock()
 	defer prWorktreeLedger.Unlock()
@@ -366,6 +367,9 @@ func prReviewFenced(ctx context.Context, deps prdiff.Deps, st *store.Store, dir 
 	root := uireviewsource.Canonical(res.Root)
 	if st == nil {
 		return "", "", errors.New("the session store is not open")
+	}
+	if err := st.SetReviewRepo(id, root); err != nil {
+		return "", "", fmt.Errorf("review-repo: %w", err)
 	}
 	if err := st.SetReviewBase(id, root, res.BaseSHA); err != nil {
 		return "", "", fmt.Errorf("review-base: %w", err)
