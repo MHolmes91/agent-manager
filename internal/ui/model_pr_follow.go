@@ -2,11 +2,13 @@ package ui
 
 import (
 	"cmp"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/YoanWai/agent-manager/internal/pr/link"
 	"github.com/YoanWai/agent-manager/internal/pr/list"
+	"github.com/YoanWai/agent-manager/internal/pr/prconfig"
 	"github.com/YoanWai/agent-manager/internal/pr/refresh"
 	"github.com/YoanWai/agent-manager/internal/store"
 	tea "github.com/charmbracelet/bubbletea"
@@ -128,7 +130,7 @@ func (m *Model) prFollowSettle(seq uint64) {
 		}
 	}
 	for _, repo := range repos {
-		if configured, known := pr.cfg.RepoByName(repo); known && !f.read[configured.Name] {
+		if !m.prFollowCovered(repo) {
 			return
 		}
 	}
@@ -136,6 +138,20 @@ func (m *Model) prFollowSettle(seq uint64) {
 	if expected {
 		m.prSay("no open PR in the list for " + sess.Name)
 	}
+}
+
+// prFollowCovered is whether the accepted read covered repo. An entry with
+// exactly that spelling is checked under it: a legacy config can hold two
+// spellings of one repo, and one read must not stand in for the other. Only a
+// name with no such entry maps to its configured spelling, and a name that
+// maps to none was never read, so its PR is absent.
+func (m *Model) prFollowCovered(repo string) bool {
+	cfg, read := m.workspace.pr.cfg, m.workspace.pr.follow.read
+	if slices.ContainsFunc(cfg.Repos, func(r prconfig.Repo) bool { return r.Name == repo }) {
+		return read[repo]
+	}
+	configured, known := cfg.RepoByName(repo)
+	return !known || read[configured.Name]
 }
 
 // prFollowExpected is whether the agent was made for a PR, and the repos that

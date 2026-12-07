@@ -337,6 +337,11 @@ func TestFollowMissingSaysOneLineOnlyForAnAgentWithAnExplicitLinkOrTagName(t *te
 		{"a partial read of other repos only", repos("acme/web", "acme/api"), []string{"acme/web"}, link999("acme/web#999"), prFollowAgent, line + prFollowAgent, false},
 		{"a partial read where the configured spelling differs", repos("Acme/Web", "acme/api"), []string{"acme/api"}, link999("acme/web#999"), prFollowAgent, "", true},
 		{"a full read under the configured spelling", repos("Acme/Web", "acme/api"), []string{"Acme/Web", "acme/api"}, link999("acme/web#999"), prFollowAgent, line + prFollowAgent, false},
+		{"two spellings, the linked one failed", repos("Acme/Web", "acme/web"), []string{"Acme/Web"}, link999("acme/web#999"), prFollowAgent, "", true},
+		{"two spellings, the other linked one failed", repos("Acme/Web", "acme/web"), []string{"acme/web"}, link999("Acme/Web#999"), prFollowAgent, "", true},
+		{"two spellings, a plain agent with one failed", repos("Acme/Web", "acme/web"), []string{"Acme/Web"}, func(*Model) {}, prFollowAgent, "", true},
+		{"two spellings, both read", repos("Acme/Web", "acme/web"), []string{"Acme/Web", "acme/web"}, link999("acme/web#999"), prFollowAgent, line + prFollowAgent, false},
+		{"two spellings, a plain agent with both read", repos("Acme/Web", "acme/web"), []string{"Acme/Web", "acme/web"}, func(*Model) {}, prFollowAgent, "", false},
 		{"a partial read leaves a plain agent armed", repos("acme/web", "acme/api"), []string{"acme/web"}, func(*Model) {}, prFollowAgent, "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
