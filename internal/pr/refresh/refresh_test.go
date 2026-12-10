@@ -18,14 +18,15 @@ import (
 )
 
 type fakeReader struct {
-	mu      sync.Mutex
-	fetches map[string]int
-	updates map[string]int
-	prs     map[string][]domain.PR
-	errs    map[string]error
-	spent   int
-	started chan struct{}
-	release chan struct{}
+	mu        sync.Mutex
+	fetches   map[string]int
+	updates   map[string]int
+	prs       map[string][]domain.PR
+	errs      map[string]error
+	fetchErrs map[string]error
+	spent     int
+	started   chan struct{}
+	release   chan struct{}
 	// hang names repos whose read blocks until its context ends.
 	hang map[string]bool
 	hung chan struct{}
@@ -64,7 +65,11 @@ func (f *fakeReader) read(ctx context.Context, repo string, counts map[string]in
 }
 
 func (f *fakeReader) Fetch(ctx context.Context, repo string) (github.Result, error) {
-	return f.read(ctx, repo, f.fetches)
+	res, err := f.read(ctx, repo, f.fetches)
+	if err != nil {
+		return res, err
+	}
+	return res, f.fetchErrs[repo]
 }
 
 func (f *fakeReader) Update(ctx context.Context, repo string) (github.Result, error) {
@@ -149,6 +154,153 @@ func TestRefreshForcedFull(t *testing.T) {
 	}
 	if f, u := rd.counts("acme/a"); f != 2 || u != 0 {
 		t.Fatalf("fetch=%d update=%d, want 2 and 0", f, u)
+	}
+}
+
+func assertRefreshCalls(t *testing.T, rd *fakeReader, repos []string, run func() (Result, error), fullRepos string) Result {
+	t.Helper()
+	type counts struct{ fetch, update int }
+	before := make([]counts, len(repos))
+	for i, repo := range repos {
+		before[i].fetch, before[i].update = rd.counts(repo)
+	}
+	res, err := run()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, repo := range repos {
+		f, u := rd.counts(repo)
+		got := counts{f - before[i].fetch, u - before[i].update}
+		want := counts{update: 1}
+		if strings.ContainsRune(fullRepos, rune('a'+i)) {
+			want = counts{fetch: 1}
+		}
+		if got != want {
+			t.Errorf("%s at %s: fetch/update = %d/%d, want %d/%d", repo, res.At.Format("15:04"), got.fetch, got.update, want.fetch, want.update)
+		}
+	}
+	return res
+}
+
+func TestRefreshStaggersFullScans(t *testing.T) {
+	repos := []string{"acme/a", "acme/b", "acme/c"}
+	rd := newReader()
+	p := NewPoller(rd, &exec.Fake{}, config(repos...))
+	for _, step := range []struct {
+		minute time.Duration
+		full   string
+	}{{0, "abc"}, {5, "a"}, {10, "b"}, {15, "c"}, {20, "a"}, {25, "b"}, {30, "c"}} {
+		assertRefreshCalls(t, rd, repos, func() (Result, error) {
+			return p.Refresh(context.Background(), t0.Add(step.minute*time.Minute), false)
+		}, step.full)
+	}
+}
+
+func TestRefreshFailedRepoStaysDue(t *testing.T) {
+	repos := []string{"acme/a", "acme/b", "acme/c"}
+	rd := newReader()
+	p := NewPoller(rd, &exec.Fake{}, config(repos...))
+	if _, err := p.Refresh(context.Background(), t0, false); err != nil {
+		t.Fatal(err)
+	}
+	rd.errs[repos[0]] = github.ErrOffline
+	res := assertRefreshCalls(t, rd, repos, func() (Result, error) {
+		return p.Refresh(context.Background(), t0.Add(5*time.Minute), false)
+	}, "a")
+	if len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], repos[0]) {
+		t.Fatalf("warnings = %v, want one warning for %s", res.Warnings, repos[0])
+	}
+	delete(rd.errs, repos[0])
+	assertRefreshCalls(t, rd, repos, func() (Result, error) {
+		return p.Refresh(context.Background(), t0.Add(10*time.Minute), false)
+	}, "ab")
+}
+
+func TestRefreshLateTickPreservesPhases(t *testing.T) {
+	repos := []string{"acme/a", "acme/b", "acme/c"}
+	rd := newReader()
+	p := NewPoller(rd, &exec.Fake{}, config(repos...))
+	if _, err := p.Refresh(context.Background(), t0, false); err != nil {
+		t.Fatal(err)
+	}
+	assertRefreshCalls(t, rd, repos, func() (Result, error) {
+		return p.Refresh(context.Background(), t0.Add(17*time.Minute), false)
+	}, "abc")
+	assertRefreshCalls(t, rd, repos, func() (Result, error) {
+		return p.Refresh(context.Background(), t0.Add(20*time.Minute), false)
+	}, "a")
+}
+
+func TestRefreshForcedFullRephases(t *testing.T) {
+	repos := []string{"acme/a", "acme/b", "acme/c"}
+	rd := newReader()
+	p := NewPoller(rd, &exec.Fake{}, config(repos...))
+	for _, minute := range []time.Duration{0, 5} {
+		if _, err := p.Refresh(context.Background(), t0.Add(minute*time.Minute), false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertRefreshCalls(t, rd, repos, func() (Result, error) {
+		return p.Refresh(context.Background(), t0.Add(7*time.Minute), true)
+	}, "abc")
+	assertRefreshCalls(t, rd, repos, func() (Result, error) {
+		return p.Refresh(context.Background(), t0.Add(12*time.Minute), false)
+	}, "a")
+}
+
+func TestRefreshColdFailuresPreservePhases(t *testing.T) {
+	repos := []string{"acme/a", "acme/b", "acme/c"}
+	rd := newReader()
+	p := NewPoller(rd, &exec.Fake{}, config(repos...))
+	rd.errs[repos[0]], rd.errs[repos[1]] = github.ErrOffline, github.ErrOffline
+	for _, step := range []struct {
+		minute  time.Duration
+		recover string
+		full    string
+	}{{0, "", "abc"}, {5, "acme/b", "ab"}, {10, "acme/a", "ab"}, {15, "", "c"}, {20, "", "a"}, {25, "", "b"}} {
+		delete(rd.errs, step.recover)
+		assertRefreshCalls(t, rd, repos, func() (Result, error) {
+			return p.Refresh(context.Background(), t0.Add(step.minute*time.Minute), false)
+		}, step.full)
+	}
+}
+
+func TestRefreshFullFailureFallsBackToLightRead(t *testing.T) {
+	repos := []string{"acme/a", "acme/b", "acme/c"}
+	rd := newReader()
+	p := NewPoller(rd, &exec.Fake{}, config(repos...))
+	if _, err := p.Refresh(context.Background(), t0, false); err != nil {
+		t.Fatal(err)
+	}
+	rd.prs[repos[0]] = []domain.PR{pr(repos[0], 1, "user-1")}
+	rd.fetchErrs = map[string]error{repos[0]: errors.New("full query timed out")}
+	res, err := p.Refresh(context.Background(), t0.Add(5*time.Minute), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Others) != 1 || res.Others[0].PR.Repo != repos[0] || len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], "full query timed out") {
+		t.Fatalf("fallback result: rows = %+v, warnings = %v", res.Others, res.Warnings)
+	}
+	if f, u := rd.counts(repos[0]); f != 2 || u != 1 {
+		t.Fatalf("fetch/update = %d/%d, want 2/1", f, u)
+	}
+	rd.fetchErrs[repos[0]] = github.ErrRateLimited
+	assertRefreshCalls(t, rd, repos, func() (Result, error) {
+		return p.Refresh(context.Background(), t0.Add(10*time.Minute), false)
+	}, "ab")
+}
+
+func TestRefreshSingleRepoKeepsMinimumFullInterval(t *testing.T) {
+	repos := []string{"acme/a"}
+	rd := newReader()
+	p := NewPoller(rd, &exec.Fake{}, config(repos...))
+	for _, step := range []struct {
+		minute time.Duration
+		full   string
+	}{{0, "a"}, {7, ""}, {14, ""}, {21, "a"}, {28, ""}, {35, ""}, {42, "a"}} {
+		assertRefreshCalls(t, rd, repos, func() (Result, error) {
+			return p.Refresh(context.Background(), t0.Add(step.minute*time.Minute), false)
+		}, step.full)
 	}
 }
 

@@ -52,10 +52,12 @@ type Poller struct {
 
 	// work serialises a refresh and a targeted read, so a read of one PR never
 	// lands before an older read of everything, nor under it.
-	work     sync.Mutex
+	work      sync.Mutex
+	fullEpoch time.Time
+	nextFull  []time.Time
+
 	mu       sync.Mutex
 	login    string
-	lastFull time.Time
 	inflight *flight
 
 	handled func(domain.PR) classify.Mark
@@ -83,7 +85,7 @@ func WithHandled(f func(domain.PR) classify.Mark) Option {
 }
 
 func NewPoller(r github.Reader, run exec.Runner, cfg prconfig.Config, opts ...Option) *Poller {
-	p := &Poller{rd: r, run: run, cfg: cfg, login: cfg.Login}
+	p := &Poller{rd: r, run: run, cfg: cfg, login: cfg.Login, nextFull: make([]time.Time, len(cfg.Repos))}
 	for _, opt := range opts {
 		opt(p)
 	}
@@ -130,7 +132,6 @@ func (p *Poller) Refresh(ctx context.Context, now time.Time, full bool) (Result,
 	}
 	f := &flight{done: make(chan struct{})}
 	p.inflight = f
-	full = full || p.lastFull.IsZero() || now.Sub(p.lastFull) >= fullEvery
 	p.mu.Unlock()
 
 	p.work.Lock()
@@ -138,9 +139,6 @@ func (p *Poller) Refresh(ctx context.Context, now time.Time, full bool) (Result,
 	p.work.Unlock()
 
 	p.mu.Lock()
-	if f.err == nil && full {
-		p.lastFull = now
-	}
 	p.inflight = nil
 	p.mu.Unlock()
 	close(f.done)
@@ -148,8 +146,9 @@ func (p *Poller) Refresh(ctx context.Context, now time.Time, full bool) (Result,
 }
 
 type outcome struct {
-	res github.Result
-	err error
+	res  github.Result
+	err  error
+	full bool
 }
 
 func (p *Poller) refresh(ctx context.Context, now time.Time, full bool) (Result, error) {
@@ -163,15 +162,12 @@ func (p *Poller) refresh(ctx context.Context, now time.Time, full bool) (Result,
 	outs := make([]outcome, len(p.cfg.Repos))
 	var wg sync.WaitGroup
 	for i, repo := range p.cfg.Repos {
+		known := !p.nextFull[i].IsZero()
+		due := full || !known || !now.Before(p.nextFull[i])
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			read := p.rd.Update
-			if full {
-				read = p.rd.Fetch
-			}
-			res, err := read(fctx, repo.Name)
-			outs[i] = outcome{res, err}
+			outs[i] = p.readRepo(fctx, repo.Name, due, known && !full)
 		}()
 	}
 	wg.Wait()
@@ -184,6 +180,10 @@ func (p *Poller) refresh(ctx context.Context, now time.Time, full bool) (Result,
 	repos, unreadable := map[string]github.RepoInfo{}, map[string]bool{}
 	var firstErr error
 	failed := 0
+	epoch := p.fullEpoch
+	if full || epoch.IsZero() {
+		epoch = now
+	}
 	for i, o := range outs {
 		if o.err != nil {
 			failed++
@@ -193,6 +193,15 @@ func (p *Poller) refresh(ctx context.Context, now time.Time, full bool) (Result,
 			}
 			warnings = append(warnings, err.Error())
 			continue
+		}
+		if o.full {
+			deadline := epoch.Add(fullEvery * time.Duration(i+1) / time.Duration(len(outs)))
+			if len(outs) == 1 {
+				deadline = now.Add(fullEvery)
+			} else if !now.Before(deadline) {
+				deadline = now.Add(fullEvery - now.Sub(deadline)%fullEvery)
+			}
+			p.nextFull[i] = deadline
 		}
 		prs = append(prs, o.res.PRs...)
 		warnings = append(warnings, o.res.Warnings...)
@@ -205,11 +214,30 @@ func (p *Poller) refresh(ctx context.Context, now time.Time, full bool) (Result,
 	if len(outs) > 0 && failed == len(outs) {
 		return Result{}, firstErr
 	}
+	p.fullEpoch = epoch
 
 	p.mu.Lock()
 	p.last, p.lastWarnings, p.lastRepos, p.lastUnread, p.hasLast, p.targetWarns = prs, warnings, repos, unreadable, true, nil
 	p.mu.Unlock()
 	return p.classify(prs, login, warnings, repos, unreadable, now), nil
+}
+
+func (p *Poller) readRepo(ctx context.Context, repo string, full, allowFallback bool) outcome {
+	if !full {
+		res, err := p.rd.Update(ctx, repo)
+		return outcome{res: res, err: err}
+	}
+	res, err := p.rd.Fetch(ctx, repo)
+	if err == nil || !allowFallback || ctx.Err() != nil || errors.Is(err, github.ErrRateLimited) ||
+		errors.Is(err, github.ErrOffline) || errors.Is(err, github.ErrNotAuthenticated) || errors.Is(err, github.ErrNotInstalled) {
+		return outcome{res: res, err: err, full: true}
+	}
+	light, lightErr := p.rd.Update(ctx, repo)
+	if lightErr != nil {
+		return outcome{err: err}
+	}
+	light.Warnings = append([]string{(&reasonError{prefix: repo, err: err}).Error()}, light.Warnings...)
+	return outcome{res: light}
 }
 
 // Reclassify classifies the last successful read again with the current
