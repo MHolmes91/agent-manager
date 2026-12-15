@@ -10,10 +10,13 @@ import (
 
 const handledLayout = "2006-01-02 15:04"
 
-// rowStatus is the status line of the selected row when nothing else is shown: when it was marked
-// handled, then its merge queue place.
+func hasMergeConflict(p domain.PR) bool { return p.MergeStateStatus == "DIRTY" }
+
 func rowStatus(it classify.Item) string {
 	var parts []string
+	if hasMergeConflict(it.PR) {
+		parts = append(parts, "merge conflict")
+	}
 	if it.State == classify.Handled && !it.HandledAt.IsZero() {
 		parts = append(parts, "handled "+it.HandledAt.Local().Format(handledLayout))
 	}

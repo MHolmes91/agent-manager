@@ -252,6 +252,40 @@ func TestRowStatusShowsWhenNoTransientStatus(t *testing.T) {
 	}
 }
 
+func TestMergeConflictStatusFollowsRefresh(t *testing.T) {
+	d := fixture()
+	l := newList(d, Options{})
+	const key = "acme/web#3631"
+	for _, step := range []struct {
+		mergeState, badge, status string
+	}{
+		{"CLEAN", "X+", ""},
+		{"DIRTY", "X+M", "merge conflict"},
+		{"CLEAN", "X+", ""},
+	} {
+		d.Others[0].PR.MergeStateStatus = step.mergeState
+		l.SetData(d)
+		if got := l.Visible(); got != len(d.Others) {
+			t.Errorf("%s: %d visible rows, want %d", step.mergeState, got, len(d.Others))
+		}
+		if got := l.Key("ctrl+r"); got != (Action{Intent: Review, Key: key}) {
+			t.Errorf("%s: review action %+v, want review of %s", step.mergeState, got, key)
+		}
+		if got := l.Status(); got != step.status {
+			t.Errorf("%s: selected status %q, want %q", step.mergeState, got, step.status)
+		}
+		lines := frame(l, 80, 20)
+		if got := strings.Contains(strings.Join(lines, "\n"), "merge conflict"); got != (step.status != "") {
+			t.Errorf("%s: conflict status visibility is %v:\n%s", step.mergeState, got, strings.Join(lines, "\n"))
+		}
+		for y, line := range lines {
+			if rowKey, _ := l.RowAt(y); rowKey == key && !strings.HasSuffix(strings.TrimSpace(line), step.badge) {
+				t.Errorf("%s: row %q does not end in badges %q", step.mergeState, line, step.badge)
+			}
+		}
+	}
+}
+
 func TestEmptyListStillShowsTheStatusAtTheBottom(t *testing.T) {
 	l := New(Options{}, testPalette)
 	l.SetStatus("refreshing")

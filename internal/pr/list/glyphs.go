@@ -32,6 +32,7 @@ const (
 	badgeChecksBad
 	badgeChecksRun
 	badgeQueue
+	badgeConflict
 	badgeHidden
 )
 
@@ -102,6 +103,7 @@ var badgeGlyphs = map[badgeKind]glyph{
 	badgeChecksBad: {"🔴", "F"},
 	badgeChecksRun: {"🟡", "~"},
 	badgeQueue:     {"📦", "Q"},
+	badgeConflict:  {"⚠", "M"},
 	badgeHidden:    {"🔕", "H"},
 }
 
@@ -195,9 +197,11 @@ func checkBadges(it classify.Item, emoji bool) string {
 	return out
 }
 
-// rowChecks is what follows the session glyph: the check badges, then the hidden mark.
 func rowChecks(r row, emoji bool) string {
 	out := checkBadges(r.item, emoji)
+	if hasMergeConflict(r.item.PR) {
+		out += badge(badgeConflict, emoji)
+	}
 	if r.hidden {
 		out += badge(badgeHidden, emoji)
 	}
