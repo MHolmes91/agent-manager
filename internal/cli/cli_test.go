@@ -36,6 +36,7 @@ type fakeSessions struct {
 	messageID int64
 	archived  bool
 	entered   bool
+	listAll   bool
 	action    string
 	canceled  bool
 	groupPath string
@@ -64,8 +65,9 @@ type fakeSessions struct {
 	callCount int
 }
 
-func (f *fakeSessions) List(sessionID string) ([]sessioncmd.Session, error) {
+func (f *fakeSessions) List(sessionID string, includeArchived bool) ([]sessioncmd.Session, error) {
 	f.callerID = sessionID
+	f.listAll = includeArchived
 	f.callCount++
 	return []sessioncmd.Session{f.session}, f.failWith
 }
@@ -394,6 +396,21 @@ func TestFocusJSONReportsARefusalAsAnObject(t *testing.T) {
 	}
 	if jsonErr := json.Unmarshal(out.Bytes(), &reported); jsonErr != nil || reported.Error != failure.Error() {
 		t.Fatalf("focus --json printed %q (%v), want the refusal as an object", out.String(), jsonErr)
+	}
+}
+
+func TestSessionsAsksForArchivedRowsOnlyWithTheFlag(t *testing.T) {
+	for _, testCase := range []struct {
+		args []string
+		want bool
+	}{{nil, false}, {[]string{"--archived"}, true}} {
+		fake := &fakeSessions{session: sampleSession()}
+		if err := runSessions(&bytes.Buffer{}, fake, testCase.args, "cafe0001"); err != nil {
+			t.Fatalf("sessions %v: %v", testCase.args, err)
+		}
+		if fake.listAll != testCase.want {
+			t.Fatalf("sessions %v asked for archived = %t", testCase.args, fake.listAll)
+		}
 	}
 }
 

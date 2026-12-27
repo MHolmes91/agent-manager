@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/YoanWai/agent-manager/clis"
@@ -129,18 +130,25 @@ func sessionRow(sess store.Session, running, self bool, path string) Session {
 	}
 }
 
-func (s *Sessions) List(sessionID string) ([]Session, error) {
+// List leaves archived rows out unless includeArchived is set: they outnumber
+// the live ones by orders of magnitude and callers poll this list. A caller
+// finds itself by its own row, so that one always stays.
+func (s *Sessions) List(sessionID string, includeArchived bool) ([]Session, error) {
 	runtime, err := s.open()
 	if err != nil {
 		return nil, err
 	}
 	defer runtime.Close()
-	if _, err := runtime.optionalCaller(sessionID); err != nil {
-		return nil, err
-	}
-	stored, err := runtime.store.ListSessions(true)
+	caller, err := runtime.optionalCaller(sessionID)
 	if err != nil {
 		return nil, err
+	}
+	stored, err := runtime.store.ListSessions(includeArchived)
+	if err != nil {
+		return nil, err
+	}
+	if caller.Archived && !slices.ContainsFunc(stored, func(sess store.Session) bool { return sess.ID == caller.ID }) {
+		stored = append(stored, caller)
 	}
 	panes, err := runtime.driver.Panes()
 	if err != nil {

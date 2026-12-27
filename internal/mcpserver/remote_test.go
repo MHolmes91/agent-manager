@@ -272,6 +272,52 @@ func TestListingsPickUpAConnectionAddedWhileServing(t *testing.T) {
 	}
 }
 
+func TestListSessionsLeavesArchivedRemoteRowsOutUnlessAsked(t *testing.T) {
+	f := newRemoteFixture(t, "cafe", func(string, []string) ([]byte, []byte, error) {
+		snapshot := gpuSnapshot()
+		snapshot.Sessions = append(snapshot.Sessions, sessioncmd.Session{ID: "r2", Name: "filed", Archived: true})
+		return mustJSON(t, snapshot), nil, nil
+	})
+	for _, testCase := range []struct {
+		args map[string]any
+		want bool
+	}{{map[string]any{}, false}, {map[string]any{"include_archived": true}, true}} {
+		text, isError := callText(t, f.session, "list_sessions", testCase.args)
+		if isError || !strings.Contains(text, "gpu::r1") {
+			t.Fatalf("list_sessions %v left the active row out:\n%s", testCase.args, text)
+		}
+		if f.local.listAll != testCase.want || strings.Contains(text, "gpu::r2") != testCase.want {
+			t.Fatalf("list_sessions %v: local asked = %t, text:\n%s", testCase.args, f.local.listAll, text)
+		}
+	}
+}
+
+// An archived agent whose pane still runs sends under the name on its own row.
+func TestAnArchivedCallerStillSendsToAHost(t *testing.T) {
+	hostname, err := os.Hostname()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostname, _, _ = strings.Cut(hostname, ".")
+	f := newRemoteFixture(t, "cafe", func(_ string, words []string) ([]byte, []byte, error) {
+		if words[0] == "send" {
+			return mustJSON(t, sessioncmd.SendResult{QueuePosition: 1, ManagerAwake: true}), nil, nil
+		}
+		return mustJSON(t, gpuSnapshot()), nil, nil
+	})
+	f.local.listed[0].Archived = true
+	f.hosts.reset()
+
+	text, isError := callText(t, f.session, "send_session", map[string]any{"session_id": "gpu::r1", "message": "done"})
+	if isError {
+		t.Fatalf("send_session = %q", text)
+	}
+	want := []string{"send", "--from=" + senderName("lead", hostname), "--json", "--", "r1", "done"}
+	if calls := f.hosts.recorded(); len(calls) != 1 || !reflect.DeepEqual(calls[0].words, want) {
+		t.Fatalf("remote calls = %+v, want one running %q", calls, want)
+	}
+}
+
 func TestListingsWithNoConnectionsKeepTheirOutput(t *testing.T) {
 	f := newRemoteFixture(t, "cafe", nil)
 	f.connections = nil
