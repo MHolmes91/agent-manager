@@ -29,6 +29,9 @@ type ViewContext struct {
 	Keys          Keys
 	// Status is the status bar's message, already styled.
 	Status string
+	// CrashOverride is "on" or "off" when the environment decides crash
+	// reports, and empty when the choice on screen does.
+	CrashOverride string
 	// Preview draws the live window beside the step, nil to leave it out.
 	Preview func(Preview) []string
 }
@@ -230,6 +233,20 @@ func (m *Model) column(ctx ViewContext, p palette, width, rows int) ([]string, [
 		for i := m.themeFirst; i < m.themeFirst+visible; i++ {
 			add(m.themeRow(p, i, width), i+1)
 		}
+	case CrashReports:
+		off, on := "send nothing", "send one per crash"
+		if ctx.CrashOverride != "" {
+			off = "environment: " + ctx.CrashOverride
+			on = off
+		}
+		add(radioRow(p, !m.chosen.CrashReports, "Off", off, width), 0)
+		add(radioRow(p, m.chosen.CrashReports, "On", on, width), 1)
+		if ctx.CrashOverride != "" {
+			add("", -1)
+			for _, line := range strings.Split(ansi.Wordwrap("AGENT_MANAGER_CRASH_REPORTS keeps reports "+ctx.CrashOverride+" here, whatever you pick.", width-2, ""), "\n") {
+				add("  "+p.warn.Render(line), -1)
+			}
+		}
 	case Import:
 		m.importColumn(p, width, rows-len(lines), add)
 	default:
@@ -268,6 +285,8 @@ func copyFor(step Step) (string, string) {
 		return "How much per row?", "Compact fits more agents. Comfortable gives each one room to breathe."
 	case Theme:
 		return "Pick a theme", "Try a few. The whole screen follows along."
+	case CrashReports:
+		return "Send agent-manager crash reports?", "Each tells Sentry your version, system, IP address and where the code failed. Prompts, session contents and paths stay out."
 	case QuickPrompt:
 		return "Start an agent in one line", "Pick a group, type the task, done."
 	case Sessions:

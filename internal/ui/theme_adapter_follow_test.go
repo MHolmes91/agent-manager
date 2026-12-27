@@ -103,7 +103,7 @@ func TestSetupFollowsTheReportedScheme(t *testing.T) {
 	}
 	pressKeys(m, enterKey, enterKey, enterKey, enterKey)
 	m.drainEffects(t)
-	if step := setupState(t, m).Step(); step != uionboarding.QuickPrompt {
+	if step := setupState(t, m).Step(); step != uionboarding.CrashReports {
 		t.Fatalf("setup stopped at %v, want it past the theme step", step)
 	}
 	if got := uitheme.Current().Name; got != "catppuccin latte" {

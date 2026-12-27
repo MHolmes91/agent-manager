@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/YoanWai/agent-manager/internal/config"
+	"github.com/YoanWai/agent-manager/internal/crashreport"
 	"github.com/YoanWai/agent-manager/internal/keybind"
 	"github.com/YoanWai/agent-manager/internal/systheme"
 	uionboarding "github.com/YoanWai/agent-manager/internal/ui/onboarding"
@@ -43,11 +44,12 @@ func (m *Model) setupChoices() uionboarding.Choices {
 	cache := m.settings.Cache
 	flag := func(key string) bool { return uisettings.FlagOn(key, cache.Value(key)) }
 	return uionboarding.Choices{
-		Hidden:      uipersist.Tools(m.services.cfg).KnownHidden(cache.Hidden()),
-		FullLayout:  flag(uisettings.SessionLayoutSetting),
-		Comfortable: flag(uisettings.ListDensitySetting),
-		Theme:       uitheme.Palettes[uitheme.Index(cache.Value(uisettings.ThemeSetting))].Name,
-		ThemeAuto:   flag(uisettings.ThemeAutoSetting),
+		Hidden:       uipersist.Tools(m.services.cfg).KnownHidden(cache.Hidden()),
+		FullLayout:   flag(uisettings.SessionLayoutSetting),
+		Comfortable:  flag(uisettings.ListDensitySetting),
+		Theme:        uitheme.Palettes[uitheme.Index(cache.Value(uisettings.ThemeSetting))].Name,
+		ThemeAuto:    flag(uisettings.ThemeAutoSetting),
+		CrashReports: flag(uisettings.CrashReportsSetting),
 	}
 }
 
@@ -147,6 +149,7 @@ func (m *Model) saveSetup(choices uionboarding.Choices) tea.Cmd {
 	d.ShowTools(uipersist.Tools(m.services.cfg), m.settings.Cache.Value(uisettings.DefaultToolSetting))
 	d.FullLayout, d.ComfortableRows = choices.FullLayout, choices.Comfortable
 	d.ThemeAuto, d.ManualTheme = choices.ThemeAuto, choices.Theme
+	d.CrashReports = choices.CrashReports
 	setup, _ := m.setupSurface()
 	d.ShowTheme(setup.Palette(choices, uitheme.Current().Name))
 	m.applySettingsPrefs(&d)
@@ -195,6 +198,17 @@ func (m *Model) setupKeys() uionboarding.Keys {
 	return keys
 }
 
+func crashOverride() string {
+	on, set := crashreport.EnvOverride()
+	if !set {
+		return ""
+	}
+	if on {
+		return "on"
+	}
+	return "off"
+}
+
 // setupMargin is the footer's inset when the setup's content is narrower.
 const setupMargin = 4
 
@@ -218,6 +232,8 @@ func (m *Model) viewSetup(setup *uionboarding.Surface) string {
 		Keys:      m.setupKeys(),
 		Status:    m.statusRow(),
 		Preview:   m.setupPreview,
+
+		CrashOverride: crashOverride(),
 	})
 	indent := strings.Repeat(" ", frame.Left)
 	lines := make([]string, 0, height)

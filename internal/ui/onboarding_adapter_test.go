@@ -1,10 +1,13 @@
 package ui
 
 import (
+	"os"
 	"strings"
 	"testing"
 
+	"github.com/YoanWai/agent-manager/internal/crashreport"
 	"github.com/YoanWai/agent-manager/internal/store"
+	"github.com/YoanWai/agent-manager/internal/testenv"
 	uieffects "github.com/YoanWai/agent-manager/internal/ui/effects"
 	uionboarding "github.com/YoanWai/agent-manager/internal/ui/onboarding"
 	onboardingruntime "github.com/YoanWai/agent-manager/internal/ui/onboarding/runtime"
@@ -20,6 +23,8 @@ func setupModel(t *testing.T) *Model {
 	t.Helper()
 	previous := uitheme.Current()
 	t.Cleanup(func() { applyTheme(previous) })
+	t.Setenv(crashreport.EnvVar, "")
+	testenv.Must(t, os.Unsetenv(crashreport.EnvVar))
 	m := buildModel(t)
 	m.layout.width, m.layout.height = 120, 36
 	m.openSetup(true)
@@ -84,12 +89,13 @@ var (
 // running manager takes it at once.
 func TestSetupWritesWhatSettingsWrites(t *testing.T) {
 	m := setupModel(t)
-	pressKeys(m, enterKey, downKey, enterKey, downKey, enterKey, downKey, downKey, enterKey)
+	pressKeys(m, enterKey, downKey, enterKey, downKey, enterKey, downKey, downKey, enterKey, downKey, enterKey)
 	m.drainEffects(t)
 	for key, want := range map[string]string{
 		uisettings.SessionLayoutSetting: "full",
 		uisettings.ListDensitySetting:   "comfortable",
 		uisettings.ThemeSetting:         uitheme.Palettes[2].Name,
+		uisettings.CrashReportsSetting:  "on",
 	} {
 		if got := storedSetting(t, m, key); got != want {
 			t.Errorf("%s = %q, want %q", key, got, want)
@@ -126,7 +132,7 @@ func TestSkippingFromTheWelcomeWritesNothing(t *testing.T) {
 	if !m.listClear() {
 		t.Fatalf("a click on leave left mode %v", m.screenID())
 	}
-	for _, key := range []string{uisettings.ThemeSetting, uisettings.SessionLayoutSetting, uisettings.ListDensitySetting, uisettings.HiddenToolsSetting} {
+	for _, key := range []string{uisettings.ThemeSetting, uisettings.SessionLayoutSetting, uisettings.ListDensitySetting, uisettings.HiddenToolsSetting, uisettings.CrashReportsSetting} {
 		if got := storedSetting(t, m, key); got != "" {
 			t.Errorf("skipping wrote %s = %q", key, got)
 		}
@@ -380,5 +386,59 @@ func TestCompatibleSetupUsesPortableKeysAndFooter(t *testing.T) {
 	view := ansi.Strip(m.viewSetup(setupState(t, m)))
 	if !strings.Contains(view, "up/down move") || strings.Contains(view, "↑↓") {
 		t.Fatalf("Compatible setup footer: %s", view)
+	}
+}
+
+func TestCrashReportStepShowsWhatACrashSends(t *testing.T) {
+	m := buildModel(t)
+	body := func(on bool, height int) string {
+		return ansi.Strip(strings.Join(m.crashReportBody(on, 70, height), "\n"))
+	}
+	for _, test := range []struct {
+		env    string
+		picked bool
+		sends  bool
+	}{{"", false, false}, {"", true, true}, {"1", false, true}, {"0", true, false}} {
+		t.Setenv(crashreport.EnvVar, test.env)
+		if test.env == "" {
+			testenv.Must(t, os.Unsetenv(crashreport.EnvVar))
+		}
+		if got := strings.Contains(body(test.picked, 14), "Sample crash report"); got != test.sends {
+			t.Errorf("env %q, picked %v shows a report = %v, want %v", test.env, test.picked, got, test.sends)
+		}
+		if got := crashOverride() != ""; got != (test.env != "") {
+			t.Errorf("env %q names an override = %v", test.env, got)
+		}
+	}
+	testenv.Must(t, os.Unsetenv(crashreport.EnvVar))
+	if short := body(true, 9); !strings.Contains(short, "Sample crash report") || !strings.Contains(short, "version") {
+		t.Fatalf("a short preview lost its top:\n%s", short)
+	}
+}
+
+func TestShortTerminalsShowTheWholeCrashReportStep(t *testing.T) {
+	m := setupModel(t)
+	for setupState(t, m).Step() != uionboarding.CrashReports {
+		pressKeys(m, enterKey)
+	}
+	m.layout.width, m.layout.height = 80, 14
+	text := strings.Join(strings.Fields(ansi.Strip(preparedView(m))), " ")
+	for _, want := range []string{"IP address", "paths stay out", "send nothing", "send one per crash"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("80x14 lost %q:\n%s", want, text)
+		}
+	}
+	t.Run("environment override", func(t *testing.T) {
+		t.Setenv(crashreport.EnvVar, "1")
+		text := ansi.Strip(preparedView(m))
+		if strings.Contains(text, "send nothing") || !strings.Contains(text, "environment: on") {
+			t.Errorf("80x14 hides the override:\n%s", text)
+		}
+	})
+	clickSetup(t, m, "send one per crash")
+	pressKeys(m, enterKey)
+	m.drainEffects(t)
+	if got := storedSetting(t, m, uisettings.CrashReportsSetting); got != "on" {
+		t.Errorf("a click on On at 80x14 stored %q", got)
 	}
 }

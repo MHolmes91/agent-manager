@@ -73,7 +73,7 @@ A report contains an event id, the time, the agent-manager version, whether it i
 
 It does not contain the panic message, prompts, session contents, paths on your machine, environment variables, command arguments, or your host or user name. Sentry does see the connection's IP address.
 
-Turn it on or off with **crash reports** in Settings > About / help, or from a shell:
+The first-run setup asks, with off selected on a fresh install. Turn it on or off later with **crash reports** in Settings > About / help, or from a shell:
 
 ```bash
 agent-manager settings set crash_reports on

@@ -12,6 +12,7 @@ While the manager is on screen, its stderr goes to `stderr.log` in the config di
 
 Crash reporting is strictly opt-in and off by default. The **crash reports** row
 in Settings > About / help stores `crash_reports` in `state.db`, with values `on` and `off`.
+The first-run setup asks too, with `off` selected on a fresh install.
 The shell reads and writes the same choice:
 
 ```bash

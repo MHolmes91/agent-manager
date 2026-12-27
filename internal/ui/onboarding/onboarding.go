@@ -21,6 +21,7 @@ const (
 	Layout
 	Density
 	Theme
+	CrashReports
 	QuickPrompt
 	Sessions
 	Review
@@ -30,12 +31,12 @@ const (
 )
 
 // Steps is the walk, in order.
-var Steps = []Step{Welcome, Agents, Layout, Density, Theme, QuickPrompt, Sessions, Review, Orchestrate, Places, Import}
+var Steps = []Step{Welcome, Agents, Layout, Density, Theme, CrashReports, QuickPrompt, Sessions, Review, Orchestrate, Places, Import}
 
 // choosing reports a step that sets a preference. The others teach.
 func (s Step) choosing() bool {
 	switch s {
-	case Agents, Layout, Density, Theme:
+	case Agents, Layout, Density, Theme, CrashReports:
 		return true
 	}
 	return false
@@ -44,11 +45,12 @@ func (s Step) choosing() bool {
 // Choices are the preferences the setup sets, in the terms of the
 // Settings keys they are saved under.
 type Choices struct {
-	Hidden      map[string]bool
-	FullLayout  bool
-	Comfortable bool
-	Theme       string
-	ThemeAuto   bool
+	Hidden       map[string]bool
+	FullLayout   bool
+	Comfortable  bool
+	Theme        string
+	ThemeAuto    bool
+	CrashReports bool
 }
 
 func (c Choices) clone() Choices {
@@ -229,6 +231,8 @@ func (m *Model) Click(col, line int) Outcome {
 		} else {
 			m.pickTheme(row)
 		}
+	case CrashReports:
+		m.chosen.CrashReports = row == 1
 	case Import:
 		m.imports.cursor = row
 		m.importToggle()
@@ -236,9 +240,10 @@ func (m *Model) Click(col, line int) Outcome {
 	return Outcome{}
 }
 
-// Wheel moves through the options the way ↑↓ do.
+// Wheel moves through the options the way ↑↓ do, except on the crash
+// report step, where a scroll must not turn reports on.
 func (m *Model) Wheel(step int) Outcome {
-	if m.leaving {
+	if m.leaving || m.Step() == CrashReports {
 		return Outcome{}
 	}
 	m.move(step)
@@ -295,6 +300,8 @@ func (m *Model) confirm() {
 		m.saved.Comfortable = m.chosen.Comfortable
 	case Theme:
 		m.saved.Theme, m.saved.ThemeAuto = m.chosen.Theme, m.chosen.ThemeAuto
+	case CrashReports:
+		m.saved.CrashReports = m.chosen.CrashReports
 	}
 }
 
@@ -311,6 +318,8 @@ func (m *Model) move(delta int) {
 	case Theme:
 		count := len(uitheme.Palettes)
 		m.pickTheme((m.themeCursor-1+delta+count)%count + 1)
+	case CrashReports:
+		m.chosen.CrashReports = delta > 0
 	case Import:
 		m.importMove(delta)
 	}

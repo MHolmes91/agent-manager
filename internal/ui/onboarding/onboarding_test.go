@@ -187,7 +187,7 @@ func TestTheLastStepNeedsAnImport(t *testing.T) {
 			saves++
 		}
 	}
-	if saves != 4 || m.Step() != Steps[len(Steps)-1] {
+	if saves != 5 || m.Step() != Steps[len(Steps)-1] {
 		t.Fatalf("walked to %v with %d saves", m.Step(), saves)
 	}
 	for _, key := range []string{"enter", "right", "tab"} {
@@ -261,5 +261,20 @@ func TestHintsUsePortableDirectionsInCompatible(t *testing.T) {
 			}
 		}
 		m.Key(press("enter"))
+	}
+}
+
+func TestCrashReportsStayOffUntilPicked(t *testing.T) {
+	m := New(agents, defaults(), true)
+	walkTo(t, &m, CrashReports)
+	m.Wheel(1)
+	if out := m.Key(press("enter")); out.Action != Save || out.Choices.CrashReports {
+		t.Fatalf("enter without a pick = %+v", out)
+	}
+	m.Key(press("backspace"))
+	frame := m.View(viewContext(80, 21))
+	m.Click(frame.Left, rowOf(t, frame, "send one per crash"))
+	if out := m.Key(press("enter")); !out.Choices.CrashReports {
+		t.Fatalf("a click on On = %+v", out)
 	}
 }
