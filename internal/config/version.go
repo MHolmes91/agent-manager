@@ -86,7 +86,7 @@ func installedVersion(binary string) (version, resolved string, err error) {
 	if err != nil {
 		return "", "", err
 	}
-	resolved, err = filepath.EvalSymlinks(path)
+	resolved, err = resolveProgram(path)
 	if err != nil {
 		return "", "", err
 	}

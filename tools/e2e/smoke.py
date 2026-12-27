@@ -131,6 +131,8 @@ class Sandbox:
                   f'2>{shlex.quote(str(self.artifacts / "manager-stderr.txt"))}; '
                   f'am_status=$?; printf "%s\\n" "$am_status" >{exit_file}; exit "$am_status"')
         self.tmux('set-option', '-w', '-t', session, 'remain-on-exit', 'on')
+        # tmux 3.2a, which RHEL 9 ships, ignores -x and -y on a detached session.
+        self.tmux('resize-window', '-t', session, '-x', '110', '-y', '30')
 
     def wait_manager_exit(self, target, name='manager-exit'):
         # Linux tmux can mark the pane dead and never record its status, so the

@@ -95,7 +95,8 @@ func TestFillBackdropRedrawsNarrowKeycap(t *testing.T) {
 	}
 	waitFor("AAAAAAAAAA")
 	line := waitFor("BBBBBBBB")
-	if line != "1\ufe0f\u20e3BBBBBBBB" {
+	// tmux 3.4 gives the enclosing keycap a cell of its own.
+	if line != "1\ufe0f\u20e3BBBBBBBB" && line != "1\ufe0f \u20e3BBBBBBBB" {
 		t.Fatalf("redrawn row = %q, want the keycap and eight B characters without stale text", line)
 	}
 	styled, err := run("capture-pane", "-p", "-e", "-N", "-t", "0")

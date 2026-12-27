@@ -4,6 +4,7 @@ import (
 	uiframe "github.com/YoanWai/agent-manager/internal/ui/frame"
 	"strings"
 
+	"github.com/YoanWai/agent-manager/internal/config"
 	"github.com/YoanWai/agent-manager/internal/keybind"
 	"github.com/YoanWai/agent-manager/internal/systheme"
 	uionboarding "github.com/YoanWai/agent-manager/internal/ui/onboarding"
@@ -55,11 +56,11 @@ func (m *Model) setupProbeCmd() tea.Cmd {
 	if !ok {
 		return nil
 	}
-	commands := make(map[string]string)
+	supported := make(map[string]config.CLI)
 	for _, name := range m.services.cfg.CLINames() {
-		commands[name] = m.services.cfg.CLIs[name].Command
+		supported[name] = m.services.cfg.CLIs[name]
 	}
-	m.enqueueEffect(onboardingruntime.ProbeRequest{Target: setup.ID(), Commands: commands}, 0, false)
+	m.enqueueEffect(onboardingruntime.ProbeRequest{Target: setup.ID(), CLIs: supported}, 0, false)
 	return m.nextEffectCmd()
 }
 

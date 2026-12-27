@@ -37,6 +37,9 @@ func (e MissingToolError) Error() string {
 // whose error also carries how to install it.
 func (cli CLI) CheckInstalled(command string) error {
 	err := CheckInstalled(command)
+	if cli.scriptFor(command) != "" {
+		err = nil
+	}
 	var missing MissingToolError
 	if errors.As(err, &missing) {
 		missing.Install = cli.Install

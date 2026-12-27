@@ -552,9 +552,9 @@ func TestRefreshRepinsAnAgentSplitPane(t *testing.T) {
 
 func agentPaneSize(t *testing.T, id string) (int, int) {
 	t.Helper()
-	out, err := tmuxCmd(t, "list-panes", "-t", "am_"+id, "-f", "#{==:#{pane_index},0}", "-F", "#{pane_width} #{pane_height}").CombinedOutput()
+	out, err := tmuxCmd(t, "display-message", "-p", "-t", "am_"+id+":.0", "#{pane_width} #{pane_height}").CombinedOutput()
 	if err != nil {
-		t.Fatalf("list-panes: %v: %s", err, out)
+		t.Fatalf("display-message: %v: %s", err, out)
 	}
 	fields := strings.Fields(string(out))
 	if len(fields) != 2 {

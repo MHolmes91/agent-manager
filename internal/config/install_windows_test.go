@@ -4,6 +4,7 @@ package config
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -64,5 +65,44 @@ func TestCheckInstalledAcceptsAnExe(t *testing.T) {
 	resolveTo(t, exe)
 	if err := CheckInstalled("tool --flag"); err != nil {
 		t.Fatalf("exe: %v", err)
+	}
+}
+
+// Muse installs a batch file that only hands its arguments to a hidden
+// script, with no .ps1 of its own name.
+func TestAPaneRunsTheScriptBehindABatchFile(t *testing.T) {
+	dir := t.TempDir()
+	shim, script := filepath.Join(dir, "tool.cmd"), filepath.Join(dir, ".tool-launcher.ps1")
+	touch(t, shim)
+	resolveTo(t, shim)
+	cli := CLI{WindowsScript: ".tool-launcher.ps1"}
+	if err := cli.CheckInstalled("tool --flag"); err == nil {
+		t.Fatal("a batch file without its script was accepted")
+	}
+	touch(t, script)
+	if err := cli.CheckInstalled("tool --flag"); err != nil {
+		t.Fatalf("with the script beside it: %v", err)
+	}
+	if got, want := cli.PaneCommand(`tool --prompt 'say "hi"'`), "& '"+script+`' --prompt 'say "hi"'`; got != want {
+		t.Fatalf("pane command = %s, want %s", got, want)
+	}
+}
+
+// filepath.EvalSymlinks fails on some junctions the file opens through.
+func TestInstalledVersionReadsAProgramBehindAJunction(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "release")
+	testenv.Must(t, os.Mkdir(target, 0o755))
+	touch(t, filepath.Join(target, "tool.exe"))
+	link := filepath.Join(dir, "bin")
+	if out, err := exec.Command("cmd", "/c", "mklink", "/J", link, target).CombinedOutput(); err != nil {
+		t.Fatalf("mklink: %v: %s", err, out)
+	}
+	resolveTo(t, filepath.Join(link, "tool.exe"))
+	orig := readVersionOutput
+	readVersionOutput = func(string) ([]byte, error) { return []byte("tool 1.2.3"), nil }
+	t.Cleanup(func() { readVersionOutput = orig })
+	if version, _, err := installedVersion("tool"); err != nil || version != "1.2.3" {
+		t.Fatalf("version = %q, %v", version, err)
 	}
 }

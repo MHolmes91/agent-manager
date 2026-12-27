@@ -1,5 +1,6 @@
 label = "Muse Code"
 command = "muse"
+windows_script = ".muse-launcher.ps1"
 icon = "\U000F0F49"
 resume_by_id_command = "muse resume {id}"
 resume_picker_command = "muse resume"

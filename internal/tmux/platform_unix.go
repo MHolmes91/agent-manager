@@ -305,6 +305,12 @@ func (d *Driver) startSession(id, cwd string, width, height int, scriptPath stri
 	if scriptPath != "" {
 		args = append(args, "exec sh "+ShellQuote(scriptPath))
 	}
+	// tmux 3.2a, which RHEL 9 ships, ignores -x and -y on a detached session.
+	if width > 0 && height > 0 {
+		size := strconv.Itoa(width) + "x" + strconv.Itoa(height)
+		args = append(args, ";", "if-shell", "-F", "-t", windowTarget(id), "#{!=:#{window_width}x#{window_height},"+size+"}",
+			"resize-window -t "+ShellQuote(windowTarget(id))+" -x "+strconv.Itoa(width)+" -y "+strconv.Itoa(height))
+	}
 	_, err := d.run(args...)
 	return err
 }

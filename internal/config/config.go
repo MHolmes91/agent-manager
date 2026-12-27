@@ -58,7 +58,10 @@ type CLI struct {
 	// Install is how to get the CLI on a machine that lacks it.
 	Install deps.Recipe `toml:"install"`
 	// NotOnWindows is why native Windows cannot run the CLI, empty when it can.
-	NotOnWindows  string `toml:"not_on_windows"`
+	NotOnWindows string `toml:"not_on_windows"`
+	// WindowsScript is the PowerShell script beside the vendor's batch file
+	// that the batch file only passes its arguments to. A pane runs the script.
+	WindowsScript string `toml:"windows_script"`
 	ReviveCommand string `toml:"revive_command"`
 	PromptFlag    string `toml:"prompt_flag"`
 	PromptMode    string `toml:"prompt_mode"`

@@ -280,7 +280,7 @@ func Environment(manager *hooks.Manager, toolName string, tool config.CLI, baseC
 	if err := os.MkdirAll(manager.Dir(), 0o755); err != nil {
 		return "", nil, "", err
 	}
-	command := agentCommand(baseCommand)
+	command := agentCommand(tool.PaneCommand(baseCommand))
 	if tool.MCP != nil {
 		registered, err := mcpreg.Apply(tool.MCP, Executable(), manager.Dir(), command, env)
 		var timedOut *mcpreg.TimeoutError

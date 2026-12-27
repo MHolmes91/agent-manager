@@ -14,6 +14,7 @@ import (
 
 	"github.com/YoanWai/agent-manager/internal/testenv"
 	"github.com/YoanWai/agent-manager/internal/tmux"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // A serving control client owns an admitted command even when tmux rejects it:
@@ -1063,7 +1064,8 @@ func TestFocusWatchFramesAgreeWhicheverClientReads(t *testing.T) {
 					t.Fatalf("keeps=%t: watcher lost its client: %v", keeps, lost.err)
 				}
 				got, ok := msg.(Frame)
-				if !ok || !strings.Contains(got.Preview, "\nreaders-agree\n") {
+				// tmux 3.3 opens a row with a reset of the background too.
+				if !ok || !strings.Contains(ansi.Strip(got.Preview), "\nreaders-agree\n") {
 					continue
 				}
 				rows, ok := watch.History(id, 30)
@@ -1084,7 +1086,7 @@ func TestFocusWatchFramesAgreeWhicheverClientReads(t *testing.T) {
 	if historyForked != historyOverControl {
 		t.Fatalf("history differs:\n forked %q\ncontrol %q", historyForked, historyOverControl)
 	}
-	if !strings.Contains(forked, "\x1b[31mrow 39") || !strings.Contains(forked, "界") || !strings.HasSuffix(forked, "\n") {
+	if !strings.Contains(strings.ReplaceAll(forked, "\x1b[49m", ""), "\x1b[31mrow 39") || !strings.Contains(forked, "界") || !strings.HasSuffix(forked, "\n") {
 		t.Fatalf("frame = %q, want the colored rows, the wide cell and the closing line break", forked)
 	}
 	if !strings.Contains(historyForked, "row 10") {
