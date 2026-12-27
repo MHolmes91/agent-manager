@@ -659,6 +659,19 @@ func (h settingsSaveHost) MirrorPrefs(values []uisettings.Readback) string {
 	return h.m.reconcileSettingsPrefs(values)
 }
 
+func (h settingsSaveHost) QueuedSaves() []uipersist.SaveRequest {
+	var requests []uipersist.SaveRequest
+	for _, job := range h.m.effects.Main.Pending {
+		switch request := job.Request.(type) {
+		case uipersist.SaveRequest:
+			requests = append(requests, request)
+		case uilaunch.ChoiceSaveRequest:
+			requests = append(requests, uipersist.SaveRequest{Values: []uisettings.Value{{Key: request.Key, Value: request.Value}}})
+		}
+	}
+	return requests
+}
+
 func (h settingsSaveHost) Restore(values []uisettings.Readback, hiddenRaw string, hiddenErr error, editors *uisettings.EditorsProbe) {
 	if card, open := surfaceOf[*uisettings.Surface](h.m); open {
 		card.State().Restore(values, hiddenRaw, hiddenErr, editors)

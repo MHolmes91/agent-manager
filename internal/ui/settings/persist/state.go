@@ -48,6 +48,8 @@ type Root interface {
 	// MirrorPrefs reconciles the running manager to committed values and
 	// reports how many reads failed, so their prefs keep their state.
 	MirrorPrefs(values []uisettings.Readback) string
+	// QueuedSaves are the saves waiting on the lane, in commit order.
+	QueuedSaves() []SaveRequest
 	Restore(values []uisettings.Readback, hiddenRaw string, hiddenErr error, editors *uisettings.EditorsProbe)
 	Update(staged bool) tea.Cmd
 }

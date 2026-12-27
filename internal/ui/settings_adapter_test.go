@@ -19,6 +19,7 @@ import (
 	"github.com/YoanWai/agent-manager/internal/store"
 	uieffects "github.com/YoanWai/agent-manager/internal/ui/effects"
 	uirelease "github.com/YoanWai/agent-manager/internal/ui/notices/release"
+	uionboarding "github.com/YoanWai/agent-manager/internal/ui/onboarding"
 	"github.com/YoanWai/agent-manager/internal/ui/presentation"
 	uisettings "github.com/YoanWai/agent-manager/internal/ui/settings"
 	uipersist "github.com/YoanWai/agent-manager/internal/ui/settings/persist"
@@ -3230,5 +3231,71 @@ func TestReopenedKeyPickerKeepsPendingSave(t *testing.T) {
 	m.drainEffects(t)
 	if got := storedSessionKeys(t, m).Binding(keybind.Detach).Label(); got != "f9" {
 		t.Fatalf("reopening and closing the picker reverted the accepted binding to %q", got)
+	}
+}
+
+func finishActiveSave(t *testing.T, m *Model) {
+	t.Helper()
+	m.applyTestMsg(t, m.effects.Main.Active.Command())
+}
+
+// Confirming off, on and off again while the first save is out writes the
+// last choice: the first completion leaves the on still queued in the cache,
+// so the second off counts as a change.
+func TestSetupKeepsTheLastChoiceWhileSavesAreQueued(t *testing.T) {
+	m := setupModel(t)
+	for setupState(t, m).Step() != uionboarding.CrashReports {
+		pressKeys(m, enterKey)
+	}
+	m.drainEffects(t)
+	back := tea.KeyMsg{Type: tea.KeyBackspace}
+	pressKeys(m, downKey, enterKey, back, tea.KeyMsg{Type: tea.KeyUp}, enterKey)
+	finishActiveSave(t, m)
+	if got := m.settings.Cache.Value(uisettings.CrashReportsSetting); got != "off" {
+		t.Errorf("the first completion cached %q over the queued off", got)
+	}
+	pressKeys(m, back, downKey, enterKey)
+	m.drainEffects(t)
+	if got := storedSetting(t, m, uisettings.CrashReportsSetting); got != "on" {
+		t.Fatalf("stored crash reports = %q, want the last choice on", got)
+	}
+}
+
+// A completion, failed or not, leaves every newer queued value in the cache
+// and the running preferences.
+func TestSettingsSaveCompletionKeepsQueuedValues(t *testing.T) {
+	density := func(value string) uipersist.SaveRequest {
+		return uipersist.SaveRequest{Values: []uisettings.Value{{Key: uisettings.ListDensitySetting, Value: value}}}
+	}
+	for name, failed := range map[string]error{"committed": nil, "failed": errors.New("disk full")} {
+		t.Run(name, func(t *testing.T) {
+			m := buildModel(t)
+			m.prefs.comfortableRows = true
+			m.settings.Cache.ApplyValues(density("comfortable").Values)
+			newer := density("comfortable")
+			newer.Hidden = []string{"codex"}
+			m.settings.Cache.ApplyHidden(newer.Hidden)
+			m.enqueueEffect(newer, 0, false)
+			m.saveChoiceSetting(uisettings.DefaultToolSetting, "claude")
+
+			older := density("compact")
+			older.Values = append(older.Values, uisettings.Value{Key: uisettings.DefaultToolSetting, Value: "codex"})
+			older.Hidden = []string{}
+			result := uipersist.SaveResult{}
+			if failed != nil {
+				result.Restored = []uisettings.Readback{{Key: uisettings.ListDensitySetting, Value: "compact"}, {Key: uisettings.DefaultToolSetting, Value: "codex"}}
+			}
+			m.applyTestMsg(t, m.settings.ApplySave(settingsSaveHost{m}, older, result, failed))
+
+			if got := m.settings.Cache.Value(uisettings.ListDensitySetting); got != "comfortable" || !m.prefs.comfortableRows {
+				t.Errorf("density cached %q, running comfortable %v, want the queued comfortable", got, m.prefs.comfortableRows)
+			}
+			if got := m.settings.Cache.Value(uisettings.DefaultToolSetting); got != "claude" {
+				t.Errorf("default tool cached %q, want the queued claude", got)
+			}
+			if hidden := m.settings.Cache.Hidden(); len(hidden) != 1 || !hidden["codex"] {
+				t.Errorf("hidden CLIs cached %v, want the queued codex", hidden)
+			}
+		})
 	}
 }
