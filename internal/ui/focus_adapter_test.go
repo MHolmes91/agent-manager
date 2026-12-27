@@ -484,3 +484,25 @@ func TestFocusedClipboardWriteReachesTheTerminal(t *testing.T) {
 		t.Fatalf("terminal got %q, want %q", got, want)
 	}
 }
+
+// The status line that names a hovered link is part of the frame, so a hover
+// that enters, switches or leaves a link redraws it.
+func TestFocusHoverRedrawsWhenTheLinkChanges(t *testing.T) {
+	m, _ := focusedShotPane(t, 80, 0, 0, "https://example.com/one https://example.com/two rest")
+	m.prepareFrame()
+	pane := m.focus.pane.FrameBox()
+	for _, step := range []struct {
+		name    string
+		x       int
+		redraws bool
+	}{
+		{"onto a link", 2, true}, {"along it", 5, false}, {"onto the next", 27, true}, {"off it", 50, true}, {"over plain text", 51, false},
+	} {
+		const drawn = "drawn before"
+		m.layout.frame = drawn
+		m.Update(tea.MouseMsg{Action: tea.MouseActionMotion, Button: tea.MouseButtonNone, X: pane.X + step.x, Y: pane.Y})
+		if redrew := m.layout.frame != drawn; redrew != step.redraws {
+			t.Errorf("%s: redrew = %v, want %v", step.name, redrew, step.redraws)
+		}
+	}
+}

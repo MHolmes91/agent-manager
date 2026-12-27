@@ -42,7 +42,7 @@ func (m *Model) prepareFrame() {
 	if !m.prefs.terminalBackground && lipgloss.ColorProfile() != termenv.Ascii {
 		frame = uitheme.FillBackdrop(frame, m.layout.width, uitheme.Current().Bg, uitheme.Current().Text)
 	}
-	m.layout.frame = frame
+	m.layout.frame, m.layout.frameLink = frame, m.hoveredLink()
 }
 
 func (m *Model) renderFrame() string {
