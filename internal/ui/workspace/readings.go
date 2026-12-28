@@ -47,6 +47,15 @@ func ComputerLines(r Readings, net Net, width int, mode presentation.GlyphMode) 
 
 	lines := []string{pad + uitheme.SubtleStyle().Render("computer")}
 	lines = append(lines, meter("cpu", r.CPUPercent, r.CPUOK, ""))
+	if r.LoadOK {
+		perCPU := r.Load1 / float64(r.LoadCPUs) * 100
+		// Always one row, since each one here is a session less in the list.
+		line := meter("load", perCPU, true, loadAverages(r))
+		if ansi.StringWidth(line) > width {
+			line = meter("load", perCPU, true, fmt.Sprintf("%.2f", r.Load1))
+		}
+		lines = append(lines, line)
+	}
 	if r.MemOK {
 		lines = append(lines, wrapped("mem", r.MemPercent,
 			uiframe.HumanBytes(r.MemUsed)+"/"+uiframe.HumanBytes(r.MemTotal))...)
@@ -85,6 +94,10 @@ func ComputerLines(r Readings, net Net, width int, mode presentation.GlyphMode) 
 	return append(lines, "")
 }
 
+func loadAverages(r Readings) string {
+	return fmt.Sprintf("%.2f/%.2f/%.2f", r.Load1, r.Load5, r.Load15)
+}
+
 func tempReadings(r Readings) string {
 	styled := make([]string, 0, 3)
 	for _, reading := range Temperatures(r) {
@@ -116,6 +129,9 @@ func FootLine(r Readings, net Net, width int, mode presentation.GlyphMode) []str
 			value += " charging"
 		}
 		parts = append(parts, reading("batt", value, true))
+	}
+	if r.LoadOK {
+		parts = append(parts, reading("load", loadAverages(r), true))
 	}
 	if temps := tempReadings(r); temps != "" {
 		parts = append(parts, uitheme.LabelStyle().Render("temp ")+temps)
