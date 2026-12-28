@@ -52,6 +52,20 @@ func (e *Engine) FullTurnText(tool, pane string) (text string, bounded, ok bool)
 	return text, opening >= 0 && !fromPane, true
 }
 
+// NewestTurn is the newest prompt a pane shows and the prose written under
+// it. A prompt with no reply yet has no prose: the turn above it can run
+// off the top, where the pane's height decides how much of it is left.
+func (e *Engine) NewestTurn(tool, pane string) (echo, prose string) {
+	echo, _ = e.LastUserEcho(tool, pane)
+	if echo == "" {
+		return "", ""
+	}
+	tr := e.tools[tool]
+	region, _ := tr.activityRegion(pane)
+	body, _, afterEcho := tr.newestTurn(strings.Split(region, "\n"))
+	return echo, tr.turnProse(body, afterEcho)
+}
+
 // AwaitsReply reports a resting pane whose newest prompt, once sent, has no
 // reply yet. A tool that closes its turns on a summary would have matched it,
 // and one that opens its replies on a marker shows it under the prompt, or has

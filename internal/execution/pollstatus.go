@@ -147,11 +147,10 @@ type turnMark struct {
 // changes and that moves the region's top edge.
 func (p *Runner) unseenTurn(sess store.Session, pane string, width int, verdict string, marks map[string]turnMark) bool {
 	text := p.engine.Plain(sess.Tool, pane)
-	echo, _ := p.engine.LastUserEcho(sess.Tool, text)
+	echo, prose := p.engine.NewestTurn(sess.Tool, text)
 	if echo == "" {
 		return false
 	}
-	prose, _, _ := p.engine.FullTurnText(sess.Tool, text)
 	mark := turnMark{sum: hashString(echo + "\x00" + prose), width: width}
 	marks[sess.ID] = mark
 	previous, seen := p.turnMarks[sess.ID]
