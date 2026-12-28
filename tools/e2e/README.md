@@ -43,6 +43,14 @@ baseline, asserting Help remains open at the exact keyboard-only scroll
 position. Poll waits require an observable condition. The cadence starts at 50ms and
 widens with elapsed time to at most 500ms; it is never a transition delay.
 
+A release or nightly build opens its first-run setup on a fresh profile, and a
+`dev` build never does. The smoke leaves the setup with Escape and `y`, then
+follows the same steps, so `--binary` also takes a downloaded release. The
+sandbox puts a fixture `gsettings` first on PATH. It states a color preference,
+which on Linux keeps the setup from asking the terminal for its background:
+that question switches the tty to non-blocking reads, and a key pressed
+meanwhile can end the manager's input.
+
 Two rules keep these scenarios honest on a slower runner.
 
 **Wait for the condition, never for the clock.** A transition is awaited by
@@ -63,6 +71,19 @@ This is bounded local tmux evidence, not the supported terminal/platform/tool
 matrix. CI runs this smoke in its own job and retains evidence artifacts for
 seven days. CLI, stdio MCP, headless/extension flows, historical released
 clients, and real SSH remain separate acceptance work.
+
+## Upgrade
+
+```sh
+python3 tools/e2e/upgrade_scenario.py --previous-binary /path/to/older/agent-manager --binary /path/to/newer/agent-manager
+```
+
+Both binaries are release builds. The older one creates the profile and one
+running terminal, then quits. The newer one is renamed over it at the same path.
+It has to report the update, list the terminal under its old name, keep its tmux
+session, pane and shell process, and pass a command to that shell before it
+quits with a zero exit. `tools/release-check/release_smoke.py` downloads a
+published build and the release before it, and runs this and the smoke on them.
 
 ## Dialog and accepted-write drain scenarios
 
@@ -164,6 +185,6 @@ or the Linux/SSH platform matrix.
 python3 tools/e2e/ssh_scenarios.py --binary /tmp/agent-manager-e2e
 ```
 
-A fixture `ssh` first on PATH drops every argument but the remote command and runs it with `/bin/sh -c` under a second disposable HOME and its own short tmux socket directory, so the "host" is a real agent-manager with its own profile and no network, keys or `~/.ssh`. A copy of the binary, first on PATH at a path unique to the run, serves both sides. The scenario seeds an agent on the host through its CLI, adds the connection through the `C` dialog, waits for the remote row, renames it and back and renames a remote group with `r`, checking each name in the host's store, answers it from the quick bar and checks the prompt reached the host's pane with nothing queued in its inbox, moves the grouped agent to the host's root with `m` and checks the host filed it there, kills the first and checks its tmux session is gone on the host. It then revives, archives and restores it, deletes a second agent and checks the host's store no longer has it, attaches to the first and detaches, and starts an agent, a terminal and a group there. It deletes that group with its agents, refused once because an agent arrived while the confirm was open and once because one was swapped for another, then for real, and checks the host kept or lost them. It requires that the local store holds the connection and no sessions. A second connection whose ssh fails shows as unreachable. The first refresh starts the host's headless manager.
+A fixture `ssh` first on PATH drops every argument but the remote command and runs it with `/bin/sh -c` under a second disposable HOME and its own short tmux socket directory, so the "host" is a real agent-manager with its own profile and no network, keys or `~/.ssh`. A copy of the binary, first on PATH at a path unique to the run, serves both sides. The scenario seeds an agent on the host through its CLI, adds the connection through the `C` dialog, waits for the remote row, renames it and back and renames a remote group with `r`, checking each name in the host's store, answers it from the quick bar and checks the prompt reached the host's pane with nothing queued in its inbox, moves the grouped agent to the host's root with `m` and checks the host filed it there, kills the first and checks its tmux session is gone on the host. It then revives, archives and restores it, deletes a second agent and checks the host's store no longer has it, attaches to the first and detaches, and starts an agent, a terminal and a group there. It deletes that group with its agents, refused once because an agent arrived while the confirm was open and once because one was swapped for another, then for real, and checks the host kept or lost them. It requires that the local store holds the connection and no sessions. A second connection whose ssh fails shows as unreachable, and `K` and `J` move it above the first and back, checked in the store and in the list. The first refresh starts the host's headless manager.
 
 Cleanup ends every process by PID: the binary copy's processes (the host's `serve` among them) and the tmux servers on the run's own sockets, listed in `ended-processes.json`. No `kill-server` is sent.

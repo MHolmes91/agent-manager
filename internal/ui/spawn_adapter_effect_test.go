@@ -12,6 +12,8 @@ import (
 	uieffects "github.com/YoanWai/agent-manager/internal/ui/effects"
 	uilaunch "github.com/YoanWai/agent-manager/internal/ui/spawn/launch"
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 type blockedDirectoryPreflight struct {
@@ -100,12 +102,8 @@ func TestQuickPreflightCapturesTargetBeforeCursorMoves(t *testing.T) {
 	m := buildModel(t)
 	backend := t.TempDir()
 	frontend := t.TempDir()
-	if err := m.services.store.CreateGroup("backend", backend); err != nil {
-		t.Fatal(err)
-	}
-	if err := m.services.store.CreateGroup("frontend", frontend); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.CreateGroup("backend", backend))
+	testenv.Must(t, m.services.store.CreateGroup("frontend", frontend))
 	m.applyCmd(t, m.refreshCmd())
 	m.selectGroupRow(t, "backend")
 	m.openQuickMode()
@@ -618,10 +616,10 @@ func TestSpawnRepeatedSubmitKeepsOneAcceptedJob(t *testing.T) {
 func TestSpawnRetryRetainsManagerAndConversationIdentity(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	tool := m.services.cfg.Tools["claude"]
+	tool := m.services.cfg.CLIs["claude"]
 	tool.Command = "am-missing-cli-xyz"
 	tool.SessionIDFlag = "--session-id"
-	m.services.cfg.Tools["claude"] = tool
+	m.services.cfg.CLIs["claude"] = tool
 	command := submitFormSpawn(t, m, "agent", t.TempDir())
 	first := m.effects.Main.Active.Request.(uilaunch.Request)
 	msg := command().(uieffects.Completed)

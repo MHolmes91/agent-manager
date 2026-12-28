@@ -13,6 +13,8 @@ import (
 	uigeometrypanes "github.com/YoanWai/agent-manager/internal/ui/geometry/panes"
 	uiinstall "github.com/YoanWai/agent-manager/internal/ui/launchhint/install"
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestSplitWidthsUsesRatio(t *testing.T) {
@@ -550,9 +552,9 @@ func TestRefreshRepinsAnAgentSplitPane(t *testing.T) {
 
 func agentPaneSize(t *testing.T, id string) (int, int) {
 	t.Helper()
-	out, err := tmuxCmd(t, "list-panes", "-t", "am_"+id, "-f", "#{==:#{pane_index},0}", "-F", "#{pane_width} #{pane_height}").CombinedOutput()
+	out, err := tmuxCmd(t, "display-message", "-p", "-t", "am_"+id+":.0", "#{pane_width} #{pane_height}").CombinedOutput()
 	if err != nil {
-		t.Fatalf("list-panes: %v: %s", err, out)
+		t.Fatalf("display-message: %v: %s", err, out)
 	}
 	fields := strings.Fields(string(out))
 	if len(fields) != 2 {
@@ -575,9 +577,7 @@ func TestStartupPreservesExistingPaneHeight(t *testing.T) {
 		t.Fatal(err)
 	}
 	loaded, err := New(m.services.cfg, m.services.store, m.services.tmux, m.services.engine, m.services.hooks, "dev")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	loaded.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
 	loaded.applyCmd(t, loaded.refreshCmd())
 	if _, h := windowSize(t, id); h < 80 {

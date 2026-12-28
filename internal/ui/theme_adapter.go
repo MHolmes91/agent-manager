@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"os"
+	"slices"
 	"strconv"
 
 	"github.com/YoanWai/agent-manager/internal/status"
@@ -13,13 +15,12 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
-// hostPalette is the host terminal's 16 standard colors, read once at
-// startup before the TUI owns the terminal.
+// hostPalette is the latest immutable snapshot of the host terminal colors.
 var hostPalette []string
 
 // SetHostPalette records the host terminal's 16 standard colors for every
 // pane theme published after it.
-func SetHostPalette(palette []string) { hostPalette = palette }
+func SetHostPalette(palette []string) { hostPalette = slices.Clone(palette) }
 
 // paneTheme is the backdrop and text color an agent pane sits on: the
 // theme's own, the same colors the terminal is set to and the capture is
@@ -54,18 +55,18 @@ func ResetTerminalColors() {
 	emitToTerminal("\x1b]110\x07\x1b]111\x07")
 }
 
-// emitToTerminal sends a control sequence to whatever is actually drawing
-// the window. Run under tmux, only the passthrough envelope goes out: a
-// plain OSC would make tmux recolor our pane's default background, and a
-// recolored pane paints as explicit color while the terminal's padding
-// keeps blending its own — the exact ring the backdrop scheme exists to
-// avoid. EnableTerminalPassthrough must have opened the envelope first.
+// emitToTerminal sends the color sequences to the terminal, unless a tmux
+// hosts the manager: that terminal's default colors are shared by every pane
+// and window of the hosting session, and a killed manager never resets them.
 func emitToTerminal(seq string) {
+	if os.Getenv("TMUX") != "" {
+		return
+	}
 	_ = termseq.Emit(seq)
 }
 
-// EnableTerminalPassthrough opens the tmux passthrough envelope the backdrop
-// sync and the clipboard fallback both write through.
+// EnableTerminalPassthrough opens the tmux passthrough envelope the clipboard
+// fallback, notifications and pointer shape write through.
 func EnableTerminalPassthrough() {
 	termseq.EnablePassthrough()
 }
@@ -111,7 +112,7 @@ func padRight(s string, width int) string {
 // inboxBadge marks a session another agent has messages waiting for, in
 // the manager's own accent so it cannot be read as a state the agent is in.
 func inboxBadge(g presentation.GlyphSet, count int) string {
-	return uitheme.InboxBadgeStyle().Render(g.InboxGlyph + strconv.Itoa(count))
+	return uitheme.InboxBadgeStyle().Render(g.InboxGlyph + " " + strconv.Itoa(count))
 }
 
 // afterTurnGlyph makes a requested archive or kill visible while the agent
@@ -146,6 +147,8 @@ func (m *Model) glyphs() presentation.GlyphSet {
 
 type preferences struct {
 	glyphMode presentation.GlyphMode
+	// agentIcons mirrors the persisted agent icons row.
+	agentIcons bool
 	// focusOnEnter mirrors the persisted focus-key setting; the footer
 	// reads it every frame, so it lives here instead of the store.
 	focusOnEnter bool

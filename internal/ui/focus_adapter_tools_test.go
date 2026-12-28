@@ -10,8 +10,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/YoanWai/agent-manager/clis"
 	"github.com/YoanWai/agent-manager/internal/config"
 	"github.com/YoanWai/agent-manager/internal/status"
+	"github.com/YoanWai/agent-manager/internal/testenv"
 	"github.com/YoanWai/agent-manager/internal/tmux"
 	uifocus "github.com/YoanWai/agent-manager/internal/ui/focus"
 	tea "github.com/charmbracelet/bubbletea"
@@ -55,12 +57,12 @@ var builtinKeyModes = map[string]struct {
 // send them as Enter and submit the prompt. Each built-in CLI is accounted for
 // by the key mode its pane was seen in.
 func TestFocusedModifiedEnterFollowsEachToolsKeyMode(t *testing.T) {
-	shipped, err := config.Default()
+	shipped, err := clis.Default()
 	if err != nil {
 		t.Fatalf("default config: %v", err)
 	}
-	for name, tool := range shipped.Tools {
-		if _, ok := builtinKeyModes[name]; !ok && !tool.Shell {
+	for name := range shipped.CLIs {
+		if _, ok := builtinKeyModes[name]; !ok {
 			t.Errorf("built-in tool %q has no key mode in builtinKeyModes; read its pane's #{pane_key_mode} and add it", name)
 		}
 	}
@@ -93,36 +95,29 @@ func focusedKeysRead(t *testing.T, mode paneKeyMode) string {
 	toolName := string(mode) + "-keys"
 	dir := t.TempDir()
 	keys := filepath.Join(dir, "keys")
-	m.services.cfg.Tools[toolName] = config.Tool{Command: `sh -c '` + request + `: > ready; exec head -n 1 > keys'`, DefaultStatus: status.Idle}
+	m.services.cfg.CLIs[toolName] = config.CLI{Command: `sh -c '` + request + `: > ready; exec head -n 1 > keys'`, DefaultStatus: status.Idle}
 	createSessionOn(t, m, toolName, toolName, dir)
 	m.selectSessionRow(t, toolName)
 	sessID := railSelectedSession(m).ID
 	// A ready file, not waitForPaneChild: on Windows the pane's child stays
 	// sh while head runs beneath it.
 	ready := filepath.Join(dir, "ready")
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-		if _, err := os.Stat(ready); err == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the pane never started its key reader")
-		}
+	if !testenv.WaitFor(10*time.Second, func() bool {
+		_, err := os.Stat(ready)
+		return err == nil
+	}) {
+		t.Fatal("the pane never started its key reader")
 	}
 	if mode == extendedKeys && tmuxAtLeast(t, 3, 5) {
-		deadline := time.Now().Add(10 * time.Second)
 		var keyMode string
-		for time.Now().Before(deadline) {
+		if !testenv.WaitFor(10*time.Second, func() bool {
 			out, err := tmuxCmd(t, "display-message", "-p", "-t", tmux.PaneTarget(sessID), "#{pane_key_mode}").Output()
 			if err != nil {
 				t.Fatalf("read pane key mode: %v", err)
 			}
 			keyMode = strings.TrimSpace(string(out))
-			if strings.HasPrefix(keyMode, "Ext ") {
-				break
-			}
-			time.Sleep(20 * time.Millisecond)
-		}
-		if !strings.HasPrefix(keyMode, "Ext ") {
+			return strings.HasPrefix(keyMode, "Ext ")
+		}) {
 			t.Fatalf("pane key mode = %q, want Ext", keyMode)
 		}
 	}
@@ -142,15 +137,15 @@ func focusedKeysRead(t *testing.T, mode paneKeyMode) string {
 		*m = *updated.(*Model)
 		m.drainEffects(t)
 	}
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
-		if data, err := os.ReadFile(keys); err == nil && len(data) > 0 {
-			return string(data[:len(data)-1])
-		}
-		time.Sleep(20 * time.Millisecond)
+	var data []byte
+	if !testenv.WaitFor(10*time.Second, func() bool {
+		var err error
+		data, err = os.ReadFile(keys)
+		return err == nil && len(data) > 0
+	}) {
+		t.Fatalf("the pane never wrote %s", keys)
 	}
-	t.Fatalf("the pane never wrote %s", keys)
-	return ""
+	return string(data[:len(data)-1])
 }
 
 func tmuxAtLeast(t *testing.T, major, minor int) bool {

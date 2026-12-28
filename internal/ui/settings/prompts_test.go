@@ -18,7 +18,7 @@ func openPromptsOn(t *testing.T, rows ...Prompt) (*State, Context) {
 	t.Helper()
 	ctx := testContext()
 	s := openState(ctx)
-	s.Field = FieldPrompts
+	s.Show(FieldPrompts)
 	if result := press(&s, ctx, "enter"); !result.LoadPrompts || !s.Prompts.Open() {
 		t.Fatalf("enter on the saved prompts row = %+v", result)
 	}
@@ -88,7 +88,7 @@ func TestPromptsPanelKeepsTheEditorWhenASaveIsRefused(t *testing.T) {
 func TestPromptsPanelIgnoresAReadItMovedOnFrom(t *testing.T) {
 	ctx := testContext()
 	s := openState(ctx)
-	s.Field = FieldPrompts
+	s.Show(FieldPrompts)
 	press(&s, ctx, "enter")
 	late := s.Prompts.Gen()
 	press(&s, ctx, "n")
@@ -143,5 +143,19 @@ func TestPromptsPanelEditorKeepsTextAsWritten(t *testing.T) {
 		if result.SavePrompt == nil || result.SavePrompt.Prompt.Text != text || result.SavePrompt.Previous != "Literal" {
 			t.Fatalf("save of a %d byte prompt = %+v", len(text), result.SavePrompt)
 		}
+	}
+}
+
+func TestPromptsPanelArrowsWrap(t *testing.T) {
+	s, ctx := openPromptsOn(t, Prompt{Name: "a"}, Prompt{Name: "b"}, Prompt{Name: "c"})
+	if press(s, ctx, "up"); s.Prompts.cursor != 2 {
+		t.Fatalf("up from the first prompt: cursor = %d, want 2", s.Prompts.cursor)
+	}
+	if press(s, ctx, "down"); s.Prompts.cursor != 0 {
+		t.Fatalf("down from the last prompt: cursor = %d, want 0", s.Prompts.cursor)
+	}
+	empty, ctx := openPromptsOn(t)
+	if press(empty, ctx, "up", "down"); empty.Prompts.cursor != 0 {
+		t.Fatalf("an empty list moved the cursor to %d", empty.Prompts.cursor)
 	}
 }

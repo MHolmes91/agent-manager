@@ -1,11 +1,76 @@
 package rail
 
 import (
+	"errors"
 	"testing"
 	"time"
 
+	"github.com/YoanWai/agent-manager/internal/ui/theme"
 	tea "github.com/charmbracelet/bubbletea"
 )
+
+func TestAFailedDropPutsTheLiftedRowDown(t *testing.T) {
+	model := New(nil)
+	model.Reconcile(Snapshot{Groups: []string{"alpha", "beta"}, Sessions: []Session{{ID: "mover", Name: "mover", Group: "alpha"}}})
+	model.Focus(Selection{Kind: SessionRow, SessionID: "mover", Group: "alpha"})
+	model.enterReorder("s:mover")
+	drop, ok := model.resolveDrop(Selection{Kind: GroupRow, Group: "beta"})
+	if !ok {
+		t.Fatal("no drop into beta")
+	}
+	request, ok := model.dropMutation(drop)
+	if !ok {
+		t.Fatal("no mutation for the drop into beta")
+	}
+	decision := model.ApplyMutation(request, errors.New("store is locked"))
+	if decision.Error == "" || model.Reordering() {
+		t.Fatalf("a failed drop gave error %q, lifted = %v; want the error and the row put down", decision.Error, model.Reordering())
+	}
+}
+
+func TestAFailedDropLeavesALaterLiftAlone(t *testing.T) {
+	for _, later := range []string{"s:other", "s:mover"} {
+		model := New(nil)
+		model.Reconcile(Snapshot{Groups: []string{"alpha", "beta"}, Sessions: []Session{{ID: "mover", Name: "mover", Group: "alpha"}, {ID: "other", Name: "other", Group: "alpha"}}})
+		model.Focus(Selection{Kind: SessionRow, SessionID: "mover", Group: "alpha"})
+		model.enterReorder("s:mover")
+		drop, ok := model.resolveDrop(Selection{Kind: GroupRow, Group: "beta"})
+		if !ok {
+			t.Fatal("no drop into beta")
+		}
+		request, ok := model.dropMutation(drop)
+		if !ok {
+			t.Fatal("no mutation for the drop into beta")
+		}
+		// A row, the same one or another, is lifted while the drop is still saving.
+		model.finishReorder()
+		model.enterReorder(later)
+		model.ApplyMutation(request, errors.New("store is locked"))
+		if !model.Reordering() {
+			t.Fatalf("the failed drop of mover put down the later lift of %s", later)
+		}
+		model.ApplyMutation(request, nil)
+		if !model.Reordering() {
+			t.Fatalf("the saved drop of mover put down the later lift of %s", later)
+		}
+	}
+}
+
+func TestAFailedPutBackKeepsTheRowLiftedForAnotherEsc(t *testing.T) {
+	model := New(nil)
+	model.Reconcile(Snapshot{Sessions: []Session{{ID: "one", Name: "one"}, {ID: "two", Name: "two"}}})
+	model.Focus(Selection{Kind: SessionRow, SessionID: "one"})
+	model.enterReorder("s:one")
+	model.reorder.offset = -1
+	requests := model.planUndo()
+	if len(requests) == 0 || requests[len(requests)-1].FinishLift != model.reorder.lift {
+		t.Fatalf("esc planned %+v, want a put-back that ends the lift of one", requests)
+	}
+	model.ApplyMutation(requests[len(requests)-1], errors.New("store is locked"))
+	if !model.Reordering() {
+		t.Fatal("a failed put-back ended the lift, so esc cannot try again")
+	}
+}
 
 func TestResolveDropKindsStayInsideRailPolicy(t *testing.T) {
 	model := New(nil)
@@ -71,7 +136,7 @@ func TestDragEdgeSchedulesTypedAutoscroll(t *testing.T) {
 	model.rebuildRows()
 	model.Focus(model.rows[1].selection())
 	model.enterReorder(model.rows[1].key())
-	frame := model.Render(RenderContext{Width: 30, Height: 5, TerminalWidth: 80, TerminalHeight: 24}, Frame{})
+	frame := model.Render(RenderContext{Width: 30, Height: 5, TerminalWidth: 80, TerminalHeight: 24, Theme: theme.Palettes[0]}, Frame{})
 	last := len(frame.Lines) - 1
 	decision := model.Mouse(tea.MouseMsg{X: 2, Y: last, Action: tea.MouseActionMotion, Button: tea.MouseButtonLeft}, frame, MouseContext{FullWidth: true})
 	if decision.AutoScroll == nil || decision.AutoScroll.Lift != model.reorder.lift {

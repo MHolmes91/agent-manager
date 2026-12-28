@@ -19,14 +19,13 @@ from pathlib import Path
 
 from smoke import Sandbox, profile_dir
 
-BUILTIN_TOOLS = ('antigravity', 'claude', 'command-code', 'codex', 'gemini',
-                 'grok', 'hermes', 'muse', 'opencode', 'pi', 'terminal')
+ROOT = Path(__file__).resolve().parents[2]
 FAKE_CLI = 'command-code'
 FAKE_BIN = 'cmd'
-# [tools.*] blocks in config.toml only ignore builtins, so the fixture swap
-# must live on PATH, not in the file; hidden_tools keeps the pickers to the
-# two fixture tools.
-HIDDEN_TOOLS = [name for name in BUILTIN_TOOLS if name != FAKE_CLI]
+# The stand-in takes the CLI's place on PATH, and hidden_tools keeps every
+# other CLI out of the pickers.
+HIDDEN_TOOLS = [folder.parent.name for folder in ROOT.glob('clis/*/cli.toml')
+                if folder.parent.name != FAKE_CLI]
 READY_MARKER = 'fixture-cli ready'
 SESSION_NAME = 'fixagent'
 
@@ -119,21 +118,56 @@ def frame(sandbox, name, present, absent=''):
                         lambda value: present in value and (not absent or absent not in value))
 
 
-def select_setting(sandbox, label, marker):
+SETTINGS_SECTIONS = ('Theme / appearance', 'Review', 'Input', 'Sessions', 'Notifications', 'About / help')
+
+
+def settings_title(label):
+    """A card titled label, after the settings glyph of either mode."""
+    return r'[⚙#] ' + re.escape(label)
+
+
+def settings_closed(sandbox, step, timeout=12):
+    """Wait for the list with no Settings card: a section page names itself in its title."""
+    pages = '|'.join(settings_title(label) for label in SETTINGS_SECTIONS)
+    return sandbox.wait(step, lambda: capture(sandbox),
+                        lambda value: 'A G E N T' in value and 'Settings' not in value
+                        and not re.search(pages, value), timeout=timeout)
+
+
+def close_settings(sandbox, step):
+    key(sandbox, 'Escape')
+    settings_closed(sandbox, step)
+
+
+def open_section(sandbox, label, marker, timeout=12):
+    """Open a section of the Settings list by its label."""
+    select_setting(sandbox, label, marker, timeout)
+    key(sandbox, 'Enter')
+    return sandbox.wait('settings-section-' + label.split()[0].lower(), lambda: capture(sandbox),
+                        lambda value: re.search(settings_title(label), value) is not None, timeout=timeout)
+
+
+def leave_section(sandbox, timeout=12):
+    key(sandbox, 'Escape')
+    sandbox.wait('settings-section-left', lambda: capture(sandbox),
+                 lambda value: re.search(settings_title('Settings'), value) is not None, timeout=timeout)
+
+
+def select_setting(sandbox, label, marker, timeout=12):
     def selected():
         match = re.search(r'│\s+' + re.escape(marker) + r' ([^│\n]+)', capture(sandbox))
         return match.group(1).strip() if match else ''
 
-    step = 'settings-' + label.replace(' ', '-')
-    current = sandbox.wait(step + '-start', selected, bool)
+    step = 'settings-' + label.replace(' / ', '-').replace(' ', '-')
+    current = sandbox.wait(step + '-start', selected, bool, timeout=timeout)
     seen = set()
     while current not in seen:
-        if current.startswith(label + ' '):
+        if current == label or current.startswith(label + ' '):
             return
         seen.add(current)
         key(sandbox, 'Down')
         current = sandbox.wait(f'{step}-{len(seen)}', selected,
-                               lambda value: value and value != current)
+                               lambda value: value and value != current, timeout=timeout)
     raise AssertionError(f'Settings field {label!r} was not found')
 
 
@@ -206,6 +240,35 @@ def row_selected(frame, name):
     return re.search(r'^[^\n]*\b' + re.escape(name) + r'\b', detail, re.MULTILINE) is not None
 
 
+def preview_box(frame):
+    """The pane box the preview draws, as columns x rows: the rows between its last two rules."""
+    lines = [line.rstrip() for line in preview_of(frame).splitlines()]
+    rules = [index for index, line in enumerate(lines) if line and set(line) == {'─'}]
+    if len(rules) < 2:
+        return ''
+    return f'{len(lines[rules[-1]])}x{rules[-1] - rules[-2] - 1}'
+
+
+def wait_pane_box(sandbox, pane, step):
+    """Wait until the store and the agent pane hold the box the preview draws.
+
+    A poll pass that finds a new box queues a pane resize on the main effect
+    lane, which writes the box to the store before it pins the panes. A store
+    lock taken while that resize is owed blocks it, and the work the lock is
+    meant to hold queues behind it instead of running.
+    """
+    db = profile_dir(sandbox) / 'state.db'
+
+    def sizes():
+        with contextlib.closing(sqlite3.connect(str(db), timeout=5)) as conn:
+            row = conn.execute("SELECT value FROM settings WHERE key='pane_size'").fetchone()
+        pinned = sandbox.tmux('display-message', '-p', '-t', pane, '#{pane_width}x#{pane_height}',
+                              socket='agentmgr').stdout.strip()
+        return ' '.join((preview_box(capture(sandbox)), row[0] if row else '', pinned))
+
+    sandbox.wait(step, sizes, lambda value: len(value.split()) == 3 and len(set(value.split())) == 1)
+
+
 def agent_panes(sandbox, command, name='pane'):
     value = sandbox.wait(f'{name}-{command[:12]}',
                          lambda: sandbox.tmux('list-panes', '-a', '-F',
@@ -276,7 +339,7 @@ def scenario(sandbox, binary, glyph_mode='advanced'):
     sandbox.wait('quick-prompt-reached-pane', lambda: pane_text(sandbox, pane),
                  lambda text: 'scen-quick-input' in text)
     key(sandbox, 'Escape')
-    key(sandbox, 'T')
+    key(sandbox, 't')
     frame(sandbox, 'terminal-tab', 'terminal-')
     key(sandbox, 'g')
     frame(sandbox, 'group-form', 'New Group')
@@ -304,19 +367,23 @@ def scenario(sandbox, binary, glyph_mode='advanced'):
     renamed = [row for row in store_sessions(sandbox) if row['name'] == name + 'X']
     assert renamed and renamed[0]['group'] == 'scen-group', f'rename not persisted in group: {renamed}'
     key(sandbox, 's')
+    open_section(sandbox, 'Theme / appearance', marker)
     frame(sandbox, 'settings-open', 'compact')
     select_setting(sandbox, 'list density', marker)
     key(sandbox, 'Right')
     sandbox.wait('settings-density-cycled', lambda: capture(sandbox), lambda value: 'comfortable' in value)
-    key(sandbox, 'Escape')
+    leave_section(sandbox)
+    close_settings(sandbox, 'settings-closed')
     def density():
         with sqlite3.connect(profile_dir(sandbox) / 'state.db') as conn:
             row = conn.execute("SELECT value FROM settings WHERE key='list_density'").fetchone()
         return row[0] if row else ''
     sandbox.wait('settings-persisted', density, lambda value: value == 'comfortable')
     key(sandbox, 's')
+    open_section(sandbox, 'Theme / appearance', marker)
     frame(sandbox, 'settings-reopened', 'comfortable')
-    key(sandbox, 'Escape')
+    leave_section(sandbox)
+    close_settings(sandbox, 'settings-reclosed')
     select_row(sandbox, name + 'X', 'forking')
     key(sandbox, 'f')
     frame(sandbox, 'fork-open', name + 'X-fork')
@@ -398,6 +465,7 @@ def quit_abandon_lifecycle(sandbox, binary):
     sandbox.wait('archive-ready', lambda: pane_text(sandbox, pane),
                  lambda text: READY_MARKER in text)
     select_row(sandbox, name, 'archive-select')
+    wait_pane_box(sandbox, pane, 'archive-pane-box')
     lock = sqlite3.connect(profile_dir(sandbox) / 'state.db', timeout=1)
     lock.execute('BEGIN IMMEDIATE')
     try:
@@ -407,8 +475,8 @@ def quit_abandon_lifecycle(sandbox, binary):
         key(sandbox, 's')
         frame(sandbox, 'archive-settings-responsive', 'Settings')
         key(sandbox, 'C-c')
-        if (sandbox.artifacts / 'manager-exit-code.txt').exists():
-            raise AssertionError('first quit did not wait for the archive')
+        # The first quit names the job it waits on, the running one first.
+        frame(sandbox, 'archive-running', 'finishing session archive before quitting')
         key(sandbox, 'q')
         exit_file = sandbox.artifacts / 'manager-exit-code.txt'
         sandbox.wait('archive-abandon-exit', lambda: exit_file.read_text().strip() if exit_file.exists() else '',
@@ -428,12 +496,11 @@ def main():
     parser.add_argument('--binary', type=Path, help='existing binary; otherwise build once before isolating HOME')
     parser.add_argument('--artifacts', type=Path, help='new output directory (always retained)')
     args = parser.parse_args()
-    root = Path(__file__).resolve().parents[2]
     artifacts = (args.artifacts or Path(tempfile.gettempdir()) / f'am-scenarios-{time.time_ns()}').resolve()
     started = time.monotonic()
     sandbox = Sandbox(artifacts)
     try:
-        binary = ensure_binary(root, artifacts, args.binary)
+        binary = ensure_binary(ROOT, artifacts, args.binary)
         scenario(sandbox, binary, args.glyph_mode)
         cleanup_errors = sandbox.close()
         if cleanup_errors:

@@ -5,7 +5,9 @@ import (
 	"maps"
 	"os"
 	"slices"
+	"strings"
 
+	"github.com/YoanWai/agent-manager/internal/catalog"
 	"github.com/YoanWai/agent-manager/internal/config"
 	"github.com/YoanWai/agent-manager/internal/launch"
 
@@ -32,21 +34,18 @@ import (
 // updates keep landing in the store even while the TUI is suspended
 // inside a tmux attach. Consumers receive typed Result observations.
 type Runner struct {
-	store         *store.Store
-	inboxOwner    sessioncmd.InboxMaintenance
-	tmux          *tmux.Driver
-	engine        *status.Engine
-	hooks         *hooks.Manager
-	gitDrv        *git.Driver
-	statusSources map[string]string
-	sessionStores map[string]string
-	transcripts   map[string]transcriptTailCache
-	mcpStyles     map[string]string
-	reportStyles  map[string]string
-	shellTools    map[string]bool
-	binaries      ToolBinaries
-	interval      time.Duration
-	poke          chan struct{}
+	store       *store.Store
+	inboxOwner  sessioncmd.InboxMaintenance
+	tmux        *tmux.Driver
+	engine      *status.Engine
+	hooks       *hooks.Manager
+	gitDrv      *git.Driver
+	clis        map[string]config.CLI
+	transcripts map[string]transcriptTailCache
+	shellTools  map[string]bool
+	binaries    ToolBinaries
+	interval    time.Duration
+	poke        chan struct{}
 
 	mu              sync.Mutex
 	includeArchived bool
@@ -153,8 +152,58 @@ type quietTimer struct {
 
 // startingGrace caps how long a session may show the launch state before the
 // poll derives its real status regardless, so a tool that never paints its
-// pane does not sit on "starting" forever.
+// pane, or never starts a turn on its prompt, does not sit on "starting"
+// forever.
 const startingGrace = 30 * time.Second
+
+// launchPromptOutstanding reports a launch that owes a turn: an agent paints
+// its empty composer, which reads idle, before it takes the prompt it was
+// given. A relaunched row still carries the prompts of its earlier run.
+func launchPromptOutstanding(sess store.Session) bool {
+	if len(sess.PendingInputs) > 0 {
+		return true
+	}
+	return sess.AgentLaunchedAt.IsZero() && (sess.LaunchPrompt != "" || sess.LastPrompt != "")
+}
+
+// holdLaunch is the status of a launch that still owes a turn on its prompt. A
+// composer at rest there means the agent has not taken the prompt yet, or that
+// its turn ended between two polls; working lets the next ones settle that turn
+// the way they settle any other.
+func (p *Runner) holdLaunch(sess store.Session, pane, newestPrompt, derived string, sent bool) string {
+	text := p.engine.Plain(sess.Tool, pane)
+	// A tool that rests on finished reads so before its first turn too.
+	resting, matched := p.engine.Match(sess.Tool, text)
+	atRest := derived == status.Idle || (derived == status.Finished && !matched && resting == status.Finished)
+	if !atRest {
+		return derived
+	}
+	// A pane read before the prompt was typed can only show an earlier one.
+	if !sent && p.sawLaunchPrompt(sess, text, newestPrompt) && !p.engine.AwaitsReply(sess.Tool, text) {
+		return status.Working
+	}
+	return status.Starting
+}
+
+// sawLaunchPrompt reports the launch prompt above the composer, or as the
+// newest one of a conversation that scrolled it away. A resumed conversation
+// holds earlier prompts, so the text has to be this one's.
+func (p *Runner) sawLaunchPrompt(sess store.Session, text, newestPrompt string) bool {
+	if len(sess.PendingInputs) > 0 {
+		return false
+	}
+	prompt := sess.LastPrompt
+	if prompt == "" {
+		prompt = launch.DeliveredPrompt(sess.LaunchPrompt)
+	}
+	opening := tmux.MessageOpening(prompt)
+	region, _ := p.engine.ActivityRegion(sess.Tool, text)
+	// Pi and Oh My Pi keep their transcript out of the region.
+	if region == "" {
+		region = text
+	}
+	return strings.Contains(region, opening) || strings.Contains(newestPrompt, opening)
+}
 
 // rowQuoteCap bounds what a row quote stores; a row shows far less, and
 // a flattened message can span a whole pane.
@@ -234,6 +283,12 @@ func (p *Runner) run(ctx context.Context, step func() Result) <-chan Result {
 				case unread := <-results:
 					if unread.Err != nil {
 						result = unread
+					} else if unread.Snapshot.DeliveryErr != nil {
+						if result.Snapshot.DeliveryErr == nil {
+							result.Snapshot.DeliveryErr = unread.Snapshot.DeliveryErr
+						} else {
+							result.Snapshot.DeliveryErr = errors.Join(unread.Snapshot.DeliveryErr, result.Snapshot.DeliveryErr)
+						}
 					}
 				default:
 				}
@@ -406,6 +461,7 @@ func (p *Runner) step(ctx context.Context) Result {
 	paneLastLines := make(map[string]string, len(sessions))
 	panePrompts := make(map[string]string, len(sessions))
 	followFailures := make(map[string]error, len(sessions))
+	var deliveryErrs []error
 	var turnsEnded []string
 	for i, sess := range sessions {
 		if sess.Archived || held[sess.ID] {
@@ -489,6 +545,8 @@ func (p *Runner) step(ctx context.Context) Result {
 			// taken at the start of the pass still names the previous one,
 			// and the quote read next is that conversation's.
 			sess = sessions[i]
+			// The rules read the agent, not the flag the user set on its row.
+			sess.Status = sess.AgentStatus()
 			// A delivery ends in Enter and an end asked for after the turn
 			// acts on the rest read here, so a row with either pending is
 			// read as it is now, not as it was when the pass began.
@@ -509,28 +567,35 @@ func (p *Runner) step(ctx context.Context) Result {
 				if p.unseenTurn(sess, pane, panes[sess.ID].Width, derived, turnMarks) {
 					newStatus = status.Working
 				}
-				// Hold the launch state until the agent first paints its pane,
-				// so a just-created session reads "starting up" rather than
-				// flashing idle before it has booted. A grace cap keeps a tool
-				// that never paints from sticking on starting forever.
-				if sess.Status == status.Starting && !paneBooted(pane) &&
-					time.Since(sess.LaunchTime()) < startingGrace {
+				launching := sess.Status == status.Starting && time.Since(sess.LaunchTime()) < startingGrace
+				if launching && !paneBooted(pane) {
 					newStatus = status.Starting
 				}
+				deliveryFailed := false
 				sent, err := p.maybeSendPendingInputWhenReady(sess, pane, newStatus, agentAlive)
 				if err != nil {
-					return Result{Err: err}
+					deliveryErrs = append(deliveryErrs, err)
+					observed = false
+					deliveryFailed = true
 				}
 				if sent {
-					if prompt := launch.DeliveredPrompt(sess.PendingInputs[0]); prompt != "" {
-						if err := ignoreDeletedSession(p.store.SetLastPrompt(sess.ID, prompt)); err != nil {
-							return Result{Err: err}
+					if err == nil {
+						if prompt := launch.DeliveredPrompt(sess.PendingInputs[0]); prompt != "" {
+							if err := ignoreDeletedSession(p.store.SetLastPrompt(sess.ID, prompt)); err != nil {
+								deliveryErrs = append(deliveryErrs, err)
+							} else {
+								sessions[i].LastPrompt = prompt
+							}
 						}
-						sessions[i].LastPrompt = prompt
 					}
 					sessions[i].PendingInputs = sessions[i].PendingInputs[1:]
 				}
-				observed = !sent
+				if launching && launchPromptOutstanding(sessions[i]) {
+					newStatus = p.holdLaunch(sessions[i], pane, panePrompts[sess.ID], newStatus, sent)
+				}
+				if err == nil {
+					observed = !sent
+				}
 				// Launch inputs open the conversation, so they go first; a
 				// message from another agent waits its turn behind them.
 				// A launch input sent this tick leaves pane and derived
@@ -540,24 +605,28 @@ func (p *Runner) step(ctx context.Context) Result {
 				if fresh && !sent && len(sessions[i].PendingInputs) == 0 {
 					delivered, err = p.maybeDeliverInbox(sess, pane, derived, agentAlive)
 					if err != nil {
-						return Result{Err: err}
+						deliveryErrs = append(deliveryErrs, err)
+						observed = false
+						deliveryFailed = true
 					}
 					// Typing it in starts a turn only the next capture can show.
 					if delivered {
 						newStatus = status.Working
+						observed = false
 					}
 				}
-				// Any real transition re-arms the finished alert.
-				if sess.Acked && newStatus != status.Idle && newStatus != status.Finished {
+				// Any real transition re-arms the finished alert and ends a flag,
+				// which holds only while the agent rests.
+				if newStatus != status.Idle && (sess.Flagged || sess.Acked && newStatus != status.Finished) {
 					if err := ignoreDeletedSession(p.store.SetAcked(sess.ID, false)); err != nil {
 						return Result{Err: err}
 					}
-					sessions[i].Acked = false
+					sessions[i].Acked, sessions[i].Flagged = false, false
 				}
 				if sess.ID == selectedID {
 					preview = pane
 				}
-				if sent || delivered {
+				if sent || delivered || deliveryFailed {
 					readAhead, histories = false, nil
 				}
 			}
@@ -571,24 +640,24 @@ func (p *Runner) step(ctx context.Context) Result {
 			// The row can be claimed by the manager that can see its pane
 			// between this pass listing it and reaching here, and a status
 			// derived without that pane must not land on top of the claim.
-			written, changed, previous, err := p.store.UpdateStatusOnSocket(sess.ID, newStatus, socket)
+			stored, changed, previous, err := p.store.UpdateStatusOnSocket(sess.ID, newStatus, socket)
 			if err != nil {
 				return Result{Err: err}
 			}
-			if written && newStatus != sess.Status {
-				sessions[i].Status = newStatus
+			if stored != "" {
+				sessions[i].Status = stored
 			}
 			// Managers sharing a server derive the same transition; only
 			// the one whose write moved the stored status announces it.
 			// A claim or a delivery can move the stored status while the
 			// listed row already matches, and that move is announced too.
-			if written && changed {
+			if stored != "" && changed {
 				var banner notify.Event
 				triggered := false
 				if newStatus != sess.Status {
 					banner, triggered = p.notifyTransition(sess, newStatus, panePrompts[sess.ID], paneLastLines[sess.ID])
 				}
-				p.emitSessionState(sess, newStatus, previous, banner, triggered)
+				p.emitSessionState(sess, stored, previous, banner, triggered)
 			}
 		}
 		// A later session's failed write ends the pass before the marks are
@@ -639,9 +708,11 @@ func (p *Runner) step(ctx context.Context) Result {
 	}
 	envNames := make([]string, len(profiles))
 	envKeys := make(map[string][]string, len(profiles))
+	envStamps := make(map[string]string, len(profiles))
 	for i, profile := range profiles {
 		envNames[i] = profile.Name
 		envKeys[profile.Name] = slices.Sorted(maps.Keys(profile.Vars))
+		envStamps[profile.Name] = catalog.VarsStamp(profile)
 	}
 	names := make([]string, len(groups))
 	paths := make(map[string]string, len(groups))
@@ -685,6 +756,7 @@ func (p *Runner) step(ctx context.Context) Result {
 		GroupEnvs:      environments,
 		EnvProfiles:    envNames,
 		EnvKeys:        envKeys,
+		EnvStamps:      envStamps,
 		ArchivedGroups: archivedGroups,
 		Proc:           proc,
 		ProcFor:        selectedID,
@@ -696,6 +768,7 @@ func (p *Runner) step(ctx context.Context) Result {
 		Panes:          panes,
 		TurnsEnded:     turnsEnded,
 		FollowWarning:  followWarning,
+		DeliveryErr:    errors.Join(deliveryErrs...),
 	}
 	if p.takeFocus != nil {
 		if id, ok := p.takeFocus(); ok {

@@ -10,6 +10,8 @@ import (
 	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/store"
 	"github.com/YoanWai/agent-manager/internal/tmux"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // sendStore opens a store holding one session the send may target.
@@ -43,7 +45,7 @@ func sendServices(t *testing.T, st *store.Store) Services {
 	t.Helper()
 	return Services{
 		Store:  st,
-		Config: config.Config{Tools: map[string]config.Tool{"claude": {Command: "cat", DefaultStatus: status.Idle}}},
+		Config: config.Config{CLIs: map[string]config.CLI{"claude": {Command: "cat", DefaultStatus: status.Idle}}},
 		SessionExists: func(*tmux.Driver, string) (bool, error) {
 			return true, nil
 		},
@@ -67,9 +69,7 @@ func TestSendRejectsChangedIncarnationBeforeTransport(t *testing.T) {
 	} {
 		t.Run(change.name, func(t *testing.T) {
 			st, captured := sendStore(t)
-			if err := change.run(st, captured.ID); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, change.run(st, captured.ID))
 			called := false
 			services := sendServices(t, st)
 			services.SendText = func(*tmux.Driver, string, string) (tmux.SendResult, error) {
@@ -98,9 +98,7 @@ func TestSendClassifiesTransportAndRecordsOnlyConfirmed(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			st, captured := sendStore(t)
-			if err := st.SetAcked(captured.ID, true); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, st.SetAcked(captured.ID, true))
 			services := sendServices(t, st)
 			services.SendText = func(*tmux.Driver, string, string) (tmux.SendResult, error) {
 				return test.result, test.sendErr
@@ -113,9 +111,7 @@ func TestSendClassifiesTransportAndRecordsOnlyConfirmed(t *testing.T) {
 				t.Fatalf("outcome = %v, want %v", value.Outcome, test.want)
 			}
 			stored, err := st.Get(captured.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, err)
 			if test.want == SendConfirmed {
 				if stored.Acked || stored.LastPrompt != "captured prompt" {
 					t.Fatalf("confirmed metadata = acked %t prompt %q", stored.Acked, stored.LastPrompt)
@@ -130,7 +126,7 @@ func TestSendClassifiesTransportAndRecordsOnlyConfirmed(t *testing.T) {
 func TestSendRefusesAShellTarget(t *testing.T) {
 	st, captured := sendStore(t)
 	services := sendServices(t, st)
-	services.Config = config.Config{Tools: map[string]config.Tool{"claude": {Command: "sh", Shell: true}}}
+	services.Config = config.Config{Tools: map[string]config.Tool{"claude": {Command: "sh"}}}
 	if _, err := RunSend(services, SendRequest{Session: captured, Text: "hello"}); err == nil {
 		t.Fatal("a shell target accepted an agent prompt")
 	}

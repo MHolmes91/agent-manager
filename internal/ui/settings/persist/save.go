@@ -75,8 +75,9 @@ func RunSave(request SaveRequest, writer Writer) (SaveResult, error) {
 
 // ApplySave reconciles the worker's durable outcome. Prefs are runtime
 // state, not dialog state: a failure's committed read-back reconciles them
-// on every completion, stale included, because the lane's FIFO order lets a
-// later save's completion win. Dialog fields are restored only while the
+// on every completion, stale included. The saves still queued then go back
+// on top, because the store is about to take them and the next edit is
+// compared against the cache. Dialog fields are restored only while the
 // request is the latest accepted save, so a newer dialog is never replaced.
 func (s *State) ApplySave(root Root, request SaveRequest, result SaveResult, err error) tea.Cmd {
 	if s.Pending > 0 {
@@ -96,15 +97,10 @@ func (s *State) ApplySave(root Root, request SaveRequest, result SaveResult, err
 		}
 	}
 	if err == nil {
-		s.Cache.ApplyValues(request.Values)
-		if request.Hidden != nil {
-			s.Cache.ApplyHidden(request.Hidden)
-		}
-		committed := make([]uisettings.Readback, 0, len(request.Values))
-		for _, value := range request.Values {
-			committed = append(committed, uisettings.Readback{Key: value.Key, Value: value.Value})
-		}
-		root.MirrorPrefs(committed)
+		s.adopt(root, request)
+	}
+	for _, queued := range root.QueuedSaves() {
+		s.adopt(root, queued)
 	}
 	if result.RebindErr != nil {
 		note := "the ←→ value is saved, but tmux did not take its keys: " + result.RebindErr.Error()
@@ -118,4 +114,17 @@ func (s *State) ApplySave(root Root, request SaveRequest, result SaveResult, err
 		return root.Update(err == nil)
 	}
 	return nil
+}
+
+// adopt takes a save's values into the cache and the running preferences.
+func (s *State) adopt(root Root, request SaveRequest) {
+	s.Cache.ApplyValues(request.Values)
+	if request.Hidden != nil {
+		s.Cache.ApplyHidden(request.Hidden)
+	}
+	values := make([]uisettings.Readback, 0, len(request.Values))
+	for _, value := range request.Values {
+		values = append(values, uisettings.Readback{Key: value.Key, Value: value.Value})
+	}
+	root.MirrorPrefs(values)
 }

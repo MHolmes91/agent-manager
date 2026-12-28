@@ -8,10 +8,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/YoanWai/agent-manager/internal/agentsession"
 	"github.com/YoanWai/agent-manager/internal/config"
+	"github.com/YoanWai/agent-manager/internal/sessioncmd"
 	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/store"
 	"github.com/YoanWai/agent-manager/internal/testenv"
+	"github.com/YoanWai/agent-manager/internal/tmux"
 )
 
 // A prompt echo that scrolled off the screen is recovered from the pane's
@@ -22,12 +25,8 @@ func TestPromptsScrolledOffAreRecoveredFromHistory(t *testing.T) {
 	useScrollingTool(t, m)
 	for _, name := range []string{"first", "second"} {
 		dir := filepath.Join(t.TempDir(), name)
-		if err := os.Mkdir(dir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := m.spawnSession("scrolling-tool", name, dir, "", "", false, false); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, os.Mkdir(dir, 0o755))
+		testenv.Must(t, m.spawnSession("scrolling-tool", name, dir, "", "", false, false))
 	}
 	for _, sess := range m.sessionRows() {
 		if pane := settledPane(t, m, sess.ID, "60", "❯"); strings.Contains(pane, "prompt in") {
@@ -50,12 +49,8 @@ func TestPromptsScrolledOffAreRecoveredFromHistory(t *testing.T) {
 // its row quotes what its pane shows now.
 func TestAPaneReachedAfterASendIsReadAgain(t *testing.T) {
 	m := buildModel(t)
-	if err := m.spawnSession("ready-tool", "sender-abcd", t.TempDir(), "", "", true, false); err != nil {
-		t.Fatal(err)
-	}
-	if err := m.spawnSession("quietchat", "reached-later", t.TempDir(), "", "", false, false); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.spawnSession("ready-tool", "sender-abcd", t.TempDir(), "", "", true, false))
+	testenv.Must(t, m.spawnSession("quietchat", "reached-later", t.TempDir(), "", "", false, false))
 	sender, later := m.sessionRows()[0], m.sessionRows()[1]
 	settledPane(t, m, sender.ID, "❯")
 
@@ -78,9 +73,13 @@ func TestAPaneReachedAfterASendIsReadAgain(t *testing.T) {
 		return nil
 	}
 
-	for deadline := time.Now().Add(10 * time.Second); !typed; time.Sleep(50 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("the pending input was never sent")
+	// The wait is counted in passes, not seconds. A machine that stops this
+	// process for longer than a deadline, clocks still running, would end
+	// the wait with no pass made in it.
+	const passes = 600
+	for pass := 0; !typed; pass++ {
+		if pass == passes {
+			t.Fatalf("the pending input was not sent in %d passes", passes)
 		}
 		result := m.poller.Step()
 		if result.Err != nil {
@@ -92,6 +91,7 @@ func TestAPaneReachedAfterASendIsReadAgain(t *testing.T) {
 		if typed && !strings.Contains(result.Snapshot.PaneLines[later.ID], marker) {
 			t.Fatalf("row quotes %q, want the line typed after the send", result.Snapshot.PaneLines[later.ID])
 		}
+		time.Sleep(50 * time.Millisecond)
 	}
 }
 
@@ -132,9 +132,7 @@ func TestARowReadAgainReadsItsHistoryAgain(t *testing.T) {
 	testenv.SkipPOSIXShell(t)
 	m := buildModel(t)
 	useScrollingTool(t, m)
-	if err := m.spawnSession("scrolling-tool", "worker", t.TempDir(), "", "", false, false); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.spawnSession("scrolling-tool", "worker", t.TempDir(), "", "", false, false))
 	sess := m.sessionRows()[0]
 	settledPane(t, m, sess.ID, "60", "❯")
 	queueMessage(t, m, sess.ID, "rebase on main")
@@ -163,16 +161,14 @@ func TestARowReadAgainReadsItsHistoryAgain(t *testing.T) {
 // same way once a line is typed into it.
 func useScrollingTool(t *testing.T, m *harness) {
 	t.Helper()
-	m.cfg.Tools["scrolling-tool"] = config.Tool{
-		Command:        `sh -c 'printf "> prompt in %s\n" "$(basename "$PWD")"; seq 1 60; printf "❯ "; read turn; printf "> a later prompt\n"; seq 61 120; printf "❯ "; exec cat'`,
+	m.cfg.CLIs["scrolling-tool"] = config.CLI{
+		Command:        `sh -c 'printf "> prompt in %s\n" "$(basename "$PWD")"; seq 1 60; printf "❯ "; read turn; printf "> a later prompt\n"; seq 61 120; printf "❯ "; while IFS= read -r line; do printf "❯ "; done'`,
 		DefaultStatus:  status.Idle,
 		ActivityCutoff: "(?m)^❯",
 		UserEcho:       "^> ",
 	}
 	engine, err := status.NewEngine(m.cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	m.poller.engine = engine
 }
 
@@ -188,9 +184,7 @@ func TestAnEndAfterTheTurnWaitsOnATurnBegunAfterThePassBegan(t *testing.T) {
 			t.Fatal("the session never came to rest")
 		}
 	}
-	if err := m.store.RequestAfterTurn(sess.ID, store.AfterTurnArchive, time.Now()); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.store.RequestAfterTurn(sess.ID, store.AfterTurnArchive, time.Now()))
 	grace := quietEndGrace
 	quietEndGrace = 0
 	t.Cleanup(func() { quietEndGrace = grace })
@@ -221,5 +215,85 @@ func TestAnEndAfterTheTurnWaitsOnATurnBegunAfterThePassBegan(t *testing.T) {
 	}
 	if slices.Contains(result.Snapshot.TurnsEnded, sess.ID) {
 		t.Fatalf("the turn was reported ended as %s, with a new one on screen", result.Snapshot.Sessions[0].Status)
+	}
+}
+
+type launchRecorder struct{ launches []agentsession.Launch }
+
+func (r *launchRecorder) Capture(launch agentsession.Launch, _ time.Time, _ map[string]bool, _ string) (string, bool) {
+	r.launches = append(r.launches, launch)
+	return "", false
+}
+
+func (r *launchRecorder) Snapshot(launch agentsession.Launch) (map[string]int64, error) {
+	r.launches = append(r.launches, launch)
+	return map[string]int64{}, nil
+}
+
+func (r *launchRecorder) Recapture(launch agentsession.Launch, _ map[string]int64, _ map[string]bool) (string, bool) {
+	r.launches = append(r.launches, launch)
+	return "", false
+}
+
+func TestConversationLookupsUseTheSessionsLaunch(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "state.db"))
+	testenv.Must(t, err)
+	t.Cleanup(func() { st.Close() })
+
+	recorder := &launchRecorder{}
+	cli := config.CLI{Adapter: config.Adapter{Conversations: recorder}}
+	p := &Runner{store: st, clis: map[string]config.CLI{"agent": cli}, recaptureSeen: map[string]recaptureSighting{}}
+	want := agentsession.Launch{Cwd: t.TempDir(), Profile: "work", Env: agentsession.Env{"AGENT_HOME": "/moved"}}
+	_, err = st.SetEnvVars("second", want.Env)
+	testenv.Must(t, err)
+	testenv.Must(t, st.CreateSession(store.Session{ID: "sess", Name: "s", Tool: "agent", Cwd: want.Cwd, Status: "idle", CreatedAt: time.Now(), Environment: "second", Choice: config.Choice{Profile: want.Profile}}))
+	pass := func() store.Session {
+		t.Helper()
+		sess, err := st.Get("sess")
+		testenv.Must(t, err)
+		if _, err := p.captureAgentSessionIDs([]store.Session{sess}, map[string]tmux.Pane{"sess": {PID: 42}}, p.holdGeneration()); err != nil {
+			t.Fatal(err)
+		}
+		return sess
+	}
+
+	first := pass()
+	testenv.Must(t, sessioncmd.SnapshotRelaunch(st, first, cli, ""))
+	pass()
+	if len(recorder.launches) != 3 {
+		t.Fatalf("lookups = %+v, want capture, snapshot and recapture", recorder.launches)
+	}
+	for _, got := range recorder.launches {
+		if got.Cwd != want.Cwd || got.Profile != want.Profile || got.Env.Get("AGENT_HOME") != "/moved" {
+			t.Errorf("lookup under %+v, want %+v", got, want)
+		}
+	}
+
+	_, err = st.DeleteEnvProfile("second")
+	testenv.Must(t, err)
+	pass()
+	if len(recorder.launches) != 3 {
+		t.Fatalf("looked under %+v once the environment was gone", recorder.launches[3:])
+	}
+}
+
+// A session under a second account keeps its transcript in that account's
+// folder, which only the session's environment names.
+func TestTranscriptIsReadFromTheSessionsEnvironment(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	st, err := store.Open(filepath.Join(t.TempDir(), "state.db"))
+	testenv.Must(t, err)
+	t.Cleanup(func() { st.Close() })
+	profile, err := st.SetEnvVars("second", map[string]string{"CLAUDE_CONFIG_DIR": t.TempDir()})
+	testenv.Must(t, err)
+	builtin := builtinCLIs(t)
+	sess := store.Session{ID: "s", Tool: "claude", Cwd: t.TempDir(), AgentSessionID: "abc", Environment: profile.Name}
+	path, err := builtin["claude"].Transcript.Path(agentsession.Launch{Cwd: sess.Cwd, Env: profile.Vars}, sess.AgentSessionID)
+	testenv.Must(t, err)
+	testenv.WriteFile(t, path, `{"type":"assistant","message":{"content":[{"type":"text","text":"from the second account"}]}}`+"\n", time.Now())
+
+	p := &Runner{store: st, transcripts: map[string]transcriptTailCache{}, clis: builtin}
+	if _, reply := p.transcriptTail(sess, sess.Cwd); reply != "from the second account" {
+		t.Fatalf("reply = %q, want the one in the second account's folder", reply)
 	}
 }

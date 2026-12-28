@@ -5,6 +5,15 @@ invariants live in [AGENTS.md](../AGENTS.md).
 
 ## Packages
 
+`clis/` holds one folder per agent CLI, and everything particular to that CLI is in it:
+
+- `cli.toml`: its commands, status rules and install lines.
+- `cli.go`: returns the definition with the steps the CLI has code for, filled into `config.Adapter`.
+- `conversation.go`, `models.go`, `mcp.go`, `launch.go`, `screen.go`: those steps, and only the ones the CLI needs. A script the CLI loads sits beside them (`clis/pi/extension.ts`).
+- `testdata/`: captures of its screens and answers.
+
+`clis/clis.go` lists the folders in picker order. The code under `internal/` holds a `config.CLI` value and asks it for a step by its field: a nil field is a step that CLI does not have. `clis/clis_names_test.go` fails when code there names a CLI, and lists the few files that may, such as help text. So another CLI is a folder and a line in the list. A comment may name the CLI that a shared rule was measured on.
+
 Under `internal/`:
 
 - `app`: assembles the local services and owns their lifetime.
@@ -27,7 +36,7 @@ Under `internal/`:
 - `ui/onboarding`: first-run setup, feature-owned surface, live preview, and saved-conversation import.
 - `ui/notices`: the messages panel, its notice list and release-note rendering.
 - `ui/notices/release`: the panel's runtime: release and feed checks, the what's-new greeting recorded in settings, and the self-update.
-- `ui/focus/watch`: the focused pane's watcher: control-mode client, polled fallback, pushed frames.
+- `ui/focus/watch`: the focused pane's watcher: control-mode client, polled fallback where a psmux client fails to open, pushed frames.
 - Runtime packages. Each holds one feature's state and the store, tmux, git and network work behind it. It answers a narrow `Root` the root adapts, and never imports `ui`:
   - `ui/settings/persist`: the cached stored values, the writes a save hands the effect lane, and the read-back a partial failure reconciles from.
   - `ui/launchhint/install`: the copy a refused launch shows, and the installer the setup-step card types into a shell tab, the status that shell records, and the launch retried once the binary is on PATH.
@@ -43,21 +52,22 @@ Under `internal/`:
 - `ui/presentation`: pure text helpers shared by `ui` and its feature packages.
 - `ui/surface`: the surface stack's contract, a leaf a feature package implements to put its own screen on the root's stack. `ui/help`, `ui/review`, `ui/notices`, `ui/onboarding`, `ui/connections`, `ui/settings`, `ui/dialogs`, `ui/geometry`, `ui/focus`, `ui/spawn` and `ui/quick` do. See [Decisions](#decisions).
 - `store`: SQLite state: sessions, groups, settings, inbox, tasks, reservations.
+- `sqliteuri` opens existing databases read-only, the profile's and the ones agent CLIs keep.
 - `tmux`: the `Driver` on the dedicated socket, the control-mode client, bindings, attach.
 - `status`: classifies pane output into agent states.
-- `config`: built-in tool definitions and CLI install.
+- `config`: the form a CLI folder fills (`CLI`, `Adapter`), the built-in tools, and the install and version checks.
 - `catalog`: asks each agent CLI for its models, efforts and profiles. `catalog/value`: what it answered.
 - `launch`: builds the shell command and environment for a managed session.
-- `agentsession`, `conversation`, `sessionreport`: find and track the conversation an agent is on.
-- `hooks`: Claude Code hook events written to status files.
-- `mcpreg`: registers the MCP server in spawned sessions.
+- `agentsession`, `conversation`, `sessionreport`: what the CLI folders share to find and track the conversation an agent is on.
+- `hooks`: the manager's directory of per-session files, such as the status a CLI's lifecycle hooks write.
+- `mcpreg`: runs a CLI's registration of the MCP server, once and within a time limit.
 - `git`: git subprocesses and filesystem discovery. `git/value`: pure scope, repo and file values.
 - `diff`: loads changed files through `git`. `diff/model`: pure diff and line models.
 - `keybind`: key names and their spellings per surface.
 - `clipboard`, `notify`, `termseq`, `systheme`, `sysstat`: clipboard, notifications, terminal escapes, OS theme, host stats.
 - `update`, `feed`, `report`: release checks, message feed, bug and feature reports.
-- `atomicfile`, `deps`, `pwsh`, `proctree`, `wsl`: small helpers for file writes, install hints, PowerShell, Windows processes, WSL detection.
-- `testenv`, `testfixture`: test helpers.
+- `atomicfile`, `deps`, `jsonc`, `pwsh`, `proctree`, `wsl`: small helpers for file writes, install hints, JSON with comments, PowerShell, Windows processes, WSL detection.
+- `testenv`, `testfixture`, `clitest`: test helpers, the last one for the CLI folders.
 
 ## Rules CI enforces
 
@@ -203,8 +213,23 @@ most five seconds (`effectStopWait`) for begun effects and reports the same way.
 
 **Automatic delivery is at most once.** The poller's inbox and pending-input
 delivery (`internal/execution/polldelivery.go`) claims a row with a
-compare-and-set before the paste and records it delivered or dropped after. A
-claim left behind by a manager that died between the two is retired, never
-typed again: a message once its claim is older than `inboxClaimGrace`, a
-pending input on the next poll. The schema is unchanged from `main`, so older
-and newer binaries can share a profile.
+compare-and-set before the paste and records it delivered, unsubmitted or
+dropped after. A paste last seen unsent in the composer is unsubmitted, is
+not pasted again, and holds the session's queue like any text in the
+composer. The gate reads the composer from one capture that carries the
+caret (`tmux.CaretFrame`), and `status.ComposerHoldsDraft` counts any text
+on the composer row wherever the caret sits, for every tool. The hint a
+tool draws into its empty composer is not text: it is told by a faint,
+italic or bright-black pen, or by the wording `input_placeholder` matches.
+Nothing is remembered between reads, so the hold outlives the manager, and
+`message_status` reports a message behind it as `held`.
+A message to a session whose hooks report its prompts is recorded
+submitted once they report the submit, since a submit hook can still turn
+it away. It is settled as delivered once the hooks report an event inside
+a turn, and as unsubmitted if the session comes to rest without one. A claim left behind by a manager that died between
+the two is retired, never typed again: a message once its claim is older than
+`inboxClaimGrace`, a pending input on the next poll. Older and newer binaries
+can share a profile: an unsubmitted message is dropped as well, which is how
+an older binary reads it. A submitted message is stamped delivered as well,
+at the time it was sent, so an older binary reads it as delivered and
+leaves it for a newer one to settle.

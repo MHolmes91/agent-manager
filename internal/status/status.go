@@ -2,6 +2,7 @@ package status
 
 import (
 	"fmt"
+	"maps"
 	"regexp"
 	"strings"
 
@@ -19,6 +20,9 @@ const (
 	// agent first draws to the pane, so a new row appears immediately instead
 	// of after the next poll.
 	Starting = "starting"
+	// Flagged is the status an idle session shows once the user marks it by
+	// hand as one to come back to.
+	Flagged = Waiting
 )
 
 // Resting is what "the session stopped working" means. Finished is
@@ -46,6 +50,7 @@ type toolRules struct {
 	blockedLine    *regexp.Regexp
 	trailingNote   *regexp.Regexp
 	busyLine       *regexp.Regexp
+	busyDone       *regexp.Regexp
 	limitLine      *regexp.Regexp
 	messageStart   *regexp.Regexp
 	toolResult     *regexp.Regexp
@@ -53,19 +58,25 @@ type toolRules struct {
 	userEcho       *regexp.Regexp
 	toolRow        *regexp.Regexp
 	dialogFooter   *regexp.Regexp
+	inputBox       *regexp.Regexp
 	dialogAsks     *regexp.Regexp
 	busyFooter     *regexp.Regexp
-	scrollbar      *regexp.Regexp
 	// composerPlaceholder is the literal text a tool paints inside its
 	// empty composer; a draft replaces it. Searched in a stripped row.
 	composerPlaceholder string
-	blinkingMarker      string
-	rules               []rule
+	// screen is the CLI's own reading of its captured pane, nil for a plain one.
+	screen func(pane string) string
+	rules  []rule
 }
 
 func NewEngine(cfg config.Config) (*Engine, error) {
 	engine := &Engine{tools: map[string]toolRules{}}
+	panes := make(map[string]config.CLI, len(cfg.CLIs)+len(cfg.Tools))
+	maps.Copy(panes, cfg.CLIs)
 	for name, tool := range cfg.Tools {
+		panes[name] = tool.AsCLI()
+	}
+	for name, tool := range panes {
 		compiled := make([]rule, 0, len(tool.Rules))
 		for _, raw := range tool.Rules {
 			re, err := regexp.Compile(raw.Pattern)
@@ -78,7 +89,7 @@ func NewEngine(cfg config.Config) (*Engine, error) {
 		if def == "" {
 			def = Idle
 		}
-		tr := toolRules{defaultStatus: def, composerPlaceholder: tool.ComposerPlaceholder, blinkingMarker: tool.BlinkingMarker, rules: compiled}
+		tr := toolRules{defaultStatus: def, composerPlaceholder: tool.ComposerPlaceholder, screen: tool.Screen, rules: compiled}
 		optional := []struct {
 			pattern string
 			target  **regexp.Regexp
@@ -91,6 +102,7 @@ func NewEngine(cfg config.Config) (*Engine, error) {
 			{tool.BlockedLine, &tr.blockedLine},
 			{tool.TrailingNote, &tr.trailingNote},
 			{tool.BusyLine, &tr.busyLine},
+			{tool.BusyDone, &tr.busyDone},
 			{tool.LimitLine, &tr.limitLine},
 			{tool.MessageStart, &tr.messageStart},
 			{tool.ToolResult, &tr.toolResult},
@@ -98,9 +110,9 @@ func NewEngine(cfg config.Config) (*Engine, error) {
 			{tool.UserEcho, &tr.userEcho},
 			{tool.ToolRow, &tr.toolRow},
 			{tool.DialogFooter, &tr.dialogFooter},
+			{tool.InputBox, &tr.inputBox},
 			{tool.DialogQuestion, &tr.dialogAsks},
 			{tool.BusyFooter, &tr.busyFooter},
-			{tool.Scrollbar, &tr.scrollbar},
 		}
 		for _, opt := range optional {
 			if opt.pattern == "" {
@@ -113,7 +125,7 @@ func NewEngine(cfg config.Config) (*Engine, error) {
 			*opt.target = re
 		}
 		if tr.dialogAsks != nil && tr.dialogAsks.NumSubexp() == 0 {
-			return nil, fmt.Errorf("tool %s: dialog_question needs a group for the question", name)
+			return nil, fmt.Errorf("CLI %s: dialog_question needs a group for the question", name)
 		}
 		engine.tools[name] = tr
 	}

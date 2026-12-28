@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from smoke import Sandbox
+from smoke import Sandbox, open_list
 
 
 class SandboxTests(unittest.TestCase):
@@ -40,6 +40,28 @@ class SandboxTests(unittest.TestCase):
         self.assertEqual(self.sandbox.env['HTTPS_PROXY'], 'http://127.0.0.1:1')
         self.assertEqual(self.sandbox.env['HTTP_PROXY'], 'http://127.0.0.1:1')
         self.assertNotIn('NO_PROXY', self.sandbox.env)
+
+    def test_the_desktop_states_a_color_preference(self):
+        result = self.sandbox.run(['gsettings', 'get', 'org.gnome.desktop.interface', 'color-scheme'])
+        self.assertEqual(result.stdout, 'prefer-dark\n')
+
+    def open_list_with(self, frames):
+        """The keys pressed on the way to the list while the terminal shows frames in turn."""
+        keys = []
+        with patch.object(self.sandbox, 'start_manager') as start, \
+                patch.object(self.sandbox, 'capture', side_effect=frames), \
+                patch.object(self.sandbox, 'key', side_effect=keys.append):
+            open_list(self.sandbox, '/repo', '/binary')
+        start.assert_called_once_with('smoke', '/repo', '/binary')
+        return keys
+
+    def test_a_release_build_leaves_its_first_run_setup(self):
+        setup = 'A G E N T   M A N A G E R   quick setup'
+        self.assertEqual(self.open_list_with([setup, 'Leave the setup?', 'Leave the setup?',
+                                              'A G E N T   M A N A G E R v0.51.0']), ['Escape', 'y'])
+
+    def test_a_dev_build_opens_on_the_list(self):
+        self.assertEqual(self.open_list_with(['A G E N T   M A N A G E R dev']), [])
 
     def test_fixture_shell_delegates_command_execution(self):
         result = subprocess.run([self.sandbox.env['SHELL'], '-c', 'printf command-ready'],
@@ -87,11 +109,22 @@ class SandboxTests(unittest.TestCase):
         self.assertTrue(self.sandbox.socket_dir.exists())
 
     def test_failure_capture_continues_without_raising(self):
-        with patch.object(self.sandbox, 'tmux', side_effect=[
-                TimeoutError('capture deadline'), subprocess.CompletedProcess([], 0, 'shell frame', '')]):
+        with patch.object(self.sandbox, 'process_snapshot'), \
+                patch.object(self.sandbox, 'tmux', side_effect=[
+                    TimeoutError('capture deadline'), subprocess.CompletedProcess([], 0, 'shell frame', '')]):
             errors = self.sandbox.failure_frames()
         self.assertEqual(len(errors), 1)
         self.assertEqual((self.sandbox.artifacts / 'agentmgr-last-frame.txt').read_text(), 'shell frame')
+
+    def test_process_snapshot_keeps_server_and_pane_identity(self):
+        panes = subprocess.CompletedProcess([], 0, '123 am_fixture %0 456 sleep 0\n', '')
+        processes = subprocess.CompletedProcess([], 0, '123 1 123 123 S tmux\n', '')
+        with patch.object(self.sandbox, 'tmux', return_value=panes) as tmux, \
+                patch.object(self.sandbox, 'run', return_value=processes):
+            self.sandbox.process_snapshot('spawn')
+        self.assertIn('#{pid}', tmux.call_args.args[-1])
+        self.assertEqual((self.sandbox.artifacts / 'spawn-panes.txt').read_text(), panes.stdout)
+        self.assertEqual((self.sandbox.artifacts / 'spawn-processes.txt').read_text(), processes.stdout)
 
     def test_unknown_socket_rejected_before_dispatch(self):
         with patch.object(self.sandbox, 'run') as run:

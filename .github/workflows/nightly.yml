@@ -1,0 +1,251 @@
+name: Nightly
+
+on:
+  schedule:
+    - cron: '37 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      sha: ${{ steps.gate.outputs.sha }}
+      tag: ${{ steps.gate.outputs.tag }}
+      ready: ${{ steps.gate.outputs.ready }}
+    steps:
+      - id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          if [[ "$sha" != "$GITHUB_SHA" ]]; then
+            echo '::notice::Main advanced after this run started. Skipping publication.'
+            exit 0
+          fi
+          for workflow in ci.yml codeql.yml; do
+            runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?branch=main&event=push&head_sha=$sha&per_page=100")
+            ready=$(jq --arg sha "$sha" '
+              [.workflow_runs[] | select(.head_sha == $sha and .head_branch == "main" and .event == "push")]
+              | max_by(.run_number) | .status == "completed" and .conclusion == "success"
+            ' <<< "$runs")
+            if [[ "$ready" != true ]]; then
+              echo "::notice::$workflow has no successful completed push run for $sha. Skipping publication."
+              exit 0
+            fi
+          done
+          tag="nightly-${sha:0:8}"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" > /dev/null 2> "$RUNNER_TEMP/release-error"; then
+            echo "::notice::$tag already exists. Skipping publication."
+            exit 0
+          elif ! grep -qx 'release not found' "$RUNNER_TEMP/release-error"; then
+            cat "$RUNNER_TEMP/release-error" >&2
+            exit 1
+          fi
+          # Confirm absence through a successful API read so lookup errors fail closed.
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/releases.json"
+          jq -e --arg tag "$tag" 'all(.[][]; .tag_name != $tag)' "$RUNNER_TEMP/releases.json" > /dev/null
+          if gh api --include "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" > "$RUNNER_TEMP/tag-response" 2> "$RUNNER_TEMP/tag-error"; then
+            echo "::error::Tag $tag already exists. Refusing to reuse its commit."
+            exit 1
+          elif ! grep -q '^HTTP/[0-9.]* 404' "$RUNNER_TEMP/tag-response"; then
+            cat "$RUNNER_TEMP/tag-error" >&2
+            exit 1
+          fi
+          {
+            echo "sha=$sha"
+            echo "tag=$tag"
+            echo 'ready=true'
+          } >> "$GITHUB_OUTPUT"
+
+  sign-windows:
+    needs: gate
+    if: needs.gate.outputs.ready == 'true'
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/sign-windows.yml # zizmor: ignore[self-repository] actionlint 1.7.12 rejects the $/ form
+    secrets:
+      SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+    with:
+      ref: ${{ needs.gate.outputs.sha }}
+      snapshot: true
+      signing-policy-slug: test-signing
+
+  build:
+    needs: [gate, sign-windows]
+    if: needs.gate.outputs.ready == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - if: needs.sign-windows.outputs.signed == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-signed
+          path: ${{ runner.temp }}/signed-windows
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          version: v2.20.2
+          args: release --snapshot --clean
+        env:
+          SIGNED_WINDOWS_DIR: ${{ needs.sign-windows.outputs.signed == 'true' && format('{0}/signed-windows', runner.temp) || '' }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nightly-dist
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+            dist/checksums.txt
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: [gate, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+      actions: write # Dispatches release-smoke.yml once the nightly is out.
+    env:
+      SOURCE_SHA: ${{ needs.gate.outputs.sha }}
+      NIGHTLY_TAG: ${{ needs.gate.outputs.tag }}
+    steps:
+      - name: Recheck main
+        id: recheck
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          main=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if ! [[ "$main" == "$SOURCE_SHA" && "$main" == "$GITHUB_SHA" ]]; then
+            echo '::notice::Main advanced during the build. Skipping publication.'
+            exit 0
+          fi
+          echo 'ready=true' >> "$GITHUB_OUTPUT"
+      - if: steps.recheck.outputs.ready == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nightly-dist
+          path: dist
+      - if: steps.recheck.outputs.ready == 'true'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: dist/checksums.txt
+      - name: Publish nightly
+        if: steps.recheck.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > "$RUNNER_TEMP/nightly-notes.md" <<EOF
+          Prerelease build of main at $SOURCE_SHA. Not a stable release.
+
+          EOF
+          if gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/releases.json" &&
+            previous=$(jq -r '
+              [.[][] | select(.draft | not)] as $published
+              | ($published | map(select(.prerelease and .author.login == "github-actions[bot]"
+                  and (.tag_name | test("^nightly-[0-9a-f]{8}$"))))
+                | max_by([.published_at, .id, .tag_name]) | .tag_name)
+              // ($published | map(select((.prerelease | not) and (.tag_name | test("^v?[0-9]+\\.[0-9]+\\.[0-9]+$"))))
+                | max_by(.tag_name | ltrimstr("v") | split(".") | map(tonumber)) | .tag_name)
+              // empty
+            ' "$RUNNER_TEMP/releases.json") && [[ -n "$previous" ]] &&
+            gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/compare/$previous...$SOURCE_SHA?per_page=100" > "$RUNNER_TEMP/compare.json" &&
+            jq -er --arg head "$SOURCE_SHA" '
+              .[0].base_commit.sha as $base
+              | (reduce .[].commits[] as $commit ({}; .[$commit.sha] = $commit)) as $commits
+              | def first_parent($sha):
+                  if $sha == $base then empty
+                  elif $commits[$sha] == null then error("incomplete first-parent history")
+                  else $commits[$sha], first_parent($commits[$sha].parents[0].sha)
+                  end;
+                [first_parent($head)] as $changes
+              | "## Changes\n\n" + ($changes[:100] | reverse | map(
+                  "* " + (.commit.message | split("\n")[0] | rtrimstr("\r"))
+                  + if .author.login == null then "" else " by @" + .author.login + " in " + .html_url end
+                ) | join("\n"))
+                + (if ($changes | length) > 100 then "\n\nShowing the latest 100 first-parent commits." else "" end)
+                + "\n\n**Full Changelog**: " + .[0].html_url + "\n"
+            ' "$RUNNER_TEMP/compare.json" > "$RUNNER_TEMP/nightly-changes.md"; then
+            cat "$RUNNER_TEMP/nightly-changes.md" >> "$RUNNER_TEMP/nightly-notes.md"
+          else
+            echo '::warning::Could not build nightly changes. Publishing verification notes only.'
+          fi
+          cat >> "$RUNNER_TEMP/nightly-notes.md" <<EOF
+
+          ## Verify
+
+          Download the archive for your platform and checksums.txt into one directory.
+          Verify the archive with sha256sum --ignore-missing -c checksums.txt (Linux),
+          shasum -a 256 -c checksums.txt (macOS, check the selected archive), or
+          Get-FileHash -Algorithm SHA256 (PowerShell, compare with checksums.txt).
+          Verify provenance with gh attestation verify <archive> --repo $GITHUB_REPOSITORY --signer-workflow wainmann/agent-manager/.github/workflows/nightly.yml --source-ref refs/heads/main.
+          EOF
+          gh release create "$NIGHTLY_TAG" --repo "$GITHUB_REPOSITORY" \
+            --target "$SOURCE_SHA" --title "$NIGHTLY_TAG" --draft --prerelease \
+            --latest=false --notes-file "$RUNNER_TEMP/nightly-notes.md" \
+            dist/*.tar.gz dist/*.zip dist/checksums.txt
+          gh release edit "$NIGHTLY_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
+      # A release created with the workflow token starts no other workflow. The
+      # nightly is already out, so a failed dispatch leaves the run green.
+      - name: Smoke the published nightly
+        if: steps.recheck.outputs.ready == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run release-smoke.yml --repo "$GITHUB_REPOSITORY" -f tag="$NIGHTLY_TAG"
+      - name: Delete orphan draft
+        if: failure() || cancelled()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/releases.json"
+          draft=$(jq -r --arg tag "$NIGHTLY_TAG" '.[][] | select(.tag_name == $tag and .draft) | .id' "$RUNNER_TEMP/releases.json")
+          if [[ -n "$draft" ]]; then
+            gh api --method DELETE "repos/$GITHUB_REPOSITORY/releases/$draft"
+          fi
+
+  retention:
+    needs: [gate, build, publish]
+    if: always() && !cancelled() && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Retain five published nightlies
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/releases.json"
+          jq -r '[.[][] | select(.tag_name | startswith("nightly-"))
+            | select(.prerelease and (.draft | not) and .author.login == "github-actions[bot]")]
+            | sort_by([.published_at, .id, .tag_name]) | reverse | .[5:][] | .tag_name' \
+            "$RUNNER_TEMP/releases.json" > "$RUNNER_TEMP/expired-nightlies.txt"
+          while IFS= read -r tag; do
+            gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --cleanup-tag -y
+          done < "$RUNNER_TEMP/expired-nightlies.txt"

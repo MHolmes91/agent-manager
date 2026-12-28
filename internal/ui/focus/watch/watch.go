@@ -1,7 +1,7 @@
 // Package watch follows one focused pane over a tmux control client: it
 // streams the pane's frames to a Sink, forwards keys over the same client,
-// counts the writes it is owed echoes for, and falls back to polling when
-// the client is lost.
+// counts the forked writes it is owed echoes for, and polls forked captures
+// where a psmux client fails to open.
 package watch
 
 import (
@@ -67,8 +67,11 @@ const paneStateFormat = "#{cursor_x},#{cursor_y},#{cursor_flag},#{mouse_any_flag
 // Watcher keeps one tmux control-mode client on the selected session.
 // tmux pushes an event the moment the pane paints and the capture rides
 // the same pipe, so the focused preview updates event-driven, with no
-// polling interval and no process forks. Where the multiplexer has no
-// usable control client the watcher polls forked captures instead.
+// polling interval and no process forks. Where a psmux client fails to
+// attach or answer the write probe the watcher polls forked captures. On
+// a tmux that keeps every capture it prints to a control client (3.2
+// through 3.5a) a forked client started ahead of each frame reads the pane
+// when the control client says to.
 type Watcher struct {
 	driver *tmux.Driver
 	sink   Sink
@@ -84,22 +87,24 @@ type Watcher struct {
 	control *tmux.Control
 	closed  bool
 	running sync.WaitGroup
-	// polled marks a watcher serving id with forked captures, for a
-	// multiplexer whose control client is not used.
+	// polled marks a watcher serving id with forked captures, for a psmux
+	// session whose control client failed to open.
 	polled bool
 	// failedID/failedAt back off reopening a session whose client just
 	// died. Selection sync retries every poll pass, and without the pause
 	// a dead session's row costs one tmux fork per pass, forever.
 	failedID string
 	failedAt time.Time
-	// queued and landed count the writes to a polled pane in and out, so a
-	// frame can tell whether it shows them all.
+	// queued and landed count the forked writes to the pane in and out, so
+	// a frame can tell whether it shows them all.
 	queued, landed uint64
 	// fast streams a changing pane at the frame budget, for a focused
 	// session; a pane only previewed beside the list keeps the live tick.
 	fast bool
 	// paced wakes a capture waiting out the old pace when fast flips.
 	paced chan struct{}
+	// keepsPrints stands in for the question put to the server, in tests.
+	keepsPrints func(context.Context, *tmux.Control) bool
 }
 
 // retryBackoff is how long a failed session sits before the watcher
@@ -182,7 +187,7 @@ func (w *Watcher) changedGap() time.Duration {
 }
 
 // InputSent tells the watcher a write just reached the pane, so it looks
-// for the echo. A polled watcher hears it from WriteLanded instead.
+// for the echo. A counted write is heard from WriteLanded too.
 func (w *Watcher) InputSent(id string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -201,24 +206,33 @@ func (w *Watcher) landedLocked(id string) {
 	}
 }
 
-// CountWrite counts one write to pane id that the polled watcher on id
-// should see land before it trusts a frame's caret, reporting whether it
-// was counted; WriteLanded must follow each counted write.
-func (w *Watcher) CountWrite(id string) bool {
+// CountWrite counts one write to pane id that the watcher on id should see
+// land before it trusts a frame's caret, reporting whether it was counted;
+// WriteLanded must follow each counted write. Only forked writes are
+// counted: they land a fork later than the frames streaming meanwhile.
+// forks marks a write that forks even where the client carries writes.
+func (w *Watcher) CountWrite(id string, forks bool) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if !w.polled || w.id != id {
+	forked := forks || w.polled || (w.control != nil && !w.control.CarriesWrites())
+	if !forked || w.id != id {
 		return false
 	}
 	w.queued++
 	return true
 }
 
+// WriteLanded wakes the watcher whatever pane it now serves: the counts
+// span panes, so a landing after focus moved decides whether the new pane's
+// frames have caught up.
 func (w *Watcher) WriteLanded(id string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.landed++
-	w.landedLocked(id)
+	select {
+	case w.input <- struct{}{}:
+	default:
+	}
 }
 
 // CaughtUp reports whether a frame taken once writes of the counted writes
@@ -276,24 +290,31 @@ func (w *Watcher) Serving(id string) bool {
 	return w.id == id && (w.control != nil || w.polled)
 }
 
-// Forward sends one tmux command through the serving control client and
-// waits for its acknowledgement. Unavailable is the only result that lets a
+// Forward sends one tmux command for pane id through the control client
+// serving it and waits for its acknowledgement. Unavailable is the only result that lets a
 // caller safely use another transport: after Command starts, an error cannot
 // prove whether tmux applied the command before the acknowledgement was lost.
-func (w *Watcher) Forward(command string) (available bool, err error) {
-	return w.ForwardBlocks(command, 1)
+func (w *Watcher) Forward(id, command string) (available bool, err error) {
+	return w.ForwardBlocks(id, command, 1)
 }
 
 // ForwardBlocks is Forward for a command tmux answers with several reply
-// blocks, which the client has to be told to expect.
-func (w *Watcher) ForwardBlocks(command string, blocks int) (available bool, err error) {
+// blocks, which the client has to be told to expect. A client whose server
+// does not answer writes is unavailable for them, though it still serves
+// the pane's frames, and so is one that moved on to another pane: each psmux
+// session has a server of its own, which cannot reach the pane typed into.
+func (w *Watcher) ForwardBlocks(id, command string, blocks int) (available bool, err error) {
 	w.mu.Lock()
-	control := w.control
+	control, serves := w.control, w.id == id
 	w.mu.Unlock()
-	if control == nil {
+	if control == nil || !serves || !control.CarriesWrites() {
 		return false, nil
 	}
-	return true, control.SendBlocks(command, blocks)
+	err = control.SendBlocks(command, blocks)
+	if errors.Is(err, tmux.ErrControlUnsent) {
+		return false, nil
+	}
+	return true, err
 }
 
 // Query runs one tmux command over the control pipe and returns its
@@ -316,16 +337,58 @@ func (w *Watcher) Query(command string) (string, bool) {
 // visible ones, in the exec capture's shape: over the serving control
 // client, or by a forked capture of the same rows when there is none.
 func (w *Watcher) History(id string, lines int) (string, bool) {
-	out, ok := w.Query(fmt.Sprintf(`capture-pane -p -e -t %s -S %d -E -`, tmux.PaneTarget(id), -lines))
-	if ok {
-		return MatchExecShape(out), true
+	if !w.servingPrintsLeak() {
+		out, ok := w.Query(fmt.Sprintf(`capture-pane -p -e -t %s -S %d -E -`, tmux.PaneTarget(id), -lines))
+		if ok {
+			return MatchExecShape(out), true
+		}
 	}
-	// No control client: a forked capture of the same rows comes back in
-	// the exec shape already.
+	// No control client, or one whose server keeps what it prints: a
+	// forked capture of the same rows comes back in the exec shape already.
 	ctx, cancel := context.WithTimeout(context.Background(), controlCallTimeout)
 	defer cancel()
 	out, err := w.driver.CapturePaneHistoryContext(ctx, id, lines)
 	return out, err == nil
+}
+
+// printsLeak reports whether control's server keeps every capture printed
+// to a control client, where a forked client has to do the reading.
+func (w *Watcher) printsLeak(ctx context.Context, control *tmux.Control) bool {
+	if w.keepsPrints != nil {
+		return w.keepsPrints(ctx, control)
+	}
+	return control.PrintedCaptureLeaks(ctx)
+}
+
+// servingPrintsLeak is printsLeak for the client serving the watched
+// session, if there is one. The watch loop has asked by the time anything
+// scrolls, so this is a read of the answer.
+func (w *Watcher) servingPrintsLeak() bool {
+	w.mu.Lock()
+	control := w.control
+	w.mu.Unlock()
+	if control == nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), controlCallTimeout)
+	defer cancel()
+	return w.printsLeak(ctx, control)
+}
+
+// capturePane reads the screen of the pane control watches, in the exec
+// capture's shape. Over the control client that is a line on a pipe already
+// open. Where the server would keep what the control client was sent, a
+// forked client reads instead: reader has one started and waiting, so the
+// frame does not wait for a process to start.
+func (w *Watcher) capturePane(ctx context.Context, control *tmux.Control, reader *tmux.ArmedCapture, id string) (string, error) {
+	if w.printsLeak(ctx, control) {
+		return reader.Read(ctx, control)
+	}
+	pane, err := control.CommandContext(ctx, "capture-pane -p -e -t "+tmux.PaneTarget(id))
+	if err != nil {
+		return "", err
+	}
+	return MatchExecShape(pane), nil
 }
 
 func (w *Watcher) Unwatch(id string) {
@@ -383,15 +446,30 @@ func (w *Watcher) RetryNow() {
 
 func (w *Watcher) watch(ctx context.Context, id string, stop <-chan struct{}, input chan struct{}) {
 	openCtx, cancelOpen := context.WithTimeout(ctx, controlOpenTimeout)
-	exists := w.driver.ExistsContext(openCtx, id)
+	exists, existsErr := w.driver.SessionExistsContext(openCtx, id)
 	cancelOpen()
-	if !exists {
+	// A has-session that failed, as one past its budget does, does not say
+	// the session is gone: the open decides, and on psmux polls if it fails.
+	if !exists && existsErr == nil {
 		w.clearIfCurrent(id, stop)
 		return
+	}
+	// Where the server keeps what it prints to a control client, a forked
+	// client started ahead of each frame does the reading. Once one watcher
+	// has learned that of this server, the next starts its first reader
+	// here, so it is ready by the time the control client has attached.
+	reader := w.driver.ArmCapture(id)
+	if w.keepsPrints == nil && w.driver.PrintedCaptureKnownToLeak() {
+		reader.Arm()
 	}
 	openCtx, cancelOpen = context.WithTimeout(ctx, controlOpenTimeout)
 	control, err := w.driver.OpenControlContext(openCtx, id)
 	cancelOpen()
+	if err != nil {
+		closeCtx, cancelClose := context.WithTimeout(context.Background(), controlCallTimeout)
+		reader.Close(closeCtx, nil)
+		cancelClose()
+	}
 	if errors.Is(err, tmux.ErrControlUnavailable) {
 		w.poll(ctx, id, stop, input)
 		return
@@ -402,8 +480,15 @@ func (w *Watcher) watch(ctx context.Context, id string, stop <-chan struct{}, in
 		w.clearIfCurrent(id, stop)
 		return
 	}
+	// The cancel below and this goroutine's return both close, and the
+	// reader's client is let go over the control client: whichever comes
+	// second waits for the first, or it would close that client under it.
+	var closing sync.Mutex
 	closeControl := func() {
+		closing.Lock()
+		defer closing.Unlock()
 		closeCtx, cancelClose := context.WithTimeout(context.Background(), controlCallTimeout)
+		reader.Close(closeCtx, control)
 		_ = control.CloseContext(closeCtx)
 		cancelClose()
 	}
@@ -436,15 +521,21 @@ func (w *Watcher) watch(ctx context.Context, id string, stop <-chan struct{}, in
 		return
 	}
 	clipboardWrites := control.WatchClipboard(strings.TrimSpace(paneID))
+	// shown is the landed count the last frame was taken with.
+	var shown uint64
 	capture := func() (string, bool) {
+		w.mu.Lock()
+		landed := w.landed
+		w.mu.Unlock()
+		shown = landed
 		callCtx, cancelCall := context.WithTimeout(ctx, controlCallTimeout)
-		pane, err := control.CommandContext(callCtx, "capture-pane -p -e -t "+target)
+		pane, err := w.capturePane(callCtx, control, reader, id)
 		cancelCall()
 		if err != nil {
 			w.report(stop, fmt.Errorf("preview client for %s: %w", id, err))
 			return "", false
 		}
-		msg := Frame{SessionID: id, Preview: MatchExecShape(pane)}
+		msg := Frame{SessionID: id, Preview: pane, Writes: landed}
 		// The capture carries no cursor, and a terminal without a visible
 		// cursor gives no sense of where typing lands. Mouse ownership and
 		// history depth ride along so the wheel can route from cached state
@@ -464,10 +555,38 @@ func (w *Watcher) watch(ctx context.Context, id string, stop <-chan struct{}, in
 		}
 		return pane, true
 	}
+	lostClient := w.captureLoop(paneSignals{
+		stop: stop, input: input, output: control.Events(), done: control.Done(), clipboard: clipboardWrites,
+		behind: func() bool {
+			w.mu.Lock()
+			defer w.mu.Unlock()
+			return w.landed != shown
+		},
+	}, capture, func(write tmux.ClipboardWrite) { w.passClipboard(ctx, control, id, stop, write) })
+	w.clearIfCurrent(id, stop)
+	if lostClient {
+		lost := fmt.Errorf("preview client for %s exited", id)
+		if err := control.Err(); err != nil {
+			lost = fmt.Errorf("%w: %w", lost, err)
+		}
+		w.report(stop, lost)
+	}
+}
+
+// paneSignals are what the capture loop waits on: its own stop, input sent
+// to the pane, pane output, the control client exiting and clipboard writes.
+type paneSignals struct {
+	stop, input, output, done <-chan struct{}
+	clipboard                 <-chan tmux.ClipboardWrite
+	behind                    func() bool
+}
+
+// captureLoop paces captures of a watched pane until it is stopped or a
+// capture fails, reporting whether it ended because the client exited.
+func (w *Watcher) captureLoop(signals paneSignals, capture func() (string, bool), passClipboard func(tmux.ClipboardWrite)) bool {
 	previous, ok := capture()
 	if !ok {
-		w.clearIfCurrent(id, stop)
-		return
+		return false
 	}
 	lastCapture := time.Now()
 	changed := false
@@ -484,32 +603,31 @@ func (w *Watcher) watch(ctx context.Context, id string, stop <-chan struct{}, in
 	defer timer.Stop()
 	for {
 		select {
-		case <-stop:
-			return
-		case <-control.Done():
-			w.clearIfCurrent(id, stop)
-			lost := fmt.Errorf("preview client for %s exited", id)
-			if err := control.Err(); err != nil {
-				lost = fmt.Errorf("%w: %w", lost, err)
-			}
-			w.report(stop, lost)
-			return
-		case <-control.Events():
-		case write := <-clipboardWrites:
-			w.passClipboard(ctx, control, id, stop, write)
+		case <-signals.stop:
+			return false
+		case <-signals.done:
+			return true
+		case <-signals.output:
+		case write := <-signals.clipboard:
+			passClipboard(write)
 			continue
-		case <-input:
+		case <-signals.input:
 			inputUntil = time.Now().Add(frameBudget)
-			continue
+			// A forked write can land after the frame that shows its echo,
+			// and a quiet pane paints nothing more, so that frame would never
+			// catch up.
+			if !signals.behind() {
+				continue
+			}
 		}
 		// Echo may arrive after a streaming paint or a cursor-only update.
 		captureAt := due()
 		for wait := time.Until(captureAt); wait > 0; wait = time.Until(captureAt) {
 			timer.Reset(wait)
 			select {
-			case <-stop:
-				return
-			case <-input:
+			case <-signals.stop:
+				return false
+			case <-signals.input:
 				inputUntil = time.Now().Add(frameBudget)
 				captureAt = due()
 			case <-w.paced:
@@ -520,7 +638,7 @@ func (w *Watcher) watch(ctx context.Context, id string, stop <-chan struct{}, in
 		}
 		for {
 			select {
-			case <-control.Events():
+			case <-signals.output:
 				continue
 			default:
 			}
@@ -528,8 +646,7 @@ func (w *Watcher) watch(ctx context.Context, id string, stop <-chan struct{}, in
 		}
 		pane, ok := capture()
 		if !ok {
-			w.clearIfCurrent(id, stop)
-			return
+			return false
 		}
 		changed = pane != previous
 		previous = pane
@@ -537,8 +654,8 @@ func (w *Watcher) watch(ctx context.Context, id string, stop <-chan struct{}, in
 	}
 }
 
-// poll serves a session whose multiplexer has no usable control client,
-// with forked looks standing in for pushed frames. Each counted write that
+// poll serves a psmux session whose control client failed to open, with
+// forked looks standing in for pushed frames. Each counted write that
 // lands is looked for a display frame later, and again each frame until
 // the pane changes or the frame budget passes; otherwise a changing pane
 // is looked at on the live tick cadence and a still one after

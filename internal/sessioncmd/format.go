@@ -54,6 +54,9 @@ func FormatSession(session Session) string {
 	if session.AgentSessionID != "" {
 		line += " on conversation " + session.AgentSessionID
 	}
+	if session.SpawnedBy != "" {
+		line += "; spawned by " + session.SpawnedBy
+	}
 	if session.Warning != "" {
 		line += "\nwarning: " + session.Warning
 	}
@@ -257,6 +260,9 @@ func FormatGroupList(groups []Group) string {
 		}
 		if group.Worktree != "" {
 			line += "; worktree=" + group.Worktree
+		}
+		if group.Base != "" {
+			line += "; base=" + group.Base
 		}
 		if group.Archived {
 			line += "; archived"

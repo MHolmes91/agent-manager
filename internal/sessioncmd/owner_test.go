@@ -8,7 +8,10 @@ import (
 	"time"
 
 	"github.com/YoanWai/agent-manager/internal/config"
+	"github.com/YoanWai/agent-manager/internal/hooks"
 	"github.com/YoanWai/agent-manager/internal/store"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 type refusingArchiveOwner struct {
@@ -38,42 +41,32 @@ func TestSessionsOwnerFailureDoesNotOpenLocalRuntime(t *testing.T) {
 	}
 }
 
-func TestSessionOwnerPreservesArchiveAndRestore(t *testing.T) {
+func TestSessionOwnerArchivesAndRestoresLikeTheKeys(t *testing.T) {
 	h := newSessionHarness(t)
 	created, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "worker", Prompt: "OWNER-SNAPSHOT"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	waitForSessionOutput(t, h.sessions, h.caller.ID, created.ID, "OWNER-SNAPSHOT")
 	cfg, err := h.sessions.loadConfig()
-	if err != nil {
-		t.Fatal(err)
-	}
-	owner := NewSessionOwner(cfg, h.store, h.driver)
+	testenv.Must(t, err)
+	owner := NewSessionOwner(cfg, h.store, h.driver, hooks.NewManager(h.sessions.configDir))
 	h.sessions.archiveOwner = owner
 	archived, err := h.sessions.Archive(h.caller.ID, created.ID, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !archived.Archived || !archived.Running || !h.driver.Exists(created.ID) {
-		t.Fatalf("archive changed pane lifetime: %+v", archived)
+	testenv.Must(t, err)
+	if !archived.Archived || archived.Running || h.driver.Exists(created.ID) {
+		t.Fatalf("archive left the pane running: %+v", archived)
 	}
 	snapshot, err := h.store.Snapshot(created.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if snapshot == "" {
-		t.Fatal("live pane was not snapshotted")
+	testenv.Must(t, err)
+	if !strings.Contains(snapshot, "OWNER-SNAPSHOT") {
+		t.Fatalf("archive did not keep the last screen, got %q", snapshot)
 	}
 	if _, err := h.sessions.Archive(h.caller.ID, h.caller.ID, true); err == nil || !strings.Contains(err.Error(), "archive_self") {
 		t.Fatalf("self archive = %v", err)
 	}
 	restored, err := h.sessions.Archive(h.caller.ID, created.ID, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if restored.Archived || !restored.Running {
-		t.Fatalf("restore = %+v", restored)
+	testenv.Must(t, err)
+	if restored.Archived || !restored.Running || !h.driver.Exists(created.ID) {
+		t.Fatalf("restore = %+v, want it unarchived with its pane back", restored)
 	}
 	if _, err := h.store.ListSessions(true); err != nil {
 		t.Fatalf("borrowed store closed: %v", err)
@@ -88,22 +81,14 @@ func TestInboxOwnerUsesDeliveryTimeAndPreservesQueuedMessages(t *testing.T) {
 	ids := make([]int64, 3)
 	for i := range ids {
 		id, err := h.store.Enqueue(store.InboxMessage{SessionID: h.caller.ID, SenderID: "beef", SenderName: "sender", Body: fmt.Sprint(i), Fingerprint: fmt.Sprint(i), SentAt: old}, store.DefaultInboxLimits)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, err)
 		ids[i] = id
 	}
-	if err := h.store.MarkDelivered(ids[0], old); err != nil {
-		t.Fatal(err)
-	}
-	if err := h.store.MarkDelivered(ids[1], recent); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, h.store.MarkDelivered(ids[0], old))
+	testenv.Must(t, h.store.MarkDelivered(ids[1], recent))
 	owner := NewInboxOwner(h.store)
 	owner.now = func() time.Time { return now }
-	if err := owner.MaintainInbox(); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, owner.MaintainInbox())
 	if _, err := h.store.Message(ids[0], "beef"); err == nil {
 		t.Fatal("expired delivered message remained")
 	}

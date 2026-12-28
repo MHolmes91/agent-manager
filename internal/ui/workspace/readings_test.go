@@ -157,6 +157,30 @@ func TestComputerDiskAvailable(t *testing.T) {
 	}
 }
 
+// Mem and swap keep their whole used/total, moved under the meter when it
+// does not fit beside it, the way disk does.
+func TestComputerMemAndSwapTotals(t *testing.T) {
+	r := Readings{
+		MemOK: true, MemPercent: 45, MemUsed: 7_408_779_264, MemTotal: 16_750_372_454,
+		SwapOK: true, SwapPercent: 44, SwapUsed: 7_623_527_628, SwapTotal: 17_179_869_184,
+		DiskOK: true, DiskPercent: 44, DiskAvailable: 263_900_000_000,
+	}
+	for _, width := range []int{29, 33, 40} {
+		lines := ComputerLines(r, Net{}, width, presentation.GlyphModeAdvanced)
+		plain := ansi.Strip(strings.Join(lines, "\n"))
+		for _, want := range []string{"6.9GB/15.6GB", "7.1GB/16.0GB"} {
+			if !strings.Contains(plain, want) {
+				t.Fatalf("width %d: readings miss %q:\n%s", width, want, plain)
+			}
+		}
+		for _, line := range lines {
+			if got := ansi.StringWidth(line); got > width {
+				t.Fatalf("width %d: line %q is %d wide:\n%s", width, ansi.Strip(line), got, plain)
+			}
+		}
+	}
+}
+
 // Full screen condenses the machine readings to one line.
 func TestFootLineCondensesEveryReading(t *testing.T) {
 	net := Net{Rates: true, Down: 1000, Up: 500}
@@ -180,4 +204,53 @@ func TestFootLineFitsItsWidth(t *testing.T) {
 	if got := ansi.StringWidth(line[0]); got > 39 {
 		t.Fatalf("foot line %d cells wide: %q", got, ansi.Strip(line[0]))
 	}
+}
+
+func plainRows(r Readings, width int) []string {
+	var rows []string
+	for _, line := range ComputerLines(r, Net{}, width, presentation.GlyphModeAdvanced) {
+		rows = append(rows, strings.Join(strings.Fields(ansi.Strip(line)), " "))
+	}
+	return rows
+}
+
+func TestComputerLinesLoadMeter(t *testing.T) {
+	r := Readings{LoadOK: true, LoadCPUs: 10, Load1: 18.95, Load5: 8.5, Load15: 1.55}
+
+	wide := strings.Join(plainRows(r, 60), "\n")
+	if want := "190% 18.95/8.50/1.55\nmem"; !strings.Contains(wide, want) {
+		t.Fatalf("wide rows = %q, want the meter and averages on one row between cpu and mem", wide)
+	}
+	narrow := strings.Join(plainRows(r, 30), "\n")
+	if want := "190% 18.95\nmem"; !strings.Contains(narrow, want) {
+		t.Fatalf("narrow rows = %q, want only the 1 minute average beside the meter", narrow)
+	}
+
+	r.LoadOK = false
+	if rows := strings.Join(plainRows(r, 60), "\n"); strings.Contains(rows, "load") {
+		t.Fatalf("unexpected load row without a sample: %q", rows)
+	}
+}
+
+func TestFootLineLoadSitsBeforeTemperatures(t *testing.T) {
+	r := Readings{LoadOK: true, LoadCPUs: 10, Load1: 2.314, Load5: 1.8, Load15: 1.55, CPUTempOK: true, CPUTemp: 61}
+	foot := ansi.Strip(FootLine(r, Net{}, 200, presentation.GlyphModeAdvanced)[0])
+	if want := "load 2.31/1.80/1.55  temp cpu 61°C"; !strings.Contains(foot, want) {
+		t.Fatalf("foot line = %q, want %q", foot, want)
+	}
+}
+
+func TestComputerLinesLoadUsesTheSharedMeter(t *testing.T) {
+	forceANSI256(t)
+	r := Readings{LoadOK: true, LoadCPUs: 10, Load1: 4.2}
+	want := uitheme.Gauge(42, MeterWidth(60), false, presentation.GlyphModeAdvanced)
+	for _, line := range ComputerLines(r, Net{}, 60, presentation.GlyphModeAdvanced) {
+		if strings.Contains(ansi.Strip(line), "load") {
+			if !strings.Contains(line, want) {
+				t.Fatalf("load row = %q, want the gauge %q", line, want)
+			}
+			return
+		}
+	}
+	t.Fatal("no load row")
 }

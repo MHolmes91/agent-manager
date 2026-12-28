@@ -1,6 +1,7 @@
 package sessioncmd
 
 import (
+	"context"
 	"database/sql"
 	"os"
 	"os/exec"
@@ -66,7 +67,7 @@ func TestLifecycleLaunchDiscardsItsWorktreeWhenTheMCPSettingCannotBeRead(t *test
 	sess := store.Session{ID: "rolled", Name: "rolled", Tool: "echoer", Cwd: worktree, Status: status.Starting, WorktreeRepo: repo, WorktreeBranch: "am/rolled-back"}
 	_, want := h.store.MCPDisabled()
 	_, err = lifecycle.Launch(LaunchRequest{
-		Session: sess, Tool: runtime.Config.Tools["echoer"], BaseCommand: "sleep 30",
+		Session: sess, Tool: runtime.Config.CLIs["echoer"], BaseCommand: "sleep 30",
 		Pane: PaneSize{Width: 80, Height: 24}, RollbackWorktree: true, Reason: lifecyclehook.ReasonSpawn,
 	})
 	if err == nil || !strings.Contains(err.Error(), want.Error()) {
@@ -90,19 +91,25 @@ func TestLifecycleLaunchDiscardsItsWorktreeWhenTheMCPSettingCannotBeRead(t *test
 	}
 }
 
-// registeringLifecycle gives echoer the claude registration style, which
-// writes a config file under the hooks directory when the tool launches with
-// the agent-manager MCP tools. That file is the observable of a registration.
+const registrationFile = "mcp-registered"
+
+// registerFile stands in for a CLI's registration, leaving a file under the
+// hooks directory for a test to look for.
+func registerFile(_ context.Context, _, hooksDir, command string, _ map[string]string) (string, error) {
+	return command, os.WriteFile(filepath.Join(hooksDir, registrationFile), nil, 0o644)
+}
+
+// registeringLifecycle gives echoer a registration that leaves a file.
 func registeringLifecycle(t *testing.T, h *sessionHarness) (*Lifecycle, string) {
 	t.Helper()
 	lifecycle, err := NewLifecycle(harnessRuntime(t, h))
 	if err != nil {
 		t.Fatal(err)
 	}
-	tool := lifecycle.runtime.Config.Tools["echoer"]
-	tool.MCP = "claude"
-	lifecycle.runtime.Config.Tools["echoer"] = tool
-	return lifecycle, filepath.Join(lifecycle.runtime.Hooks.Dir(), "mcp-claude.json")
+	tool := lifecycle.runtime.Config.CLIs["echoer"]
+	tool.MCP = registerFile
+	lifecycle.runtime.Config.CLIs["echoer"] = tool
+	return lifecycle, filepath.Join(lifecycle.runtime.Hooks.Dir(), registrationFile)
 }
 
 func TestLifecycleRelaunchHonorsTheMCPSetting(t *testing.T) {
@@ -176,7 +183,7 @@ func TestLifecycleRestartKeepsALiveAgentWhenTheMCPSettingCannotBeRead(t *testing
 	pane := PaneSize{Width: 80, Height: 24}
 	sess := store.Session{ID: "live", Name: "live", Tool: "echoer", Cwd: t.TempDir(), Status: status.Starting}
 	if _, err := lifecycle.Launch(LaunchRequest{
-		Session: sess, Tool: lifecycle.runtime.Config.Tools["echoer"], BaseCommand: "sleep 30", Pane: pane, Reason: lifecyclehook.ReasonSpawn,
+		Session: sess, Tool: lifecycle.runtime.Config.CLIs["echoer"], BaseCommand: "sleep 30", Pane: pane, Reason: lifecyclehook.ReasonSpawn,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +209,7 @@ func TestLifecycleDeleteRemovesTheLaunchMarker(t *testing.T) {
 	}
 	sess := store.Session{ID: "marked", Name: "marked", Tool: "echoer", Cwd: t.TempDir(), Status: status.Starting}
 	if _, err := lifecycle.Launch(LaunchRequest{
-		Session: sess, Tool: lifecycle.runtime.Config.Tools["echoer"], BaseCommand: "sleep 30",
+		Session: sess, Tool: lifecycle.runtime.Config.CLIs["echoer"], BaseCommand: "sleep 30",
 		Pane: PaneSize{Width: 80, Height: 24}, Reason: lifecyclehook.ReasonSpawn,
 	}); err != nil {
 		t.Fatal(err)

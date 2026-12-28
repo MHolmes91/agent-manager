@@ -6,7 +6,12 @@ import (
 	"unsafe"
 
 	"github.com/ebitengine/purego"
+	"golang.org/x/sys/unix"
 )
+
+// sZomb is SZOMB, from <sys/proc.h>: the process exited and waits to be
+// reaped.
+const sZomb = 5
 
 // libproc's flavors and record sizes, from <sys/proc_info.h>.
 const (
@@ -58,7 +63,10 @@ func openFiles(pid int) ([]string, error) {
 	}
 	needed := procPIDInfo(int32(pid), procPIDListFDs, 0, nil, 0)
 	if needed <= 0 {
-		if !Alive(pid) {
+		// A process that exited and waits to be reaped still takes a
+		// signal, but libproc no longer answers for it, and it holds
+		// nothing open.
+		if !Alive(pid) || zombie(pid) {
 			return nil, nil
 		}
 		return nil, fmt.Errorf("list the files process %d holds open: proc_pidinfo failed", pid)
@@ -87,4 +95,11 @@ func openFiles(pid int) ([]string, error) {
 		paths = append(paths, string(path))
 	}
 	return paths, nil
+}
+
+// zombie reports whether pid exited and waits to be reaped. The kernel's
+// process table, unlike libproc, still answers for it.
+func zombie(pid int) bool {
+	proc, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+	return err == nil && proc.Proc.P_stat == sZomb
 }

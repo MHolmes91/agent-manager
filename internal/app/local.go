@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/YoanWai/agent-manager/internal/config"
+	"github.com/YoanWai/agent-manager/clis"
 	"github.com/YoanWai/agent-manager/internal/execution"
 	"github.com/YoanWai/agent-manager/internal/git"
 	"github.com/YoanWai/agent-manager/internal/hooks"
@@ -34,7 +34,7 @@ func OpenLocal(profileDir, version string, driver *tmux.Driver) (*Local, error) 
 	if driver == nil {
 		return nil, errors.New("local application requires an explicit tmux driver")
 	}
-	cfg, err := config.Default()
+	cfg, err := clis.Default()
 	if err != nil {
 		return nil, err
 	}
@@ -64,6 +64,9 @@ func OpenLocal(profileDir, version string, driver *tmux.Driver) (*Local, error) 
 		Version:   version,
 		Show:      notify.ShowCommand,
 	})
+	// The TUI and serve both start here, so one of them reports a new
+	// version when several start together.
+	lifecyclehook.LogAnnounceError(profileDir, lifecyclehook.EventUpgraded, lifecyclehook.AnnounceUpgrade(st, events, version))
 	runtime := sessioncmd.Runtime{
 		Config: cfg, Store: st, Driver: driver, Hooks: hooks.NewManager(profileDir),
 		Git: optionalGitDriver, Snapshot: st.SetSnapshot, Events: events,

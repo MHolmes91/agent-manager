@@ -18,17 +18,18 @@ import (
 )
 
 // deliverable refuses a target the manager would never type into. An
-// archived session keeps its pane, so it looks reachable, but the poller
-// skips archived rows and a message queued for one would sit unread until
-// the queue filled up.
+// archived session is checked first: restore is the one step that brings it
+// back, since revive refuses an archived row, and the poller skips archived
+// rows, so a message queued for one would sit unread until the queue filled
+// up.
 func (r *runtime) deliverable(target store.Session) error {
-	if !r.driver.Exists(target.ID) {
-		return fmt.Errorf("session %s is not running; revive it with %s first", target.ID, r.words.Revive)
-	}
 	if target.Archived {
 		return fmt.Errorf("session %s is archived, so Agent Manager no longer polls it; restore it with %s first", target.ID, r.words.Restore)
 	}
-	if r.cfg.Tools[target.Tool].ActivityCutoff == "" {
+	if !r.driver.Exists(target.ID) {
+		return fmt.Errorf("session %s is not running; revive it with %s first", target.ID, r.words.Revive)
+	}
+	if r.cfg.CLIs[target.Tool].ActivityCutoff == "" {
 		return fmt.Errorf("session %s gives Agent Manager no way to tell when it is ready to read a message: %s", target.ID, unreadableTool(r.cfg, target.Tool))
 	}
 	return nil
@@ -37,7 +38,7 @@ func (r *runtime) deliverable(target store.Session) error {
 // unreadableTool says why the poller cannot judge a tool's readiness; a
 // session outliving the build that shipped its tool is the common case.
 func unreadableTool(cfg config.Config, name string) string {
-	if _, known := cfg.Tools[name]; !known {
+	if _, known := cfg.CLIs[name]; !known {
 		return fmt.Sprintf("%q is not a CLI it supports", name)
 	}
 	return fmt.Sprintf("%q marks no input box for it to read", name)
@@ -256,12 +257,22 @@ func (s *Sessions) MessageStatus(sessionID string, messageID int64) (MessageStat
 	switch {
 	// A drop stamps the delivery column as well, so that a message nothing
 	// will ever type leaves the queue, and is read first for that reason.
+	// An unsubmitted message is stamped dropped too, for a manager from
+	// before that state, so it is read before the drop.
+	case !msg.UnsubmittedAt.IsZero():
+		state.State = "unsubmitted"
+		state.Reason = "Agent Manager pasted it into the prompt and either last saw it still there unsent, or saw the session come to rest without reporting a turn on it, as when a hook there turns a prompt away. It never types a message twice, and an Enter pressed in that session may still send it, so read that session's screen before sending it again"
 	case !msg.DroppedAt.IsZero():
 		state.State = "dropped"
 		state.Reason = "Agent Manager could not type it into the pane, and never retries a message; send it again"
 	case !msg.ReadAt.IsZero():
 		state.State = "answered"
 		state.DeliveredAt = msg.DeliveredAt.Format(time.RFC3339)
+	// A submitted message is stamped delivered too, for a manager from
+	// before that state, so it is read before the delivery.
+	case !msg.SubmittedAt.IsZero():
+		state.State = "submitted"
+		state.Reason = "Agent Manager typed it into the prompt and pressed Enter, and the session has not reported a turn on it yet. A hook there can still turn it away. It reads delivered once the session reports that turn, and unsubmitted if the session comes to rest without one"
 	case !msg.DeliveredAt.IsZero():
 		state.State = "delivered"
 		state.DeliveredAt = msg.DeliveredAt.Format(time.RFC3339)
@@ -295,7 +306,7 @@ func (r *runtime) heldReason(sessionID string) (string, error) {
 	if !r.driver.Exists(target.ID) {
 		return fmt.Sprintf("session %s is not running, so nothing will type this in; revive it with %s", sessionID, r.words.Revive), nil
 	}
-	if r.cfg.Tools[target.Tool].ActivityCutoff == "" {
+	if r.cfg.CLIs[target.Tool].ActivityCutoff == "" {
 		return fmt.Sprintf("Agent Manager cannot tell when %s is ready, so nothing will type this in: %s", sessionID, unreadableTool(r.cfg, target.Tool)), nil
 	}
 	// The poller types into a resting session, and an errored one is not
@@ -304,7 +315,7 @@ func (r *runtime) heldReason(sessionID string) (string, error) {
 	if target.Status == status.Errored {
 		return fmt.Sprintf("session %s is errored, so nothing will type this in until it recovers; read its screen with %s", sessionID, r.words.Read), nil
 	}
-	pane, err := r.driver.CapturePane(target.ID)
+	pane, _, caretY, err := r.driver.CaretFrame(target.ID)
 	if err != nil {
 		return "", err
 	}
@@ -312,17 +323,23 @@ func (r *runtime) heldReason(sessionID string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if engine.TypingHold(target.Tool, ansi.Strip(pane)) != status.Waiting {
+	if engine.TypingHold(target.Tool, ansi.Strip(pane)) == status.Waiting {
+		return fmt.Sprintf("session %s is sitting on a dialog, and nothing is typed into a session while one is on its screen; read that screen and answer it", sessionID), nil
+	}
+	if target.Status != status.Idle && target.Status != status.Finished && target.Status != status.Waiting {
 		return "", nil
 	}
-	return fmt.Sprintf("session %s is sitting on a dialog, and nothing is typed into a session while one is on its screen; read that screen and answer it", sessionID), nil
+	if status.ComposerHoldsDraft(engine, target.Tool, pane, caretY) {
+		return fmt.Sprintf("session %s has text in its prompt, and nothing is typed onto text that is already there; it is typed in once that prompt is empty, so read that screen and send or clear what it holds", sessionID), nil
+	}
+	return "", nil
 }
 
 type MessageState struct {
 	MessageID   int64  `json:"message_id"`
 	SessionID   string `json:"session_id" jsonschema:"session the message was addressed to"`
 	Body        string `json:"body"`
-	State       string `json:"state" jsonschema:"queued (waiting for the agent to be at rest), held (nothing will type it in as things stand: the recipient is sitting on a dialog, archived or not running, and reason says which), delivered (typed into its prompt), dropped (it never reached the prompt and is not retried), or answered (it has since messaged back)"`
+	State       string `json:"state" jsonschema:"queued (waiting for the agent to be at rest), held (nothing will type it in as things stand: the recipient is sitting on a dialog, has text in its prompt, is archived or not running, and reason says which), submitted (typed into its prompt and sent, with no turn on it reported yet, since a hook there can still turn it away), delivered (typed into its prompt), unsubmitted (pasted into its prompt and last seen still unsent there, or left with no turn reported on it, and not retried), dropped (it never reached the prompt and is not retried), or answered (it has since messaged back)"`
 	DeliveredAt string `json:"delivered_at,omitempty" jsonschema:"RFC3339 time the message reached the prompt"`
 	Reason      string `json:"reason,omitempty" jsonschema:"why the message is in that state, and what to do about it"`
 }

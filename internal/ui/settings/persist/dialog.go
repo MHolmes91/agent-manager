@@ -7,11 +7,15 @@ import (
 
 // Tools is the configured CLI set the dialog offers, copied from the config.
 func Tools(cfg config.Config) uisettings.Tools {
-	known := make(map[string]bool, len(cfg.Tools))
-	for name := range cfg.Tools {
+	known := make(map[string]bool, len(cfg.CLIs))
+	noMCP := make(map[string]bool)
+	for name, cli := range cfg.CLIs {
 		known[name] = true
+		if cli.MCP == nil {
+			noMCP[name] = true
+		}
 	}
-	return uisettings.Tools{Agents: cfg.AgentToolNames(), Known: known}
+	return uisettings.Tools{Agents: cfg.CLINames(), Known: known, NoMCP: noMCP}
 }
 
 func (s State) FromCache(cfg config.Config, theme string) uisettings.State {
@@ -29,9 +33,9 @@ func (s State) KnownHidden(cfg config.Config) map[string]bool {
 }
 
 // ToolSelection is the enabled agent CLIs and where the preferred one sits;
-// an unset preference falls back to the cached default tool.
+// an unset preference falls back to the cached default CLI.
 func (s State) ToolSelection(cfg config.Config, hidden map[string]bool, preferred string) ([]string, int) {
-	names := cfg.EnabledAgentTools(hidden)
+	names := cfg.EnabledCLIs(hidden)
 	if preferred == "" {
 		preferred = s.Cache.Value(uisettings.DefaultToolSetting)
 	}

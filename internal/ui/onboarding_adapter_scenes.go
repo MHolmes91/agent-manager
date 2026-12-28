@@ -3,12 +3,15 @@ package ui
 import (
 	"fmt"
 	uitheme "github.com/YoanWai/agent-manager/internal/ui/theme"
+	"runtime"
 	"strings"
 	"time"
 
+	"github.com/YoanWai/agent-manager/internal/crashreport"
 	"github.com/YoanWai/agent-manager/internal/status"
 	uionboarding "github.com/YoanWai/agent-manager/internal/ui/onboarding"
 	uirail "github.com/YoanWai/agent-manager/internal/ui/rail"
+	"github.com/YoanWai/agent-manager/internal/update"
 	"github.com/charmbracelet/lipgloss"
 )
 
@@ -30,6 +33,8 @@ func (m *Model) setupScene(p uionboarding.Preview, width, height int) previewSce
 	switch p.Step {
 	case uionboarding.Welcome:
 		welcomeScene(&scene, p)
+	case uionboarding.CrashReports:
+		scene.body = m.crashReportBody(p.Choices.CrashReports, width, height)
 	case uionboarding.QuickPrompt:
 		m.quickPromptScene(&scene, p, width)
 	case uionboarding.Sessions:
@@ -52,6 +57,39 @@ func welcomeScene(scene *previewScene, p uionboarding.Preview) {
 	const arrival = 8
 	shown := min(1+p.Frame/arrival, len(scene.sessions))
 	scene.sessions, scene.groups = scene.sessions[:shown], nil
+}
+
+// crashReportBody is what a crash would send under the choice on screen.
+func (m *Model) crashReportBody(on bool, width, height int) []string {
+	if override, set := crashreport.EnvOverride(); set {
+		on = override
+	}
+	if !on {
+		return m.paneBody([]contentLine{{}, m.stateLine(status.Idle, "A crash sends nothing.")}, width, height)
+	}
+	field := func(name, value string) contentLine {
+		return contentLine{Text: strings.Repeat(" ", setupContentGutter+2) + uitheme.SubtleStyle().Render(fmt.Sprintf("%-10s", name)) + uitheme.ValueStyle().Render(value)}
+	}
+	build := "development build"
+	if update.IsRelease(m.release.Version) {
+		build = "release build"
+	}
+	lines := []contentLine{
+		{},
+		m.stateLine(status.Errored, "Sample crash report"),
+		{},
+		field("version", displayVersion(m.release.Version)+", "+build),
+		field("system", runtime.GOOS+" "+runtime.GOARCH),
+		field("time", time.Now().Format("2006-01-02 15:04")),
+		field("id", "7c1f0e52a94b4d0f8e63b1d2a5c9f704"),
+		field("message", "redacted"),
+		{},
+		field("stack", "main.run"),
+		field("", "  main.go:412"),
+		field("", "internal/ui.(*Model).Update"),
+		field("", "  internal/ui/updates.go:96"),
+	}
+	return m.paneBody(lines[:min(len(lines), height)], width, height)
 }
 
 func sessionSelection(id, group string) uirail.Selection {

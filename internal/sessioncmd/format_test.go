@@ -116,9 +116,9 @@ func TestFormatReservations(t *testing.T) {
 func TestFormatGroups(t *testing.T) {
 	assertFormatted(t, FormatGroupList(nil), "no groups; sessions live in the root")
 	assertFormatted(t, FormatGroupList([]Group{
-		{Path: "backend", Directory: "/repo/backend", Worktree: "on", Archived: true, Sessions: 2},
+		{Path: "backend", Directory: "/repo/backend", Worktree: "on", Base: "main", Archived: true, Sessions: 2},
 		{Path: "frontend", Sessions: 1},
-	}), "- backend; sessions=2; directory=/repo/backend; worktree=on; archived\n- frontend; sessions=1")
+	}), "- backend; sessions=2; directory=/repo/backend; worktree=on; base=main; archived\n- frontend; sessions=1")
 	assertFormatted(t, FormatGroupRemoval(GroupRemoval{Removed: []string{"backend"}}), "deleted backend")
 	assertFormatted(t, FormatGroupRemoval(GroupRemoval{
 		Removed: []string{"backend", "backend/api"},

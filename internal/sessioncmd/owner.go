@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/YoanWai/agent-manager/internal/config"
+	"github.com/YoanWai/agent-manager/internal/hooks"
 	"github.com/YoanWai/agent-manager/internal/store"
 	"github.com/YoanWai/agent-manager/internal/tmux"
 )
@@ -38,11 +39,12 @@ type SessionOwner struct {
 	lifecycle *Lifecycle
 }
 
-func NewSessionOwner(cfg config.Config, st *store.Store, driver *tmux.Driver) *SessionOwner {
+func NewSessionOwner(cfg config.Config, st *store.Store, driver *tmux.Driver, hookManager *hooks.Manager) *SessionOwner {
 	lifecycle, err := NewLifecycle(Runtime{
 		Config:   cfg,
 		Store:    st,
 		Driver:   driver,
+		Hooks:    hookManager,
 		Snapshot: st.SetSnapshot,
 	})
 	if err != nil {

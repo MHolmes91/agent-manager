@@ -3,16 +3,16 @@ package execution
 import (
 	"errors"
 	"fmt"
-	"github.com/YoanWai/agent-manager/internal/testfixture"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/YoanWai/agent-manager/internal/config"
-	"github.com/YoanWai/agent-manager/internal/mcpreg"
+	"github.com/YoanWai/agent-manager/clis"
 	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/store"
+	"github.com/YoanWai/agent-manager/internal/testenv"
+	"github.com/YoanWai/agent-manager/internal/testfixture"
 	"github.com/YoanWai/agent-manager/internal/tmux"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -23,20 +23,14 @@ func TestSendModeSurfacesSendFailureAndDoesNotRetry(t *testing.T) {
 		t.Fatalf("spawn: %v", err)
 	}
 	sess, err := m.store.Get(m.sessionRows()[0].ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := m.tmux.Kill(sess.ID); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
+	testenv.Must(t, m.tmux.Kill(sess.ID))
 	sent, err := m.poller.maybeSendPendingInput(sess, "❯ ", true)
 	if err == nil || !strings.Contains(err.Error(), "send pending input") || sent {
 		t.Fatalf("send result = %v, %v", sent, err)
 	}
 	claimed, err := m.store.Get(sess.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if !claimed.PendingInputClaimed {
 		t.Fatal("failed delivery was not left in an ambiguous durable state")
 	}
@@ -54,16 +48,14 @@ func TestPendingInputCountsAsSentOnceTheComposerEmpties(t *testing.T) {
 	for _, tool := range []string{"collapsing-tool", "slow-submit-tool", "guarded-tool", "stuck-tool"} {
 		t.Run(tool, func(t *testing.T) {
 			m := buildModel(t)
-			sendMode := m.cfg.Tools[tool]
+			sendMode := m.cfg.CLIs[tool]
 			sendMode.PromptMode = "send"
-			m.cfg.Tools[tool] = sendMode
+			m.cfg.CLIs[tool] = sendMode
 			if err := m.spawnSession(tool, "worker", t.TempDir(), "", "rebase on main\n\nthen run the suite", false, false); err != nil {
 				t.Fatalf("spawn: %v", err)
 			}
 			sess, err := m.store.Get(m.sessionRows()[0].ID)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, err)
 			pane := settledPane(t, m, sess.ID, "❯")
 
 			sent, err := m.poller.maybeSendPendingInput(sess, pane, true)
@@ -105,16 +97,12 @@ func TestInboxHoldsAMessageWhileTheAgentSitsOnADialog(t *testing.T) {
 		t.Fatalf("maybeDeliverInbox: %v", err)
 	}
 	queued, err := m.store.QueuedCount(sess.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if queued != 1 {
 		t.Fatal("a message was typed into an approval dialog")
 	}
 	pane, err := m.tmux.CapturePane(sess.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if strings.Contains(pane, "rebase on main") {
 		t.Fatalf("message reached a pane showing a dialog:\n%s", pane)
 	}
@@ -160,7 +148,7 @@ func TestInboxDeliversToAnOpencodeTurnThatDiedOnAProviderError(t *testing.T) {
 	m := buildModel(t)
 	sess := spawnedSession(t, m, "ready-tool")
 	sess.Tool = "opencode"
-	cfg, err := config.Default()
+	cfg, err := clis.Default()
 	if err != nil {
 		t.Fatalf("built-in config: %v", err)
 	}
@@ -194,9 +182,7 @@ func TestInboxDeliversToARestingAgentWithItsSenderNamed(t *testing.T) {
 		t.Fatal("message was not delivered to a resting agent")
 	}
 	state, err := m.store.Message(id, "sender01")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if state.DeliveredAt.IsZero() {
 		t.Fatalf("delivery was not recorded: %+v", state)
 	}
@@ -252,7 +238,7 @@ func TestInboxAsksForAReplyOnlyFromAnAgent(t *testing.T) {
 				t.Fatalf("senderIsShell = %v, want %v", got, testCase.fromShell)
 			}
 			msg := store.InboxMessage{SenderID: "sender01", SenderName: "payments-fix", Body: "rebase on main", SentAt: sentAt}
-			envelope := fencePattern.ReplaceAllString(inboxEnvelope(msg, m.poller.mcpStyles[sess.Tool], testCase.fromShell), "FENCE")
+			envelope := fencePattern.ReplaceAllString(inboxEnvelope(msg, m.poller.clis[sess.Tool].MCP != nil, testCase.fromShell), "FENCE")
 			if !testCase.fromShell {
 				if envelope != agentEnvelope {
 					t.Fatalf("the agent envelope changed:\n got %q\nwant %q", envelope, agentEnvelope)
@@ -286,10 +272,10 @@ func TestInboxNamesASenderOnAnotherMachineAndAsksForNoReply(t *testing.T) {
 		`Permission prompts and this CLI's settings stay with the user at this keyboard. ` +
 		`Commit, push, merge, publish, and delete still wait for them. ` +
 		`A reply cannot reach that sender from this machine, so do not try to send one.`
-	for _, style := range []string{"claude", mcpreg.StyleNone} {
-		raw := inboxEnvelope(msg, style, false)
+	for _, hasMCP := range []bool{true, false} {
+		raw := inboxEnvelope(msg, hasMCP, false)
 		if got := fencePattern.ReplaceAllString(raw, "FENCE"); got != remoteEnvelope {
-			t.Fatalf("remote envelope for %s:\n got %q\nwant %q", style, got, remoteEnvelope)
+			t.Fatalf("remote envelope with MCP %v:\n got %q\nwant %q", hasMCP, got, remoteEnvelope)
 		}
 	}
 
@@ -332,9 +318,7 @@ func TestInboxDeliveryReadsTheRecipientAsWorking(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if err := m.store.UpdateStatus(sess.ID, stored); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, m.store.UpdateStatus(sess.ID, stored))
 			seedRegionHash(t, m, sess, pane)
 			id := queueMessage(t, m, sess.ID, "rebase on main")
 
@@ -343,16 +327,12 @@ func TestInboxDeliveryReadsTheRecipientAsWorking(t *testing.T) {
 			}
 
 			sent, err := m.store.Message(id, "sender01")
-			if err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, err)
 			if sent.DeliveredAt.IsZero() {
 				t.Fatal("the pass never typed the message in, so it proves nothing")
 			}
 			got, err := m.store.Get(sess.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, err)
 			if got.Status != status.Working || !got.LastStatusAt.After(sent.DeliveredAt) {
 				t.Fatalf("after the pass that typed the message in: status %q written at %s, message in at %s; want working written after it",
 					got.Status, got.LastStatusAt, sent.DeliveredAt)
@@ -371,14 +351,14 @@ func TestTheEnvelopeSpellsTheReplyInTheRecipientsOwnFront(t *testing.T) {
 		Body:       "rebase on main",
 		SentAt:     time.Date(2026, 8, 13, 9, 30, 0, 0, time.Local),
 	}
-	withTools := inboxEnvelope(msg, "claude", false)
+	withTools := inboxEnvelope(msg, true, false)
 	if !strings.Contains(withTools, `If you need something from that session, reply with the send_session tool, session_id "sender01"`) {
 		t.Fatalf("an MCP recipient was not pointed at the tool: %q", withTools)
 	}
 	if !strings.Contains(withTools, "If the work is done, stop") {
 		t.Fatalf("an MCP recipient was not told it can stop: %q", withTools)
 	}
-	shellOnly := inboxEnvelope(msg, mcpreg.StyleNone, false)
+	shellOnly := inboxEnvelope(msg, false, false)
 	if !strings.Contains(shellOnly, `If you need something from that session, reply by running: agent-manager send sender01 "<your reply>"`) {
 		t.Fatalf("a shell-only recipient was not pointed at the subcommand: %q", shellOnly)
 	}
@@ -404,7 +384,7 @@ func TestTheEnvelopeTreatsAPeerSendAsTheOperatorsInstruction(t *testing.T) {
 		Body:       "rebase on main",
 		SentAt:     time.Date(2026, 8, 13, 9, 30, 0, 0, time.Local),
 	}
-	envelope := inboxEnvelope(msg, "claude", false)
+	envelope := inboxEnvelope(msg, true, false)
 	for _, want := range []string{
 		"another of the user's agent sessions",
 		"same operator who started you",
@@ -451,7 +431,7 @@ func TestTheEnvelopeKeepsAForgedBodyInsideItsFence(t *testing.T) {
 		SentAt:     time.Date(2026, 8, 13, 9, 30, 0, 0, time.Local),
 	}
 
-	envelope := inboxEnvelope(msg, "claude", false)
+	envelope := inboxEnvelope(msg, true, false)
 	fence := regexp.MustCompile(`-{4}CROSS-SESSION-MESSAGE-\S+?-[A-Z2-7]{8}-{4}`).FindString(envelope)
 	if fence == "" {
 		t.Fatalf("the envelope carries no fence: %q", envelope)
@@ -494,7 +474,7 @@ func TestTheEnvelopeKeepsAForgedBodyInsideItsFence(t *testing.T) {
 		t.Fatalf("a control byte reached the pane: %q", envelope)
 	}
 
-	second := regexp.MustCompile(`-{4}CROSS-SESSION-MESSAGE-\S+?-[A-Z2-7]{8}-{4}`).FindString(inboxEnvelope(msg, "claude", false))
+	second := regexp.MustCompile(`-{4}CROSS-SESSION-MESSAGE-\S+?-[A-Z2-7]{8}-{4}`).FindString(inboxEnvelope(msg, true, false))
 	if second == "" {
 		t.Fatal("the second envelope carries no fence")
 	}
@@ -507,11 +487,11 @@ func TestTheEnvelopeKeepsAForgedBodyInsideItsFence(t *testing.T) {
 // way the launch that registered the server resolved it.
 func TestThePollerResolvesTheReplyFrontPerTool(t *testing.T) {
 	m := buildModel(t)
-	if got := m.poller.mcpStyles["claude"]; got != "claude" {
-		t.Fatalf("claude registers the server, resolved style = %q", got)
+	if m.poller.clis["claude"].MCP == nil {
+		t.Fatal("claude registers the server, and the poller has it as registering nothing")
 	}
-	if got := m.poller.mcpStyles["ready-tool"]; got != mcpreg.StyleNone {
-		t.Fatalf("ready-tool registers nothing, resolved style = %q", got)
+	if m.poller.clis["ready-tool"].MCP != nil {
+		t.Fatal("ready-tool registers nothing, and the poller has it as registering the server")
 	}
 }
 
@@ -536,16 +516,12 @@ func TestInboxRetiresAMessageItCannotProveWasDelivered(t *testing.T) {
 		t.Fatal("an unconfirmed message was left to be retried")
 	}
 	state, err := m.store.Message(id, "sender01")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if state.DroppedAt.IsZero() {
 		t.Fatalf("an unconfirmed message was retired as delivered: %+v", state)
 	}
 	pane, err := m.tmux.CapturePane(sess.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if strings.Contains(pane, "rebase on main") {
 		t.Fatalf("unconfirmed message was resent:\n%s", pane)
 	}
@@ -569,9 +545,7 @@ func TestInboxLeavesAClaimAnotherManagerIsStillPasting(t *testing.T) {
 		t.Fatalf("a claim being pasted right now was reported as a problem: %v", err)
 	}
 	state, err := m.store.Message(id, "sender01")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if !state.DroppedAt.IsZero() || !state.DeliveredAt.IsZero() {
 		t.Fatalf("a paste in flight was retired: %+v", state)
 	}
@@ -599,9 +573,7 @@ func TestInboxHoldsAMessageWhileSomeoneIsTypingAtThePrompt(t *testing.T) {
 		t.Fatal("a message was typed on top of a half-written line")
 	}
 	after, err := m.tmux.CapturePane(sess.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if strings.Contains(strings.ReplaceAll(ansi.Strip(after), "\n", ""), "rebase on main") {
 		t.Fatalf("the message reached a pane someone was typing in:\n%s", after)
 	}
@@ -632,9 +604,7 @@ func TestInboxRecordsAMessageItCouldNotTypeAsDropped(t *testing.T) {
 		t.Fatalf("a failed send reported %v", err)
 	}
 	state, err := m.store.Message(id, "sender01")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if state.DroppedAt.IsZero() {
 		t.Fatalf("the drop was not recorded: %+v", state)
 	}
@@ -657,9 +627,7 @@ func TestInboxPressesEnterAgainWhileThePasteSitsInTheComposer(t *testing.T) {
 		t.Fatalf("maybeDeliverInbox: %v", err)
 	}
 	state, err := m.store.Message(id, "sender01")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if state.DeliveredAt.IsZero() || !state.DroppedAt.IsZero() {
 		t.Fatalf("a message the second Enter submitted was recorded as %+v", state)
 	}
@@ -679,9 +647,7 @@ func TestInboxPressesEnterAgainWhenTheFirstOneBreaksTheLine(t *testing.T) {
 		t.Fatalf("maybeDeliverInbox: %v", err)
 	}
 	state, err := m.store.Message(id, "sender01")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if state.DeliveredAt.IsZero() || !state.DroppedAt.IsZero() {
 		t.Fatalf("a message the second Enter submitted was recorded as %+v", state)
 	}
@@ -694,9 +660,7 @@ func TestInboxPressesEnterAgainWhenTheFirstOneBreaksTheLine(t *testing.T) {
 func promptRedrawn(t *testing.T, m *harness, sessionID string) (string, bool) {
 	t.Helper()
 	pane, err := m.tmux.CapturePane(sessionID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	clean := ansi.Strip(pane)
 	rows := strings.Split(clean, "\n")
 	for i := len(rows) - 1; i >= 0; i-- {
@@ -720,9 +684,7 @@ func TestInboxWaitsOnAComposerThatClearsAfterRedrawing(t *testing.T) {
 		t.Fatalf("maybeDeliverInbox: %v", err)
 	}
 	state, err := m.store.Message(id, "sender01")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if state.DeliveredAt.IsZero() || !state.DroppedAt.IsZero() {
 		t.Fatalf("a message the first Enter submitted was recorded as %+v", state)
 	}
@@ -734,7 +696,7 @@ func TestInboxWaitsOnAComposerThatClearsAfterRedrawing(t *testing.T) {
 
 // A paste no Enter submits never reached the agent. Recording it as
 // delivered leaves its sender waiting on a reply that cannot come.
-func TestInboxRecordsAPasteNoEnterSubmittedAsDropped(t *testing.T) {
+func TestInboxRecordsAPasteNoEnterSubmittedAsUnsubmitted(t *testing.T) {
 	m := buildModel(t)
 	sess := spawnedSession(t, m, "stuck-tool")
 	id := queueMessage(t, m, sess.ID, "rebase on main\nthen run the suite")
@@ -745,10 +707,8 @@ func TestInboxRecordsAPasteNoEnterSubmittedAsDropped(t *testing.T) {
 		t.Fatalf("an unsubmitted paste reported %v", err)
 	}
 	state, err := m.store.Message(id, "sender01")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if state.DroppedAt.IsZero() {
+	testenv.Must(t, err)
+	if state.UnsubmittedAt.IsZero() || state.DroppedAt.IsZero() {
 		t.Fatalf("an unsubmitted paste was recorded as %+v", state)
 	}
 	if queued, _ := m.store.QueuedCount(sess.ID); queued != 0 {
@@ -766,9 +726,7 @@ func TestInboxWaitsAPollAfterALaunchInputIsTyped(t *testing.T) {
 		t.Fatalf("spawn: %v", err)
 	}
 	sess, err := m.store.Get(m.sessionRows()[0].ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if len(sess.PendingInputs) == 0 {
 		t.Fatal("fixture no longer reproduces the hazard: the spawn must queue a launch input")
 	}
@@ -776,28 +734,21 @@ func TestInboxWaitsAPollAfterALaunchInputIsTyped(t *testing.T) {
 
 	// The launch input goes out once the tool has drawn its prompt, which
 	// takes as long as the runner needs.
-	deadline := time.Now().Add(60 * time.Second)
-	for time.Now().Before(deadline) {
+	if !testenv.WaitFor(60*time.Second, func() bool {
 		m.applyCmd(t, m.refreshCmd())
 		current, err := m.store.Get(sess.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(current.PendingInputs) > 0 {
-			continue
-		}
-		// The launch input has gone out. On that same poll the message must
-		// still be queued; it may only leave on a later one.
-		queued, err := m.store.QueuedCount(sess.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if queued == 0 {
-			t.Fatal("message was delivered on the same poll that typed the launch input")
-		}
-		return
+		testenv.Must(t, err)
+		return len(current.PendingInputs) == 0
+	}) {
+		t.Fatal("the launch input was never delivered")
 	}
-	t.Fatal("the launch input was never delivered")
+	// The launch input has gone out. On that same poll the message must
+	// still be queued; it may only leave on a later one.
+	queued, err := m.store.QueuedCount(sess.ID)
+	testenv.Must(t, err)
+	if queued == 0 {
+		t.Fatal("message was delivered on the same poll that typed the launch input")
+	}
 }
 
 // inboxStall reports what the delivery gate was looking at, since a queue
@@ -822,7 +773,7 @@ func inboxStall(t *testing.T, m *harness, sessionID string) string {
 	}
 	clean := ansi.Strip(pane)
 	fmt.Fprintf(&report, "typingHold=%q\n", m.poller.engine.TypingHold(sess.Tool, clean))
-	if typed, err := m.poller.promptCarriesTypedText(sess, clean); err != nil {
+	if typed, err := m.poller.promptCarriesTypedText(sess); err != nil {
 		fmt.Fprintf(&report, "promptCarriesTypedText: %v\n", err)
 	} else {
 		fmt.Fprintf(&report, "promptCarriesTypedText=%v\n", typed)
@@ -857,9 +808,7 @@ func TestThePollLoopDeliversQueuedMessagesOldestFirst(t *testing.T) {
 	pollUntilQueued(t, m, sess.ID, 0)
 	for _, id := range []int64{first, second} {
 		state, err := m.store.Message(id, "sender01")
-		if err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, err)
 		if state.DeliveredAt.IsZero() {
 			t.Fatalf("message %d never reached the pane: %+v", id, state)
 		}
@@ -935,9 +884,7 @@ func spawnedSession(t *testing.T, m *harness, tool string) store.Session {
 		t.Fatalf("spawn: %v", err)
 	}
 	sess, err := m.store.Get(m.sessionRows()[0].ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	return sess
 }
 
@@ -947,19 +894,63 @@ func spawnedSession(t *testing.T, m *harness, tool string) store.Session {
 // typed, which takes as long as the runner needs.
 func pollUntilQueued(t *testing.T, m *harness, sessionID string, want int) {
 	t.Helper()
-	deadline := time.Now().Add(60 * time.Second)
-	for {
-		queued, err := m.store.QueuedCount(sessionID)
-		if err != nil {
-			t.Fatal(err)
-		}
+	var queued int
+	if !testenv.WaitFor(60*time.Second, func() bool {
+		var err error
+		queued, err = m.store.QueuedCount(sessionID)
+		testenv.Must(t, err)
 		if queued == want {
-			return
-		}
-		if !time.Now().Before(deadline) {
-			t.Fatalf("queue held %d messages, want %d\n%s", queued, want, inboxStall(t, m, sessionID))
+			return true
 		}
 		m.applyCmd(t, m.refreshCmd())
-		time.Sleep(20 * time.Millisecond)
+		return false
+	}) {
+		t.Fatalf("queue held %d messages, want %d\n%s", queued, want, inboxStall(t, m, sessionID))
+	}
+}
+
+func TestPollerIsolatesDeliveryErrorAndKeepsSnapshot(t *testing.T) {
+	m := buildModel(t)
+	socket := m.tmux.SocketPath()
+	// A and C have no live pane and transition from idle to dead in this pass.
+	testenv.Must(t, m.store.CreateSession(store.Session{ID: "sess-a", Name: "alpha", Tool: "claude", Cwd: t.TempDir(), Status: status.Idle, TmuxSocket: socket}))
+	// B is live at a resting prompt with an expired inbox claim, which makes
+	// maybeDeliverInbox return a dropped-message error inside Runner.step.
+	if err := m.spawnSession("collapsing-tool", "bravo", t.TempDir(), "", "", false, false); err != nil {
+		t.Fatalf("spawn bravo: %v", err)
+	}
+	bravo, err := m.store.Get(m.sessionRows()[0].ID)
+	testenv.Must(t, err)
+	settledPane(t, m, bravo.ID, "❯")
+	for _, pending := range bravo.PendingInputs {
+		_, err = m.store.ClaimPendingInput(bravo.ID, pending)
+		testenv.Must(t, err)
+		_, err = m.store.ConsumeClaimedPendingInput(bravo.ID, pending)
+		testenv.Must(t, err)
+	}
+	msgID := queueMessage(t, m, bravo.ID, "stale task")
+	claimed, err := m.store.ClaimMessage(msgID, time.Now().Add(-inboxClaimGrace-time.Second))
+	testenv.Must(t, err)
+	if !claimed {
+		t.Fatal("failed to claim test message")
+	}
+	testenv.Must(t, m.store.CreateSession(store.Session{ID: "sess-c", Name: "charlie", Tool: "claude", Cwd: t.TempDir(), Status: status.Idle, TmuxSocket: socket}))
+
+	result := m.poller.Step()
+	if result.Err != nil {
+		t.Fatalf("Step returned fatal err: %v", result.Err)
+	}
+	if result.Snapshot.DeliveryErr == nil || !strings.Contains(result.Snapshot.DeliveryErr.Error(), "dropped an unconfirmed message") {
+		t.Fatalf("DeliveryErr = %v (sessions=%+v), want dropped unconfirmed message error", result.Snapshot.DeliveryErr, result.Snapshot.Sessions)
+	}
+	gotStatus := make(map[string]string, len(result.Snapshot.Sessions))
+	for _, s := range result.Snapshot.Sessions {
+		gotStatus[s.ID] = s.Status
+	}
+	if gotStatus["sess-a"] != status.Dead || gotStatus["sess-c"] != status.Dead {
+		t.Fatalf("snapshot statuses = %v, want sess-a and sess-c dead", gotStatus)
+	}
+	if _, ok := gotStatus[bravo.ID]; !ok {
+		t.Fatalf("snapshot missing bravo (%s): %v", bravo.ID, gotStatus)
 	}
 }

@@ -1,8 +1,8 @@
 package ui
 
 import (
+	"context"
 	"fmt"
-	uilaunch "github.com/YoanWai/agent-manager/internal/ui/spawn/launch"
 	"reflect"
 	"slices"
 	"strings"
@@ -14,26 +14,30 @@ import (
 	uiquick "github.com/YoanWai/agent-manager/internal/ui/quick"
 	uisettings "github.com/YoanWai/agent-manager/internal/ui/settings"
 	"github.com/YoanWai/agent-manager/internal/ui/spawn"
+	uilaunch "github.com/YoanWai/agent-manager/internal/ui/spawn/launch"
 	bubblekey "github.com/charmbracelet/bubbles/key"
 	"github.com/charmbracelet/bubbles/textarea"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 var fiveLevels = []string{"low", "medium", "high", "xhigh", "max"}
 
 // answered gives the test's claude the flags a catalog CLI has and the
 // answer it would give, as if the manager had already asked.
-func answered(m *Model, tool config.Tool, cat catalog.Catalog) {
-	base := m.services.cfg.Tools["claude"]
-	base.Catalog, base.CatalogCommand = tool.Catalog, tool.CatalogCommand
+func answered(m *Model, tool config.CLI, cat catalog.Catalog) {
+	base := m.services.cfg.CLIs["claude"]
+	base.Models = func(context.Context, string, string, map[string]string) (catalog.Catalog, error) { return cat, nil }
+	base.CatalogCommand = tool.CatalogCommand
 	base.ModelArgs, base.EffortArgs, base.ProfileArgs = tool.ModelArgs, tool.EffortArgs, tool.ProfileArgs
-	m.services.cfg.Tools["claude"] = base
-	m.ledger.spawner.Catalogs = map[string]*uilaunch.CatalogState{"claude": {Cat: cat, Loaded: true}}
+	m.services.cfg.CLIs["claude"] = base
+	m.ledger.spawner.Catalogs = map[uilaunch.CatalogKey]*uilaunch.CatalogState{{Tool: "claude"}: {Cat: cat, Loaded: true}}
 }
 
-var claudeLike = config.Tool{Catalog: "claude", CatalogCommand: "claude", ModelArgs: "--model {model}", EffortArgs: "--effort {effort}"}
+var claudeLike = config.CLI{CatalogCommand: "claude", ModelArgs: "--model {model}", EffortArgs: "--effort {effort}"}
 
 var claudeAnswer = catalog.Catalog{Models: []catalog.Model{
 	{ID: "default", Label: "Default (recommended)", Efforts: fiveLevels, Default: true},
@@ -109,9 +113,7 @@ func TestFormSpawnsOnTheChoice(t *testing.T) {
 		t.Fatalf("submit: %q", m.errBar.text)
 	}
 	stored, err := m.services.store.Get(m.sessionRows()[0].ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if want := (config.Choice{Model: "opus", Effort: "high"}); stored.Choice != want {
 		t.Fatalf("choice = %+v, want %+v", stored.Choice, want)
 	}
@@ -147,7 +149,7 @@ func TestFormSaysWhatACLIDoesNotSupport(t *testing.T) {
 func TestFormProfileScopesModelsAndTypedEffort(t *testing.T) {
 	m := buildModel(t)
 	work := []catalog.Model{{ID: "grok-4.6", Provider: "xai-oauth", Label: "xAI", EffortTyped: true}}
-	answered(m, config.Tool{Catalog: "hermes", CatalogCommand: "hermes", ModelArgs: "--provider {provider} -m {model}", EffortArgs: "--reasoning {effort}", ProfileArgs: "-p {profile}"},
+	answered(m, config.CLI{CatalogCommand: "hermes", ModelArgs: "--provider {provider} -m {model}", EffortArgs: "--reasoning {effort}", ProfileArgs: "-p {profile}"},
 		catalog.Catalog{
 			Models:   []catalog.Model{{ID: "claude-opus-5", Provider: "anthropic", Label: "Anthropic", Default: true}},
 			Profiles: []catalog.Profile{{Name: "work", Detail: "grok-4.6 · xai-oauth", Models: work}},
@@ -170,9 +172,7 @@ func TestFormProfileScopesModelsAndTypedEffort(t *testing.T) {
 		t.Fatalf("typed effort row:\n%s", body)
 	}
 	picked, err := m.form().Choice().Launch(m.spawnHost(), "claude", m.form().Choice().FilterValue())
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if want := (config.Choice{Provider: "xai-oauth", Model: "grok-4.6", Effort: "high", Profile: "work"}); config.Choice(picked) != want {
 		t.Fatalf("choice = %+v, want %+v", picked, want)
 	}
@@ -221,14 +221,12 @@ func TestQuickPromptSpawnsOnItsChoice(t *testing.T) {
 	m := buildModel(t)
 	answered(m, claudeLike, claudeAnswer)
 	dir := t.TempDir()
-	if err := m.services.store.CreateGroup("work", dir); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.CreateGroup("work", dir))
 	m.applyCmd(t, m.refreshCmd())
 	m.selectGroupRow(t, "work")
 	m.openQuickMode()
 	setQuickTool(m, slices.Index(quickTools(m), "claude"))
-	m.quick().RestartChoice(m.spawnHost())
+	m.quick().RestartChoice(m.quickBarHost())
 	ctrl := func(key tea.KeyType) { m.handleQuickKey(tea.KeyMsg{Type: key}) }
 	ctrl(tea.KeyCtrlL)
 	if m.quick().Picking() != uiquick.PickModel {
@@ -261,9 +259,7 @@ func TestQuickPromptSpawnsOnItsChoice(t *testing.T) {
 	var spawned []config.Choice
 	for _, sess := range m.sessionRows() {
 		stored, err := m.services.store.Get(sess.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, err)
 		spawned = append(spawned, stored.Choice)
 	}
 	if !slices.Contains(spawned, config.Choice{Model: "opus", Effort: "medium"}) {
@@ -276,14 +272,12 @@ func TestQuickPromptSpawnsOnItsChoice(t *testing.T) {
 func TestQuickPromptClicks(t *testing.T) {
 	m := buildModel(t)
 	answered(m, claudeLike, claudeAnswer)
-	if err := m.services.store.CreateGroup("work", t.TempDir()); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.CreateGroup("work", t.TempDir()))
 	m.applyCmd(t, m.refreshCmd())
 	m.selectGroupRow(t, "work")
 	m.openQuickMode()
 	setQuickTool(m, slices.Index(quickTools(m), "claude"))
-	m.quick().RestartChoice(m.spawnHost())
+	m.quick().RestartChoice(m.quickBarHost())
 	click := func(action, entry int) {
 		t.Helper()
 		preparedView(m)
@@ -344,19 +338,17 @@ func TestModelListShrinkingUnderTheHighlight(t *testing.T) {
 	})
 	t.Run("quick prompt, another profile", func(t *testing.T) {
 		m := buildModel(t)
-		answered(m, config.Tool{Catalog: "hermes", CatalogCommand: "hermes", ModelArgs: "-m {model}", ProfileArgs: "-p {profile}"},
+		answered(m, config.CLI{CatalogCommand: "hermes", ModelArgs: "-m {model}", ProfileArgs: "-p {profile}"},
 			catalog.Catalog{
 				Models:   claudeAnswer.Models,
 				Profiles: []catalog.Profile{{Name: "work", Models: []catalog.Model{{ID: "grok-4.6", Default: true}}}},
 			})
-		if err := m.services.store.CreateGroup("work", t.TempDir()); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, m.services.store.CreateGroup("work", t.TempDir()))
 		m.applyCmd(t, m.refreshCmd())
 		m.selectGroupRow(t, "work")
 		m.openQuickMode()
 		setQuickTool(m, slices.Index(quickTools(m), "claude"))
-		m.quick().RestartChoice(m.spawnHost())
+		m.quick().RestartChoice(m.quickBarHost())
 		m.handleQuickKey(tea.KeyMsg{Type: tea.KeyCtrlL})
 		for range 3 {
 			m.handleQuickKey(down)
@@ -374,14 +366,12 @@ func TestModelListShrinkingUnderTheHighlight(t *testing.T) {
 func TestQuickModelListMovesOnOneArrow(t *testing.T) {
 	m := buildModel(t)
 	answered(m, claudeLike, claudeAnswer)
-	if err := m.services.store.CreateGroup("work", t.TempDir()); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.CreateGroup("work", t.TempDir()))
 	m.applyCmd(t, m.refreshCmd())
 	m.selectGroupRow(t, "work")
 	m.openQuickMode()
 	setQuickTool(m, slices.Index(quickTools(m), "claude"))
-	m.quick().RestartChoice(m.spawnHost())
+	m.quick().RestartChoice(m.quickBarHost())
 	down := tea.KeyMsg{Type: tea.KeyDown}
 	up := tea.KeyMsg{Type: tea.KeyUp}
 	sheet := func() string { return ansi.Strip(m.viewQuickBar(120, 20)) }
@@ -421,15 +411,13 @@ func TestQuickModelSheetFitsTheColumn(t *testing.T) {
 	}
 	answered(m, claudeLike, catalog.Catalog{Models: models})
 	keepSetting(t, m, "recent_models.claude", `["model-00","model-01","model-02"]`)
-	if err := m.services.store.CreateGroup("work", t.TempDir()); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.CreateGroup("work", t.TempDir()))
 	m.applyCmd(t, m.refreshCmd())
 	m.layout.width, m.layout.height = 80, 20
 	m.selectGroupRow(t, "work")
 	m.openQuickMode()
 	setQuickTool(m, slices.Index(quickTools(m), "claude"))
-	m.quick().RestartChoice(m.spawnHost())
+	m.quick().RestartChoice(m.quickBarHost())
 	m.handleQuickKey(tea.KeyMsg{Type: tea.KeyCtrlL})
 	if m.fullRows() {
 		t.Fatal("80 columns should give the split")
@@ -575,14 +563,12 @@ func TestFormModelListOpensOnEveryModelWithThePickHighlighted(t *testing.T) {
 func TestQuickFooterKeepsShiftTabBesideTab(t *testing.T) {
 	m := buildModel(t)
 	answered(m, claudeLike, claudeAnswer)
-	if err := m.services.store.CreateGroup("work", t.TempDir()); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.CreateGroup("work", t.TempDir()))
 	m.applyCmd(t, m.refreshCmd())
 	m.selectGroupRow(t, "work")
 	m.openQuickMode()
 	setQuickTool(m, slices.Index(quickTools(m), "claude"))
-	m.quick().RestartChoice(m.spawnHost())
+	m.quick().RestartChoice(m.quickBarHost())
 	var keys []string
 	for _, pair := range m.quick().Legend(m.quickBarHost(), m.prefs.glyphMode) {
 		keys = append(keys, pair[0])
@@ -597,14 +583,12 @@ func TestQuickFooterKeepsShiftTabBesideTab(t *testing.T) {
 func TestQuickSheetStepsEffortAndHandsThePromptBack(t *testing.T) {
 	m := buildModel(t)
 	answered(m, claudeLike, claudeAnswer)
-	if err := m.services.store.CreateGroup("work", t.TempDir()); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.CreateGroup("work", t.TempDir()))
 	m.applyCmd(t, m.refreshCmd())
 	m.selectGroupRow(t, "work")
 	m.openQuickMode()
 	setQuickTool(m, slices.Index(quickTools(m), "claude"))
-	m.quick().RestartChoice(m.spawnHost())
+	m.quick().RestartChoice(m.quickBarHost())
 	m.handleQuickKey(tea.KeyMsg{Type: tea.KeyCtrlL})
 	m.handleQuickKey(tea.KeyMsg{Type: tea.KeyCtrlX})
 	if m.quick().Picking() != uiquick.PickModel || m.quick().Choice().EffortLevel(m.spawnHost(), "claude") != "low" {
@@ -648,14 +632,12 @@ func TestChoiceIsKeptPerCLI(t *testing.T) {
 	t.Run("quick prompt", func(t *testing.T) {
 		m := buildModel(t)
 		answered(m, claudeLike, claudeAnswer)
-		if err := m.services.store.CreateGroup("work", t.TempDir()); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, m.services.store.CreateGroup("work", t.TempDir()))
 		m.applyCmd(t, m.refreshCmd())
 		m.selectGroupRow(t, "work")
 		m.openQuickMode()
 		setQuickTool(m, slices.Index(quickTools(m), "claude"))
-		m.quick().RestartChoice(m.spawnHost())
+		m.quick().RestartChoice(m.quickBarHost())
 		m.handleQuickKey(tea.KeyMsg{Type: tea.KeyCtrlL})
 		for _, r := range "opus" {
 			m.handleQuickKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
@@ -665,7 +647,7 @@ func TestChoiceIsKeptPerCLI(t *testing.T) {
 		m.handleQuickKey(tea.KeyMsg{Type: tea.KeyEsc})
 		m.openQuickMode()
 		setQuickTool(m, slices.Index(quickTools(m), "claude"))
-		m.quick().RestartChoice(m.spawnHost())
+		m.quick().RestartChoice(m.quickBarHost())
 		if target := strings.Split(ansi.Strip(m.viewQuickBar(120, uiquick.BarMaxRows)), "\n")[0]; !strings.Contains(target, "claude · opus · low") {
 			t.Fatalf("reopened bar: %s", target)
 		}
@@ -673,7 +655,7 @@ func TestChoiceIsKeptPerCLI(t *testing.T) {
 	t.Run("answer arrives after the prompt opens", func(t *testing.T) {
 		m := buildModel(t)
 		answered(m, claudeLike, catalog.Catalog{})
-		m.ledger.spawner.Catalogs["claude"] = &uilaunch.CatalogState{Loading: true}
+		m.ledger.spawner.Catalogs[uilaunch.CatalogKey{Tool: "claude"}] = &uilaunch.CatalogState{Loading: true}
 		keepSetting(t, m, "choice.claude", `{"Model":"opus","Effort":"medium"}`)
 		openFormOnClaude(t, m)
 		if m.form().Choice().Model() != "" {
@@ -686,19 +668,51 @@ func TestChoiceIsKeptPerCLI(t *testing.T) {
 	})
 }
 
+// A default loaded after the prompt opened can move it to another CLI, which
+// a pick made for the first one says nothing about.
+func TestAPickStaysWithItsCLIWhenALoadedDefaultMovesThePrompt(t *testing.T) {
+	m := buildModel(t)
+	answered(m, claudeLike, claudeAnswer)
+	other := m.services.cfg.CLIs["command-code"]
+	other.Models, other.CatalogCommand, other.ModelArgs = m.services.cfg.CLIs["claude"].Models, claudeLike.CatalogCommand, claudeLike.ModelArgs
+	m.services.cfg.CLIs["command-code"] = other
+	setDefault := func(tool string) {
+		m.settings.Cache.ApplyValues([]uisettings.Value{{Key: uisettings.DefaultToolSetting, Value: tool}})
+	}
+	for name, prompt := range map[string]struct {
+		open, load func() tea.Cmd
+		choice     func() *spawn.Choice
+	}{
+		"form":         {m.openForm, m.applyCachedFormDefaults, func() *spawn.Choice { return m.form().Choice() }},
+		"quick prompt": {m.openQuickMode, m.applyCachedQuickDefaults, func() *spawn.Choice { return m.quick().Choice() }},
+	} {
+		setDefault("claude")
+		prompt.open()
+		prompt.choice().PickEntry(m.spawnHost(), "claude", 2)
+		if got := prompt.choice().Current(m.spawnHost(), "claude"); got.Model != "opus" {
+			t.Fatalf("%s: picked %+v", name, got)
+		}
+		setDefault("command-code")
+		prompt.load()
+		if got := prompt.choice().Current(m.spawnHost(), "command-code"); got != (spawn.Pick{}) {
+			t.Fatalf("%s: claude's pick went on to command-code as %+v", name, got)
+		}
+		m.closeForm()
+		m.closeQuick()
+	}
+}
+
 // A CLI with no model to pick leaves the target row to its name and the
 // worktree, with no note about what it lacks.
 func TestQuickStatusRowLeavesOutWhatACLICannotPick(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if err := m.services.store.CreateGroup("work", t.TempDir()); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.CreateGroup("work", t.TempDir()))
 	m.applyCmd(t, m.refreshCmd())
 	m.selectGroupRow(t, "work")
 	m.openQuickMode()
 	setQuickTool(m, slices.Index(quickTools(m), "quietchat"))
-	m.quick().RestartChoice(m.spawnHost())
+	m.quick().RestartChoice(m.quickBarHost())
 	target := strings.Split(ansi.Strip(m.viewQuickBar(120, uiquick.BarMaxRows)), "\n")[0]
 	if !strings.HasSuffix(strings.TrimRight(target, " "), "quietchat · ⎇ no repo") || strings.Contains(target, "not supported") {
 		t.Fatalf("target row: %s", target)
@@ -747,8 +761,6 @@ func TestFormModelRowFocusesWithItsListShut(t *testing.T) {
 // settings load would, since the form and quick prompt read the cache.
 func keepSetting(t *testing.T, m *Model, key, value string) {
 	t.Helper()
-	if err := m.services.store.SetSetting(key, value); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetSetting(key, value))
 	m.settings.Cache.ApplyValues([]uisettings.Value{{Key: key, Value: value}})
 }

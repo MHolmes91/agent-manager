@@ -105,6 +105,21 @@ func TestSyncTerminalColorsSetsTextAndBackground(t *testing.T) {
 	}
 }
 
+// A hosting tmux's terminal colors are shared by its whole session.
+func TestTerminalColorsStayUnderAHostingTmux(t *testing.T) {
+	t.Setenv("TMUX", "/tmp/fake,1,0")
+	var sink strings.Builder
+	previous := termseq.Out
+	termseq.Out = &sink
+	t.Cleanup(func() { termseq.Out = previous })
+
+	SyncTerminalColors()
+	ResetTerminalColors()
+	if got := sink.String(); got != "" {
+		t.Fatalf("wrote %q under a hosting tmux", got)
+	}
+}
+
 func TestTerminalBackgroundLeavesTheFrameAsDrawn(t *testing.T) {
 	useTrueColor(t)
 	usePaper(t)
@@ -130,9 +145,7 @@ func TestColorlessTerminalLeavesTheFrameAsDrawn(t *testing.T) {
 func TestBackgroundSettingAppliesLiveAndPersists(t *testing.T) {
 	m := buildModel(t)
 	m.openSettings()
-	for m.settingsCard().State().Field != uisettings.FieldBackground {
-		m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyDown})
-	}
+	m.walkToSetting(t, uisettings.FieldBackground)
 	if row := settingsRow(t, m, "background"); !strings.Contains(row, "theme") {
 		t.Fatalf("background should default to the theme's: %q", row)
 	}
@@ -144,16 +157,16 @@ func TestBackgroundSettingAppliesLiveAndPersists(t *testing.T) {
 	if !m.prefs.terminalBackground {
 		t.Fatal("the terminal background should apply while the picker is open")
 	}
-	m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyEnter})
+	m.escSettings()
 	m.drainEffects(t)
 	if !m.storedTerminalBackground() {
 		t.Fatal("terminal background not persisted")
 	}
 
 	m.openSettings()
-	m.settingsCard().State().Field = uisettings.FieldBackground
+	m.settingsCard().State().Show(uisettings.FieldBackground)
 	m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyLeft})
-	m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyEnter})
+	m.escSettings()
 	m.drainEffects(t)
 	if m.prefs.terminalBackground || m.storedTerminalBackground() {
 		t.Fatal("stepping back should return to the theme's background")

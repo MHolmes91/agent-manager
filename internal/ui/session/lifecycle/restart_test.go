@@ -4,26 +4,22 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/YoanWai/agent-manager/internal/config"
+	"github.com/YoanWai/agent-manager/clis"
 	"github.com/google/uuid"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // Restart has to hold for every CLI the manager ships with, not just the one
 // the fake tools stand in for: it launches each tool the way a brand new
 // session does, and never reaches for a resume, continue or fork command.
 func TestRestartLaunchIsAFreshStartForEveryShippedTool(t *testing.T) {
-	cfg, err := config.Default()
-	if err != nil {
-		t.Fatal(err)
+	cfg, err := clis.Default()
+	testenv.Must(t, err)
+	if len(cfg.CLIs) < 6 {
+		t.Fatalf("built-in tools = %d, expected every shipped CLI", len(cfg.CLIs))
 	}
-	if len(cfg.Tools) < 6 {
-		t.Fatalf("built-in tools = %d, expected every shipped CLI", len(cfg.Tools))
-	}
-	for name, tool := range cfg.Tools {
-		// A shell has no conversation for a restart to start fresh.
-		if tool.Shell {
-			continue
-		}
+	for name, tool := range cfg.CLIs {
 		command, agentSessionID := RestartLaunch(tool)
 		if !strings.HasPrefix(command, tool.Command) {
 			t.Errorf("%s: restart command %q does not start from its launch command %q", name, command, tool.Command)
@@ -39,8 +35,8 @@ func TestRestartLaunchIsAFreshStartForEveryShippedTool(t *testing.T) {
 			if agentSessionID != "" || rest != "" {
 				t.Errorf("%s: restart handed an id to a tool that mints its own: %q", name, command)
 			}
-			if tool.SessionStore == "" {
-				t.Errorf("%s: no session_id_flag and no session_store leaves restart with no conversation id at all", name)
+			if tool.Conversations == nil {
+				t.Errorf("%s: no session_id_flag and no Conversations leaves restart with no conversation id at all", name)
 			}
 			continue
 		}

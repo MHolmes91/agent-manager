@@ -4,7 +4,6 @@ import (
 	"slices"
 
 	"github.com/YoanWai/agent-manager/internal/keybind"
-	"github.com/YoanWai/agent-manager/internal/ui/presentation"
 	uitheme "github.com/YoanWai/agent-manager/internal/ui/theme"
 	tea "github.com/charmbracelet/bubbletea"
 )
@@ -33,7 +32,7 @@ func clearNotice() Notice            { return Notice{Changed: true} }
 func errorNotice(text string) Notice { return Notice{Changed: true, Text: text} }
 
 // Context is what a key reads from the root: the tools, the cached
-// hidden CLIs and default tool, and the live key tables.
+// hidden CLIs and default CLI, and the live key tables.
 type Context struct {
 	Tools       Tools
 	Hidden      map[string]bool
@@ -63,14 +62,6 @@ type Result struct {
 	Cmd          tea.Cmd
 }
 
-// step moves the cursor a row, past the environments row while it is off.
-func (s *State) step(delta int) {
-	s.Field = (s.Field + delta + FieldCount) % FieldCount
-	if s.Field == FieldEnvs && s.envsHidden {
-		s.Field = (s.Field + delta + FieldCount) % FieldCount
-	}
-}
-
 // Key runs one key on the open dialog.
 func (s *State) Key(msg tea.KeyMsg, ctx Context) Result {
 	if s.Prompts.open {
@@ -84,6 +75,13 @@ func (s *State) Key(msg tea.KeyMsg, ctx Context) Result {
 	}
 	if s.Editor.typing {
 		return Result{Cmd: s.editorTypingKey(msg)}
+	}
+	if msg.String() == "?" {
+		s.Explain = !s.Explain
+		return Result{}
+	}
+	if !s.SectionOpen {
+		return s.sectionKey(msg)
 	}
 	switch msg.String() {
 	case "up", "k":
@@ -118,11 +116,13 @@ func (s *State) Key(msg tea.KeyMsg, ctx Context) Result {
 				return Result{}
 			}
 		case FieldUpdate:
-			return Result{Exit: Update}
+			if ctx.UpdateReady {
+				return Result{Exit: Update}
+			}
 		}
-		return Result{Exit: Save}
+		return s.Cycle(1)
 	case "esc":
-		return Result{Exit: Save}
+		s.SectionOpen = false
 	}
 	return Result{}
 }
@@ -156,11 +156,9 @@ func (s *State) Cycle(step int) Result {
 		return Result{Background: true}
 	case FieldGlyphs:
 		delete(s.Baseline, GlyphModeSetting)
-		if s.GlyphMode.Effective() == presentation.GlyphModeAdvanced {
-			s.GlyphMode = presentation.GlyphModeBasic
-		} else {
-			s.GlyphMode = presentation.GlyphModeAdvanced
-		}
+		count := len(glyphModes)
+		at := slices.Index(glyphModes, s.GlyphMode.Effective())
+		s.GlyphMode = glyphModes[(at+step+count)%count]
 		s.Dirty = true
 		return Result{Glyphs: true}
 	case FieldReviewScope:
@@ -170,6 +168,10 @@ func (s *State) Cycle(step int) Result {
 	case FieldArrowStep:
 		count := len(arrowSteps)
 		s.ArrowStep = arrowSteps[(slices.Index(arrowSteps, s.ArrowStep)+step+count)%count]
+	case FieldScrollStep:
+		count := len(ScrollSteps)
+		at := max(slices.Index(ScrollSteps, s.ScrollStep), 0)
+		s.ScrollStep = ScrollSteps[(at+step+count)%count]
 	case FieldEditor:
 		s.Editor.cycle(step)
 	default:
@@ -185,7 +187,7 @@ func (s *State) Cycle(step int) Result {
 }
 
 func (s *State) OpenPrompts() Result {
-	s.Field = FieldPrompts
+	s.Show(FieldPrompts)
 	return s.openPrompts()
 }
 

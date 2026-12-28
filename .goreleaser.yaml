@@ -2,6 +2,9 @@ version: 2
 
 project_name: agent-manager
 
+snapshot:
+  version_template: "nightly-{{ .ShortCommit }}"
+
 builds:
   - env:
       - CGO_ENABLED=0
@@ -14,6 +17,11 @@ builds:
       - arm64
     ldflags:
       - -s -w -X main.version={{.Version}}
+    # Windows binaries signed by SignPath before this run replace the fresh
+    # builds here, ahead of the archives, checksums and package manifests.
+    hooks:
+      post:
+        - cmd: sh tools/release/use-signed-windows.sh "{{ .Path }}" "{{ .Os }}" "{{ .Arch }}"
 
 archives:
   - formats: [tar.gz]
@@ -165,18 +173,21 @@ winget:
     publisher_url: https://github.com/YoanWai
     license: Apache-2.0
     license_url: https://github.com/wainmann/agent-manager/blob/main/LICENSE
+    privacy_url: https://github.com/wainmann/agent-manager/blob/main/PRIVACY.md
     release_notes_url: "https://github.com/wainmann/agent-manager/releases/tag/v{{ .Version }}"
     tags: [ai, agents, tmux, tui, cli, claude-code, codex]
     commit_author:
       name: Yoan Wai
       email: 106609173+YoanWai@users.noreply.github.com
-    # git is optional at startup (a missing git is ignored). PowerShell 7 is
-    # required only when a pane is created, and install.ps1 offers it instead
-    # of refusing to install, so neither is a package dependency. psmux is the
-    # multiplexer the Windows build drives, and 3.4.0 is the oldest it accepts.
+    # psmux is the multiplexer the Windows build drives, and 3.4.0 is the
+    # oldest it accepts. Every pane runs in PowerShell 7.3 or newer, so without
+    # it no session starts. git stays optional: a missing git is ignored at
+    # startup, and only review and worktrees need it.
     dependencies:
       - package_identifier: marlocarlo.psmux
         minimum_version: "3.4.0"
+      - package_identifier: Microsoft.PowerShell
+        minimum_version: "7.3.0.0"
     skip_upload: '{{ if index .Env "WINGET_TOKEN" }}false{{ else }}true{{ end }}'
     repository:
       owner: YoanWai

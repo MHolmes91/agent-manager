@@ -399,9 +399,6 @@ func TestControlServerExitWakesWaiters(t *testing.T) {
 // Integration: a real control client against the isolated test server.
 // Proves the fork-free capture path and measures paint-to-event latency.
 func TestControlLiveCaptureAndEvents(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the manager does not use psmux control mode")
-	}
 	driver := requireTmux(t)
 	id := "ctl" + strings.ReplaceAll(time.Now().Format("150405.000000"), ".", "")
 	if err := driver.Create(id, paneDir(), "", nil, 80, 24); err != nil {
@@ -441,19 +438,16 @@ func TestControlLiveCaptureAndEvents(t *testing.T) {
 	}
 
 	// The event-then-capture loop sees the new content.
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		text, err := control.Command("capture-pane -p -t " + "am_" + id)
+	var text string
+	if !testenv.WaitFor(5*time.Second, func() bool {
+		var err error
+		text, err = control.Command("capture-pane -p -t " + "am_" + id)
 		if err != nil {
 			t.Fatalf("capture: %v", err)
 		}
-		if strings.Contains(text, "control-mode-ping") {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("capture never showed pane text: %q", text)
-		}
-		time.Sleep(20 * time.Millisecond)
+		return strings.Contains(text, "control-mode-ping")
+	}) {
+		t.Fatalf("capture never showed pane text: %q", text)
 	}
 }
 
@@ -626,7 +620,7 @@ func TestAttachGateOrdersCallsAroundControlClients(t *testing.T) {
 
 func TestControlCloseTimeoutDoesNotBypassAnActiveHandshake(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("the manager does not use psmux control mode")
+		t.Skip("stubs tmux with a POSIX shell script")
 	}
 	driver, _, release := stubTmux(t)
 	release("greet")
@@ -673,7 +667,7 @@ func TestControlCloseTimeoutDoesNotBypassAnActiveHandshake(t *testing.T) {
 
 func TestControlCommandWaitsForAnotherProcessHandshake(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("the manager does not use psmux control mode")
+		t.Skip("the cross-process handshake lock guards tmux (tmux#4980); psmux takes none")
 	}
 	driver := requireTmux(t)
 	id := "gatecommand" + strings.ReplaceAll(time.Now().Format("150405.000000"), ".", "")
@@ -716,7 +710,7 @@ func TestControlCommandWaitsForAnotherProcessHandshake(t *testing.T) {
 
 func TestRepeatedControlCloseWaitsForAnotherProcessHandshake(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("the manager does not use psmux control mode")
+		t.Skip("the cross-process handshake lock guards tmux (tmux#4980); psmux takes none")
 	}
 	stdin := &countingWriteCloser{}
 	reaped := make(chan struct{})
@@ -810,9 +804,7 @@ func TestCreateStartsAServer(t *testing.T) {
 	requireTmux(t)
 	socket := testSocket + "start"
 	driver, err := NewWithSocket(socket)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	killServer := func() {
 		cmd := exec.Command(Binary, "-L", socket, "kill-server")
 		cmd.Env = commandEnv()
@@ -853,7 +845,9 @@ func TestOpenControlReturnsWhenTheClientExitsUngreeted(t *testing.T) {
 }
 
 // stubTmux logs each tmux call and holds a control client's greeting and its
-// exit until the test releases "greet" and "leave".
+// exit until the test releases "greet" and "leave". A client attached to
+// "leaving" logs that it was asked to leave and does; one attached to
+// "staying" ignores being asked. Neither is ever greeted.
 func stubTmux(t *testing.T) (*Driver, string, func(step string)) {
 	t.Helper()
 	dir := t.TempDir()
@@ -863,6 +857,14 @@ released() { i=0; until [ -e DIR/$1 ] || [ $i -ge 500 ]; do sleep 0.01; i=$((i+1
 case "$*" in
 *attach-session*ungreeted*)
 	echo attach >> CALLS ;;
+*attach-session*leaving*)
+	trap 'echo asked >> CALLS; exit 0' TERM
+	echo attach >> CALLS
+	released greet ;;
+*attach-session*staying*)
+	trap '' TERM
+	echo attach >> CALLS
+	released greet ;;
 *attach-session*)
 	echo attach >> CALLS
 	released greet
@@ -872,7 +874,10 @@ case "$*" in
 	echo leaving >> CALLS
 	released leave
 	echo left >> CALLS ;;
-*) [ "$3" = -f ] && shift 2; echo "$3" >> CALLS ;;
+*) shift 2
+   [ "$1" = -u ] && shift
+   [ "$1" = -f ] && shift 2
+   echo "$1" >> CALLS ;;
 esac
 `)
 	stub := filepath.Join(dir, "tmux")
@@ -1050,12 +1055,8 @@ func readCalls(t *testing.T, path string) []string {
 
 func waitForCall(t *testing.T, path, call string) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for !slices.Contains(readCalls(t, path), call) {
-		if time.Now().After(deadline) {
-			t.Fatalf("stub tmux never logged %q, calls: %q", call, readCalls(t, path))
-		}
-		time.Sleep(5 * time.Millisecond)
+	if !testenv.WaitFor(5*time.Second, func() bool { return slices.Contains(readCalls(t, path), call) }) {
+		t.Fatalf("stub tmux never logged %q, calls: %q", call, readCalls(t, path))
 	}
 }
 

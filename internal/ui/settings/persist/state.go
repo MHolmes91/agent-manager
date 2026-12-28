@@ -48,6 +48,8 @@ type Root interface {
 	// MirrorPrefs reconciles the running manager to committed values and
 	// reports how many reads failed, so their prefs keep their state.
 	MirrorPrefs(values []uisettings.Readback) string
+	// QueuedSaves are the saves waiting on the lane, in commit order.
+	QueuedSaves() []SaveRequest
 	Restore(values []uisettings.Readback, hiddenRaw string, hiddenErr error, editors *uisettings.EditorsProbe)
 	Update(staged bool) tea.Cmd
 }
@@ -92,7 +94,8 @@ func ReadKeys(reader Reader, keys []string) []uisettings.Readback {
 	for _, key := range keys {
 		value, err := reader.Setting(key)
 		if err == nil && key == uisettings.GlyphModeSetting && value != "" &&
-			value != string(presentation.GlyphModeBasic) && value != string(presentation.GlyphModeAdvanced) {
+			value != string(presentation.GlyphModeBasic) && value != string(presentation.GlyphModeAdvanced) &&
+			value != string(presentation.GlyphModeNerd) {
 			err = fmt.Errorf("unknown symbols setting: %s", value)
 		}
 		values = append(values, uisettings.Readback{Key: key, Value: value, Err: err})

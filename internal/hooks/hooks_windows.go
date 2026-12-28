@@ -15,20 +15,6 @@ import (
 // accepts nothing but .ps1.
 const installScriptExt = ".install.ps1"
 
-// hookPrefix runs an encoded script. Claude Code runs a hook under Git
-// Bash when it has one and PowerShell otherwise; this line, with base64
-// holding no shell metacharacters, parses the same in bash, PowerShell
-// and cmd, and powershell.exe ships with every Windows install.
-const hookPrefix = "powershell.exe -NoProfile -NonInteractive -EncodedCommand "
-
-func statusCommand(state string) string {
-	return hookPrefix + pwsh.EncodedCommand("[IO.File]::WriteAllText($env:"+EnvStatusFile+", '"+state+"')")
-}
-
-func sessionEndCommand() string {
-	return hookPrefix + pwsh.EncodedCommand("Remove-Item -LiteralPath $env:"+EnvStatusFile+" -ErrorAction SilentlyContinue")
-}
-
 // installScriptContent carries a BOM so Windows PowerShell 5.1 reads a
 // non-ASCII command as UTF-8.
 func installScriptContent(body string) []byte {

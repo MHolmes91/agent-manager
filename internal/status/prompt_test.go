@@ -1,10 +1,11 @@
 package status
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/YoanWai/agent-manager/internal/config"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // tmux reports the cursor in display cells, so a wide rune ahead of it
@@ -31,10 +32,8 @@ func TestRuneAtColumn(t *testing.T) {
 }
 
 func TestHasTextBeforeCaretProtectsDraftAndIgnoresPlaceholder(t *testing.T) {
-	engine, err := NewEngine(config.Config{Tools: map[string]config.Tool{"agent": {InputPrefix: "^❯\\s"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	engine, err := NewEngine(config.Config{CLIs: map[string]config.CLI{"agent": {InputPrefix: "^❯\\s"}}})
+	testenv.Must(t, err)
 	cases := []struct {
 		name, row string
 		caret     int
@@ -51,108 +50,6 @@ func TestHasTextBeforeCaretProtectsDraftAndIgnoresPlaceholder(t *testing.T) {
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
 			if got := HasTextBeforeCaret(engine, "agent", test.row, test.caret); got != test.want {
-				t.Fatalf("draft before caret = %v, want %v", got, test.want)
-			}
-		})
-	}
-}
-
-// omp draws its ╰─ marker on the first composer row only, so a draft that
-// wraps leaves the caret on a markerless row; delivery must still hold.
-func TestDraftBeforeCaretReadsAWrappedOmpDraft(t *testing.T) {
-	cfg, err := config.Default()
-	if err != nil {
-		t.Fatal(err)
-	}
-	engine, err := NewEngine(cfg)
-	if err != nil {
-		t.Fatalf("engine: %v", err)
-	}
-	wrapped := []string{
-		" ⬢ model",
-		"╰─ this is a long draft typed while the turn runs, long enough to wrap",
-		"   the composer below the gutter",
-	}
-	if !HasDraftBeforeCaret(engine, "omp", wrapped, 33, 2) {
-		t.Fatal("a draft wrapped onto a second composer row was read as empty")
-	}
-	if !HasDraftBeforeCaret(engine, "omp", []string{" ⬢ model", "╰─ short draft"}, 14, 1) {
-		t.Fatal("a one-row draft was read as empty")
-	}
-	if HasDraftBeforeCaret(engine, "omp", []string{" ⬢ model", "╰─ "}, 3, 1) {
-		t.Fatal("an empty composer was read as a draft")
-	}
-	if HasDraftBeforeCaret(engine, "omp", []string{"", "   some output"}, 14, 1) {
-		t.Fatal("a row with no marker above it was read as a draft")
-	}
-}
-
-// Rows captured from each CLI: a line break leaves the caret on a blank composer row, a parked caret holds no draft.
-func TestDraftBeforeCaretReadsADraftThatEndsInALineBreak(t *testing.T) {
-	cfg, err := config.Default()
-	if err != nil {
-		t.Fatal(err)
-	}
-	engine, err := NewEngine(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	rule := strings.Repeat("─", 80)
-	band, lowerBand := strings.Repeat("▄", 80), strings.Repeat("▀", 80)
-	voice := "── Voice input (alt(option)+v to start) " + strings.Repeat("─", 40)
-	cases := []struct {
-		name, tool     string
-		rows           []string
-		caretX, caretY int
-		want           bool
-	}{
-		{"gemini wrapped draft", "gemini", []string{
-			" Shift+Tab to accept edits                                         1 MCP server",
-			band,
-			" > Run this exact shell command once, replacing <name> with a short 2-4 word",
-			"   kebab-case name for the broad feature or theme of this whole session (not",
-			"   name from context, not a narrow step. Then continue.",
-			"",
-			lowerBand,
-		}, 3, 5, true},
-		{"gemini draft opening on a blank line", "gemini", []string{band, " > ", "   second line", "", lowerBand}, 3, 3, true},
-		{"gemini blank line inside a draft", "gemini", []string{band, " > first line", "", "   third line", lowerBand}, 13, 3, true},
-		{"gemini empty composer", "gemini", []string{band, " > ", "", lowerBand}, 3, 2, false},
-		{"hermes wrapped draft", "hermes", []string{
-			rule,
-			"❯ Run this exact shell command once, replacing <name> with a short 2-4 word keba",
-			"en continue.",
-			"",
-			rule,
-		}, 0, 3, true},
-		{"hermes collapsed paste", "hermes", []string{
-			rule,
-			"❯ [Pasted text #1: 9 lines → /tmp/home/.hermes/pastes/paste_1_224143.txt]",
-			"",
-			rule,
-		}, 0, 2, true},
-		{"muse draft under its marker row", "muse", []string{voice, "❯", "  hello world", rule}, 13, 2, true},
-		{"muse empty composer under its marker row", "muse", []string{voice, "❯", "  ", rule}, 2, 2, false},
-		{"cursor caret parked under its footer", "cursor", []string{
-			"  → Plan, search, build anything",
-			"",
-			"  Auto",
-			"  /tmp/w · main",
-			"",
-			"",
-		}, 0, 5, false},
-		{"command-code caret parked under its footer", "command-code", []string{
-			rule,
-			"❯ Ask your question...",
-			rule,
-			"  ? for shortcuts · taste on",
-			"",
-			"",
-		}, 0, 5, false},
-	}
-	for _, test := range cases {
-		t.Run(test.name, func(t *testing.T) {
-			if got := HasDraftBeforeCaret(engine, test.tool, test.rows, test.caretX, test.caretY); got != test.want {
 				t.Fatalf("draft before caret = %v, want %v", got, test.want)
 			}
 		})

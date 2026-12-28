@@ -55,6 +55,9 @@ func cleanSession(s sessioncmd.Session) (sessioncmd.Session, error) {
 	if err := validID(s.ID); err != nil {
 		return sessioncmd.Session{}, err
 	}
+	if s.SpawnedBy != "" && validID(s.SpawnedBy) != nil {
+		s.SpawnedBy = ""
+	}
 	s.Name = cleanText(s.Name)
 	s.Tool = cleanText(s.Tool)
 	s.Group = cleanText(s.Group)
@@ -87,6 +90,7 @@ func cleanGroup(g sessioncmd.Group) sessioncmd.Group {
 	g.Path = cleanText(g.Path)
 	g.Directory = cleanText(g.Directory)
 	g.Worktree = cleanText(g.Worktree)
+	g.Base = cleanText(g.Base)
 	return g
 }
 

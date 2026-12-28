@@ -184,7 +184,7 @@ func listing[T, R any](hosts []hostRows, local []T, format func([]T) string, rem
 	return text, rows, failures
 }
 
-func (h *remoteHosts) listSessions(ctx context.Context, local []sessioncmd.Session) (string, listSessionsOutput, error) {
+func (h *remoteHosts) listSessions(ctx context.Context, local []sessioncmd.Session, includeArchived bool) (string, listSessionsOutput, error) {
 	hosts, err := h.refresh(ctx)
 	if err != nil {
 		return "", listSessionsOutput{}, err
@@ -192,7 +192,9 @@ func (h *remoteHosts) listSessions(ctx context.Context, local []sessioncmd.Sessi
 	text, rows, failures := listing(hosts, local, sessioncmd.FormatSessionList, func(host hostRows) []sessioncmd.Session {
 		qualified := make([]sessioncmd.Session, 0, len(host.state.Snapshot.Sessions))
 		for _, sess := range host.state.Snapshot.Sessions {
-			qualified = append(qualified, qualifySession(host.name, sess))
+			if includeArchived || !sess.Archived {
+				qualified = append(qualified, qualifySession(host.name, sess))
+			}
 		}
 		return qualified
 	}, func(sess sessioncmd.Session, host string, stale bool) sessionRow {
@@ -237,6 +239,9 @@ func (h *remoteHosts) listGroups(ctx context.Context, local []sessioncmd.Group) 
 
 func qualifySession(host string, sess sessioncmd.Session) sessioncmd.Session {
 	sess.ID = remote.Ref{Host: host, ID: sess.ID}.String()
+	if sess.SpawnedBy != "" {
+		sess.SpawnedBy = remote.Ref{Host: host, ID: sess.SpawnedBy}.String()
+	}
 	return sess
 }
 
@@ -322,7 +327,8 @@ func (h *remoteHosts) sender() (string, error) {
 }
 
 func (h *remoteHosts) callerName() (string, error) {
-	listed, err := h.sessions.List(h.sessionID)
+	// The caller can still be running on a row that was archived.
+	listed, err := h.sessions.List(h.sessionID, true)
 	if err != nil {
 		return "", err
 	}
@@ -372,11 +378,11 @@ func (h *remoteHosts) kill(ctx context.Context, ref remote.Ref) (sessioncmd.Sess
 	return qualifySession(ref.Host, killed), err
 }
 
-func (h *remoteHosts) revive(ctx context.Context, ref remote.Ref) (sessioncmd.Session, error) {
+func (h *remoteHosts) revive(ctx context.Context, ref remote.Ref, resume string) (sessioncmd.Session, error) {
 	if _, err := h.ready(); err != nil {
 		return sessioncmd.Session{}, err
 	}
-	revived, err := h.client.Revive(ctx, ref)
+	revived, err := h.client.ReviveConversation(ctx, ref, resume)
 	return qualifySession(ref.Host, revived), err
 }
 

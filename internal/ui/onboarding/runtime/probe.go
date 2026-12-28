@@ -9,8 +9,8 @@ import (
 
 type Services struct{}
 type ProbeRequest struct {
-	Target   uint64
-	Commands map[string]string
+	Target uint64
+	CLIs   map[string]config.CLI
 }
 type ProbeResult struct {
 	Installed map[string]bool
@@ -18,12 +18,12 @@ type ProbeResult struct {
 }
 
 func (ProbeRequest) EffectName() string            { return "onboarding-probe" }
-func (r ProbeRequest) EffectCopy() effects.Request { r.Commands = maps.Clone(r.Commands); return r }
+func (r ProbeRequest) EffectCopy() effects.Request { r.CLIs = maps.Clone(r.CLIs); return r }
 func (ProbeResult) EffectResult()                  {}
 func (r ProbeRequest) Run(Services) (effects.Result, error) {
-	installed := make(map[string]bool, len(r.Commands))
-	for name, command := range r.Commands {
-		installed[name] = config.CheckInstalled(command) == nil
+	installed := make(map[string]bool, len(r.CLIs))
+	for name, cli := range r.CLIs {
+		installed[name] = cli.CheckInstalled(cli.Command) == nil
 	}
-	return ProbeResult{Installed: installed, Scheme: systheme.Detect()}, nil
+	return ProbeResult{Installed: installed, Scheme: systheme.DetectOS()}, nil
 }

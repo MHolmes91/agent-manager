@@ -26,12 +26,16 @@ const (
 	ListDensitySetting   = "list_density"
 	HideHeaderSetting    = "hide_header"
 	HideStatsSetting     = "hide_stats"
+	AgentIconsSetting    = "agent_icons"
 	// BackgroundSetting is what fills the backdrop's cells: "terminal"
 	// leaves the terminal's own colors, anything else paints the theme's.
 	BackgroundSetting = "background"
 	FocusKeySetting   = "focus_key"
 	// ArrowStepSetting is the ←→ step in/out pair.
 	ArrowStepSetting = "arrow_step_keys"
+	// ScrollStepSetting is the lines a wheel notch or shift+↑↓ moves a
+	// focused pane's history.
+	ScrollStepSetting = "scroll_step"
 	// MouseSetting is app-wide mouse reporting: "off" gives the rail and
 	// content column back to the terminal's own click-drag text selection,
 	// anything else leaves it on (the default).
@@ -42,6 +46,7 @@ const (
 	BaseFetchSetting      = "worktree_fetch"
 	CoordinationSetting   = "coordination"
 	NotificationsSetting  = "notifications"
+	CrashReportsSetting   = "crash_reports"
 	NotifyFinishedSetting = "notify_finished"
 	// NotifyCommandSetting is the leftover of the shell command an older
 	// release ran on a notification. It stays so an old export still
@@ -66,6 +71,7 @@ const (
 	FieldThemeAuto
 	FieldBackground
 	FieldGlyphs
+	FieldAgentIcons
 	FieldDensity
 	FieldSessionLayout
 	FieldHeader
@@ -74,12 +80,14 @@ const (
 	FieldReviewScope
 	FieldFocusKey
 	FieldArrowStep
+	FieldScrollStep
 	FieldMouse
 	FieldWorktree
 	FieldBaseFetch
 	FieldCoordination
 	FieldNotify
 	FieldNotifyFinish
+	FieldCrashReports
 	FieldEditor
 	FieldKeybindings
 	FieldCLIs
@@ -96,15 +104,23 @@ const (
 // State is the open dialog: the choice on every row, the sub-pickers, and
 // the baseline a save compares against.
 type State struct {
-	GlyphMode       presentation.GlyphMode
-	ToolNames       []string
-	ToolIndex       int
-	ThemeIndex      int
-	Field           int
+	GlyphMode  presentation.GlyphMode
+	ToolNames  []string
+	ToolIndex  int
+	ThemeIndex int
+	// Section is the cursor on the section list. SectionOpen says its page
+	// is up, where Field is the cursor.
+	Section     int
+	SectionOpen bool
+	Field       int
+	// Explain paints what the selected row does under the rows.
+	Explain         bool
 	LayoutSplit     bool
 	ReviewScope     string
+	ScrollStep      string
 	EnterFocuses    bool
 	ArrowStep       string
+	AgentIcons      bool
 	ComfortableRows bool
 	FullLayout      bool
 	HideHeader      bool
@@ -113,6 +129,7 @@ type State struct {
 	WorktreeDefault bool
 	BaseFetch       bool
 	Proactive       bool
+	CrashReports    bool
 	Notifications   bool
 	NotifyFinished  bool
 	ThemeAuto       bool
@@ -138,9 +155,9 @@ type State struct {
 	KeyCapture bool
 	KeyAppend  bool
 	KeyReset   bool
-	// lines is what each painted body line shows, for clicks: a field, a
-	// CLI, or a key picker row. first and keyFirst are the rows the main
-	// and key picker windows start at. glyphWidth is how far the symbols
+	// lines is what each painted body line shows, for clicks: a section, a
+	// field, a CLI, or a key picker row. first and keyFirst are the rows the
+	// main and key picker windows start at. glyphWidth is how far the symbols
 	// row reaches. envsHidden says the last frame left the environments
 	// row off, there being no profile to list.
 	lines           presentation.Lines[int]
@@ -220,6 +237,7 @@ func FromSnapshot(s Snapshot) State {
 		GlyphMode:   presentation.GlyphMode(value(GlyphModeSetting)),
 		ReviewScope: reviewScope(value(ReviewScopeSetting)),
 		ArrowStep:   ArrowStep(value(ArrowStepSetting)),
+		ScrollStep:  scrollStep(value(ScrollStepSetting)),
 		ToolNames:   names,
 		ToolIndex:   ToolIndex(names, value(DefaultToolSetting)),
 		ThemeIndex:  uitheme.Index(s.Theme),

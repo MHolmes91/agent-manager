@@ -9,6 +9,8 @@ import (
 	uisettings "github.com/YoanWai/agent-manager/internal/ui/settings"
 	uiterminal "github.com/YoanWai/agent-manager/internal/ui/terminal"
 	uitheme "github.com/YoanWai/agent-manager/internal/ui/theme"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func followModel(t *testing.T, auto, theme string) *Model {
@@ -17,9 +19,7 @@ func followModel(t *testing.T, auto, theme string) *Model {
 	t.Cleanup(func() { applyTheme(previous) })
 	m := buildModel(t)
 	for key, value := range map[string]string{uisettings.ThemeAutoSetting: auto, uisettings.ThemeSetting: theme} {
-		if err := m.services.store.SetSetting(key, value); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, m.services.store.SetSetting(key, value))
 	}
 	m.settings.Cache.ApplyValues([]uisettings.Value{
 		{Key: uisettings.ThemeAutoSetting, Value: auto},
@@ -78,7 +78,7 @@ func TestSettingsToggleResolvesAgainstTheReportedScheme(t *testing.T) {
 	m := followModel(t, "off", "catppuccin mocha")
 	report(m, true)
 	m.applyTestMsg(t, m.openSettings()())
-	m.settingsCard().State().Field = uisettings.FieldThemeAuto
+	m.settingsCard().State().Show(uisettings.FieldThemeAuto)
 	m.cycleSetting(1)
 	if got := uitheme.Current().Name; got != "catppuccin latte" {
 		t.Fatalf("theme = %q, want catppuccin latte", got)
@@ -103,7 +103,7 @@ func TestSetupFollowsTheReportedScheme(t *testing.T) {
 	}
 	pressKeys(m, enterKey, enterKey, enterKey, enterKey)
 	m.drainEffects(t)
-	if step := setupState(t, m).Step(); step != uionboarding.QuickPrompt {
+	if step := setupState(t, m).Step(); step != uionboarding.CrashReports {
 		t.Fatalf("setup stopped at %v, want it past the theme step", step)
 	}
 	if got := uitheme.Current().Name; got != "catppuccin latte" {

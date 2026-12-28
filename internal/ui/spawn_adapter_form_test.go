@@ -22,14 +22,14 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/muesli/termenv"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestNewSessionFormUsesSettingsDefaultTool(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if err := m.services.store.SetDefaultTool("ready-tool"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetDefaultTool("ready-tool"))
 	m.applyTestMsg(t, m.openForm()())
 	if got := m.form().Tool(); got != "ready-tool" {
 		t.Fatalf("new session tool = %q, want settings default", got)
@@ -89,9 +89,7 @@ func TestFormSettingsLoadRefusesLocalChoiceAndReopenedForm(t *testing.T) {
 		m.form().FocusField(m.spawnHost(), spawn.FieldTool)
 		m.handleFormKey(tea.KeyMsg{Type: tea.KeyRight})
 		chosen := m.form().Tool()
-		if err := m.services.store.SetSetting("default_tool", "ready-tool"); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, m.services.store.SetSetting("default_tool", "ready-tool"))
 		m.applyTestMsg(t, cmd())
 		if got := m.form().Tool(); got != chosen {
 			t.Fatalf("async defaults replaced local tool choice: got %q want %q", got, chosen)
@@ -102,9 +100,7 @@ func TestFormSettingsLoadRefusesLocalChoiceAndReopenedForm(t *testing.T) {
 		m := buildModel(t)
 		cmd := m.openForm()
 		generation := m.formPromptFor().Gen
-		if err := m.services.store.SetSetting("default_tool", "ready-tool"); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, m.services.store.SetSetting("default_tool", "ready-tool"))
 		loaded := cmd()
 		m.openForm()
 		if m.formPromptFor().Gen == generation {
@@ -371,8 +367,9 @@ func TestGroupDefaultPathFillsSessionDir(t *testing.T) {
 func TestFormPromptComposesWithSettings(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	tool := m.services.cfg.Tools["claude-hooked"]
+	tool := m.services.cfg.CLIs["claude-hooked"]
 	tool.Command = "cat"
+	tool.MCP = shippedCLI(t, "claude").MCP
 
 	command, _, _, err := launch.Environment(m.services.hooks, "claude", tool, launch.WithPrompt(tool, tool.Command, "fix the bug"), "prompt01", t.TempDir(), time.Time{}, nil)
 	if err != nil {
@@ -587,6 +584,21 @@ func TestFormLongPromptWrapsAcrossRows(t *testing.T) {
 	}
 }
 
+func TestFormLongPasteReportsLimitAndNeverSilentlyTruncates(t *testing.T) {
+	t.Parallel()
+	m := buildModel(t)
+	m.openForm()
+	focusFormPrompt(t, m)
+	long := strings.Repeat("b", composer.DefaultCharLimit+250)
+	_, _ = m.handleFormKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(long), Paste: true})
+	if got := len([]rune(m.formPromptFor().Input.Value())); got != composer.DefaultCharLimit {
+		t.Fatalf("form prompt rune count = %d, want %d", got, composer.DefaultCharLimit)
+	}
+	if !strings.Contains(m.errBar.text, "truncated") {
+		t.Fatalf("errBar = %q, want truncation warning", m.errBar.text)
+	}
+}
+
 func TestFormTypesWordsNamedLikeKeys(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
@@ -768,14 +780,15 @@ func TestDeferredDirectiveSentWhenPaneReady(t *testing.T) {
 	// already deliver the deferred directive. Either still-pending or
 	// already present in the pane is success; a missing mark before any
 	// send is not possible after spawnSession.
-	deadline := time.Now().Add(5 * time.Second)
-	for sessionHasPendingInput(t, m, sess.ID, launch.DeferredRenameDirective) {
-		if time.Now().After(deadline) {
-			pane, _ := m.services.tmux.CapturePane(sess.ID)
-			t.Fatalf("directive never sent; pane:\n%s", pane)
+	if !testenv.WaitFor(5*time.Second, func() bool {
+		if !sessionHasPendingInput(t, m, sess.ID, launch.DeferredRenameDirective) {
+			return true
 		}
-		time.Sleep(100 * time.Millisecond)
 		m.applyCmd(t, m.refreshCmd())
+		return false
+	}) {
+		pane, _ := m.services.tmux.CapturePane(sess.ID)
+		t.Fatalf("directive never sent; pane:\n%s", pane)
 	}
 	pane, err := m.services.tmux.CapturePane(sess.ID)
 	if err != nil {
@@ -798,20 +811,19 @@ func TestSendModePromptSurvivesPollerRestart(t *testing.T) {
 	}
 	old := m.poller
 	m.poller = newPoller(m.services.store, m.services.tmux, m.services.engine, m.services.hooks, m.services.gitDrv,
-		old.options.StatusSources, old.options.SessionStores, old.options.MCPStyles, old.options.ReportStyles, old.options.ShellTools, old.options.Binaries, old.options.Interval)
+		old.options.CLIs, old.options.ShellTools, old.options.Binaries, old.options.Interval)
 	m.applyCmd(t, m.refreshCmd())
-	deadline := time.Now().Add(5 * time.Second)
-	for len(sessionPendingInputs(t, m, sess.ID)) > 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("startup prompt stayed queued after a poller restart and the input box appeared")
+	if !testenv.WaitFor(5*time.Second, func() bool {
+		if len(sessionPendingInputs(t, m, sess.ID)) == 0 {
+			return true
 		}
-		time.Sleep(100 * time.Millisecond)
 		m.applyCmd(t, m.refreshCmd())
+		return false
+	}) {
+		t.Fatal("startup prompt stayed queued after a poller restart and the input box appeared")
 	}
 	pane, err := m.services.tmux.CapturePane(sess.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if !strings.Contains(pane, "do the work") || !strings.Contains(pane, "This session is already named") {
 		t.Fatalf("pane did not receive the launch prompt:\n%s", pane)
 	}
@@ -831,19 +843,20 @@ func TestSendModeReconcilesAmbiguousDeliveryWithoutResending(t *testing.T) {
 	}
 	old := m.poller
 	m.poller = newPoller(m.services.store, m.services.tmux, m.services.engine, m.services.hooks, m.services.gitDrv,
-		old.options.StatusSources, old.options.SessionStores, old.options.MCPStyles, old.options.ReportStyles, old.options.ShellTools, old.options.Binaries, old.options.Interval)
+		old.options.CLIs, old.options.ShellTools, old.options.Binaries, old.options.Interval)
 	msg := m.poller.refreshOnce()
-	gotErr, ok := msg.(errMsg)
-	if !ok || !strings.Contains(gotErr.err.Error(), "ambiguous pending input") {
-		t.Fatalf("refresh result = %#v, want ambiguous-delivery error", msg)
+	gotRefresh, ok := msg.(refreshMsg)
+	if !ok || gotRefresh.deliveryErr == nil || !strings.Contains(gotRefresh.deliveryErr.Error(), "ambiguous pending input") {
+		t.Fatalf("refresh result = %#v, want refreshMsg with ambiguous-delivery error", msg)
+	}
+	if len(gotRefresh.sessions) != 1 || gotRefresh.sessions[0].LastPrompt != "" {
+		t.Fatalf("retired ambiguous input wrote LastPrompt: %+v", gotRefresh.sessions)
 	}
 	if inputs := sessionPendingInputs(t, m, sess.ID); len(inputs) != 0 {
 		t.Fatalf("ambiguous input was not reconciled: %q", inputs)
 	}
 	pane, err := m.services.tmux.CapturePane(sess.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if strings.Contains(pane, "do not resend") {
 		t.Fatalf("ambiguous input was resent:\n%s", pane)
 	}
@@ -871,7 +884,7 @@ func sessionHasPendingInput(t *testing.T, m *Model, id, want string) bool {
 func TestBuildLaunchCarriesSessionID(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	plain := m.services.cfg.Tools["claude"]
+	plain := m.services.cfg.CLIs["claude"]
 	_, env, _, err := launch.Environment(m.services.hooks, "plain", plain, plain.Command, "abcd1234", t.TempDir(), time.Time{}, nil)
 	if err != nil {
 		t.Fatalf("launch.Environment: %v", err)
@@ -880,7 +893,7 @@ func TestBuildLaunchCarriesSessionID(t *testing.T) {
 		t.Fatalf("plain tool env = %v, want session id", env)
 	}
 
-	hooked := m.services.cfg.Tools["claude-hooked"]
+	hooked := m.services.cfg.CLIs["claude-hooked"]
 	_, env, _, err = launch.Environment(m.services.hooks, "hooked", hooked, hooked.Command, "abcd1234", t.TempDir(), time.Time{}, nil)
 	if err != nil {
 		t.Fatalf("launch.Environment hooked: %v", err)
@@ -910,9 +923,7 @@ func TestSpawnWorktreeSessionCreatesWorktree(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
 	repo := filepath.Join(t.TempDir(), "repo")
-	if err := os.MkdirAll(repo, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(repo, 0o755))
 	initGitRepo(t, repo)
 
 	if err := m.spawnSession("claude", "wt-feat", repo, "", "", false, true, config.Choice{}); err != nil {
@@ -959,17 +970,11 @@ func TestSpawnWorktreeRollsBackWhenLaunchBuildFails(t *testing.T) {
 	}
 	m := buildModel(t)
 	repo := filepath.Join(t.TempDir(), "repo")
-	if err := os.MkdirAll(repo, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(repo, 0o755))
 	initGitRepo(t, repo)
 	hooksDir := m.services.hooks.Dir()
-	if err := os.MkdirAll(hooksDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(hooksDir, 0o555); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(hooksDir, 0o755))
+	testenv.Must(t, os.Chmod(hooksDir, 0o555))
 	t.Cleanup(func() { _ = os.Chmod(hooksDir, 0o755) })
 
 	err := m.spawnSession("claude", "wt-launchfail", repo, "", "", false, true, config.Choice{})
@@ -1091,5 +1096,63 @@ func TestFormUpDownMoveTheCaretBetweenPromptRows(t *testing.T) {
 	_, _ = m.handleFormKey(tea.KeyMsg{Type: tea.KeyDown})
 	if m.form().Focused() == spawn.FieldPrompt {
 		t.Fatal("down from the last row should leave the prompt field")
+	}
+}
+
+func TestFormSubmitWaitsForNearFullProbe(t *testing.T) {
+	t.Parallel()
+	m := buildModel(t)
+	m.openForm()
+	focusFormPrompt(t, m)
+	m.form().SetName("half-pasted")
+	m.form().SetDir(t.TempDir())
+	q := m.formPromptFor()
+	nearFull := strings.Repeat("c", composer.DefaultCharLimit-11)
+	q.Input.SetValue(nearFull)
+	q.Input.CursorEnd()
+
+	_, cmd := m.handleFormKey(tea.KeyMsg{Type: tea.KeyCtrlV})
+	if cmd == nil || !q.Pasting() {
+		t.Fatal("near-full ctrl+v should start a tracked probe")
+	}
+	_, _ = m.handleFormKey(tea.KeyMsg{Type: tea.KeyEnter})
+	if m.errBar.text != "still reading the pasted image - try again in a moment" {
+		t.Fatalf("errBar = %q, want the pending-paste refusal", m.errBar.text)
+	}
+	if !formOpen(m) || len(m.sessionRows()) != 0 {
+		t.Fatalf("pending probe let the form submit: open=%v sessions=%d", formOpen(m), len(m.sessionRows()))
+	}
+
+	updated, textCmd := m.Update(composer.PasteImageMsg{Target: composer.Form, Gen: q.Gen, ID: 0, NoImage: true})
+	m = updated.(*Model)
+	if textCmd == nil || m.formPromptFor().Pasting() {
+		t.Fatal("NoImage reply should resolve the probe and start the text fallback")
+	}
+}
+
+func TestFormFullPromptEditingShortcutsStayUsable(t *testing.T) {
+	t.Parallel()
+	m := buildModel(t)
+	m.openForm()
+	focusFormPrompt(t, m)
+	q := m.formPromptFor()
+	full := strings.Repeat("word ", 399) + "abcde"
+	q.Input.SetValue(full)
+	q.Input.CursorEnd()
+	end := len([]rune(full))
+
+	_, _ = m.handleFormKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'b'}, Alt: true})
+	if m.errBar.text != "" {
+		t.Fatalf("alt+b at the limit reported %q", m.errBar.text)
+	}
+	if q.CursorOffset() >= end || q.Input.Value() != full {
+		t.Fatalf("alt+b caret=%d changed=%v", q.CursorOffset(), q.Input.Value() != full)
+	}
+	_, _ = m.handleFormKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'<'}, Alt: true})
+	if m.errBar.text != "" {
+		t.Fatalf("alt+< at the limit reported %q", m.errBar.text)
+	}
+	if q.CursorOffset() != 0 {
+		t.Fatalf("alt+< caret=%d, want 0", q.CursorOffset())
 	}
 }

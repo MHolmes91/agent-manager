@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/YoanWai/agent-manager/internal/keybind"
 )
@@ -29,9 +30,30 @@ const pinsSplitPane = true
 // firstWindow is the window spec for a session's first window.
 const firstWindow = "^"
 
-// controlUnavailable reports why control mode cannot be used; tmux's can.
-func controlUnavailable() error {
-	return nil
+// pollsWhenControlFails: a tmux session whose client fails gets no pushed
+// frames; the preview tick still captures it.
+const pollsWhenControlFails = false
+
+// controlFlag attaches a control-mode client.
+const controlFlag = "-C"
+
+// probesControlWrites is off: every tmux the manager supports answers a
+// write over its control client.
+const probesControlWrites = false
+
+// endsControlOnClose is off: tmux's client leaves on stdin EOF, and Close
+// waits for that under the gate (tmux#4980).
+const endsControlOnClose = false
+
+// GuardedOverControl: tmux answers a guarded send over the control client
+// with GuardedReplies blocks.
+const GuardedOverControl = true
+
+// askToLeave sends a tmux client SIGTERM, on which a control client writes
+// out what it had begun to tell the server and exits. It reports whether
+// the client was asked: one that has already been waited for is not.
+func askToLeave(cmd *exec.Cmd) bool {
+	return cmd.Process.Signal(syscall.SIGTERM) == nil
 }
 
 // sessionMissingExit reports has-session's answer for a session that is
@@ -223,6 +245,13 @@ func (d *Driver) SocketPath() string {
 	return path
 }
 
+// FocusEndpoint is the Unix socket the manager running this server answers
+// focus requests on. It sits beside the server's own socket, so it is as
+// private as that socket's directory and shares its short path.
+func (d *Driver) FocusEndpoint() string {
+	return socketPathFromEnv(d.socket) + ".focus"
+}
+
 // socketPathFromEnv rebuilds what tmux resolves -L to, without asking a
 // server that may not be running. tmux reports the path with its symlinks
 // resolved, so this does too and the two agree once a server exists.
@@ -275,6 +304,12 @@ func (d *Driver) startSession(id, cwd string, width, height int, scriptPath stri
 	// process above the script.
 	if scriptPath != "" {
 		args = append(args, "exec sh "+ShellQuote(scriptPath))
+	}
+	// tmux 3.2a, which RHEL 9 ships, ignores -x and -y on a detached session.
+	if width > 0 && height > 0 {
+		size := strconv.Itoa(width) + "x" + strconv.Itoa(height)
+		args = append(args, ";", "if-shell", "-F", "-t", windowTarget(id), "#{!=:#{window_width}x#{window_height},"+size+"}",
+			"resize-window -t "+ShellQuote(windowTarget(id))+" -x "+strconv.Itoa(width)+" -y "+strconv.Itoa(height))
 	}
 	_, err := d.run(args...)
 	return err

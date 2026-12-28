@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestUnixNpmUsesGlobalWhenPrefixIsWritable(t *testing.T) {
@@ -25,9 +27,7 @@ func TestUnixNpmUsesGlobalWhenPrefixIsWritable(t *testing.T) {
 
 func TestUnixNpmUsesHomePrefixWhenGlobalIsNotWritable(t *testing.T) {
 	home, pathDir, prefix, log := npmFixture(t)
-	if err := os.Chmod(prefix, 0o555); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.Chmod(prefix, 0o555))
 	t.Cleanup(func() { _ = os.Chmod(prefix, 0o755) })
 	out, code := runUnixNpm(t, home, pathDir, prefix, log)
 	if code != 0 {
@@ -50,15 +50,31 @@ func TestUnixNpmFailsWhenNodeStaysInvisible(t *testing.T) {
 		}
 	}
 	home, pathDir, prefix, log := npmFixture(t)
-	if err := os.Remove(filepath.Join(pathDir, "node")); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.Remove(filepath.Join(pathDir, "node")))
 	_, code := runUnixNpm(t, home, pathDir, prefix, log)
 	if code == 0 {
 		t.Fatal("install succeeded with no node on PATH")
 	}
 	if strings.Contains(readLog(t, log), "curl") {
 		t.Fatal("a missing node downloaded Node.js")
+	}
+}
+
+func TestUnixPublishLinksWhatTheInstallerLeaves(t *testing.T) {
+	home, pathDir, _, _ := npmFixture(t)
+	leaves := `mkdir -p "$HOME/.acme/bin" && printf '#!/bin/sh\nexit 0\n' > "$HOME/.acme/bin/acme" && chmod 755 "$HOME/.acme/bin/acme"`
+	for _, tc := range []struct {
+		run  string
+		code int
+	}{{"true", 1}, {"false", 1}, {leaves, 0}} {
+		recipe := Recipe{UnixRun: tc.run, UnixLeaves: "$HOME/.acme/bin/acme"}
+		out, code := runShell(t, recipe.command("linux", "acme"), []string{"PATH=" + pathDir + ":/usr/bin:/bin", "HOME=" + home})
+		if code != tc.code {
+			t.Fatalf("%s: exit %d, want %d\n%s", tc.run, code, tc.code, out)
+		}
+	}
+	if got, err := os.Readlink(filepath.Join(pathDir, "acme")); err != nil || got != filepath.Join(home, ".acme", "bin", "acme") {
+		t.Fatalf("acme link = %q, %v", got, err)
 	}
 }
 
@@ -82,7 +98,7 @@ first_writable "/mnt/c/nodejs" || echo "no-dest"
 	if !strings.Contains(out, "cmd:1") || !strings.Contains(out, "sh:0") || !strings.Contains(out, "dest:"+dir) || !strings.Contains(out, "no-dest") {
 		t.Fatalf("output:\n%s", out)
 	}
-	for _, piece := range []string{"node.exe", "npm.cmd", "/mnt/*", "aname=drvfs"} {
+	for _, piece := range []string{"node.exe", "npm.cmd", "$target.exe", "/mnt/*", "aname=drvfs"} {
 		if !strings.Contains(shellHelpers, piece) {
 			t.Fatalf("shell helpers omit %s", piece)
 		}
@@ -97,9 +113,7 @@ func npmFixture(t *testing.T) (home, pathDir, prefix, log string) {
 	prefix = filepath.Join(root, "prefix")
 	log = filepath.Join(root, "npm.log")
 	for _, dir := range []string{home, pathDir, prefix} {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, os.MkdirAll(dir, 0o755))
 	}
 	writeExe(t, filepath.Join(pathDir, "npm"), `#!/bin/sh
 printf '%s\n' "$*" >> "$NPM_LOG"
@@ -127,17 +141,13 @@ exit 0
 
 func writeExe(t *testing.T, path, body string) {
 	t.Helper()
-	if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(path, []byte(body), 0o755))
 }
 
 func readLog(t *testing.T, path string) string {
 	t.Helper()
 	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	return string(data)
 }
 
@@ -157,8 +167,6 @@ func runShell(t *testing.T, script string, env []string, args ...string) (string
 	t.Helper()
 	requireDash(t)
 	file := filepath.Join(t.TempDir(), "recipe.sh")
-	if err := os.WriteFile(file, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(file, []byte(script), 0o755))
 	return runCommand(t, exec.Command("/bin/dash", append([]string{file}, args...)...), env)
 }

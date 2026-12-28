@@ -29,6 +29,9 @@ type ViewContext struct {
 	Keys          Keys
 	// Status is the status bar's message, already styled.
 	Status string
+	// CrashOverride is "on" or "off" when the environment decides crash
+	// reports, and empty when the choice on screen does.
+	CrashOverride string
 	// Preview draws the live window beside the step, nil to leave it out.
 	Preview func(Preview) []string
 }
@@ -169,10 +172,8 @@ func (m Model) band(p palette, wordmark string, width int) string {
 }
 
 func (m Model) progress(p palette) string {
-	current, done, ahead := "●", "●", "○"
-	if p.mode.Effective() == presentation.GlyphModeBasic {
-		current, done, ahead = "*", "*", "."
-	}
+	g := presentation.GlyphsFor(p.mode)
+	current, done, ahead := g.LoaderHead, g.LoaderHead, g.DiffPendingGlyph
 	var b strings.Builder
 	for i, step := range m.steps {
 		if i > 0 {
@@ -232,6 +233,20 @@ func (m *Model) column(ctx ViewContext, p palette, width, rows int) ([]string, [
 		for i := m.themeFirst; i < m.themeFirst+visible; i++ {
 			add(m.themeRow(p, i, width), i+1)
 		}
+	case CrashReports:
+		off, on := "send nothing", "send one per crash"
+		if ctx.CrashOverride != "" {
+			off = "environment: " + ctx.CrashOverride
+			on = off
+		}
+		add(radioRow(p, !m.chosen.CrashReports, "Off", off, width), 0)
+		add(radioRow(p, m.chosen.CrashReports, "On", on, width), 1)
+		if ctx.CrashOverride != "" {
+			add("", -1)
+			for _, line := range strings.Split(ansi.Wordwrap("AGENT_MANAGER_CRASH_REPORTS keeps reports "+ctx.CrashOverride+" here, whatever you pick.", width-2, ""), "\n") {
+				add("  "+p.warn.Render(line), -1)
+			}
+		}
 	case Import:
 		m.importColumn(p, width, rows-len(lines), add)
 	default:
@@ -270,6 +285,8 @@ func copyFor(step Step) (string, string) {
 		return "How much per row?", "Compact fits more agents. Comfortable gives each one room to breathe."
 	case Theme:
 		return "Pick a theme", "Try a few. The whole screen follows along."
+	case CrashReports:
+		return "Send agent-manager crash reports?", "Each tells Sentry your version, system, IP address and where the code failed. Prompts, session contents and paths stay out."
 	case QuickPrompt:
 		return "Start an agent in one line", "Pick a group, type the task, done."
 	case Sessions:
@@ -295,7 +312,7 @@ func selectable(p palette, on bool, body string, width int) string {
 }
 
 func checkbox(p palette, on bool) string {
-	mark := "✓"
+	mark := presentation.GlyphsFor(p.mode).DiffCleanGlyph
 	if p.mode.Effective() == presentation.GlyphModeBasic {
 		mark = "x"
 	}
@@ -322,9 +339,10 @@ func (m Model) agentRow(p palette, agent Agent, cursor bool, width int) string {
 }
 
 func radioRow(p palette, on bool, name, note string, width int) string {
-	mark, nameStyle := p.subtle.Render("○"), p.text
+	g := presentation.GlyphsFor(p.mode)
+	mark, nameStyle := p.subtle.Render(g.DiffPendingGlyph), p.text
 	if on {
-		mark, nameStyle = p.accent.Render("●"), p.bright
+		mark, nameStyle = p.accent.Render(g.LoaderHead), p.bright
 	}
 	if p.mode.Effective() == presentation.GlyphModeBasic {
 		mark = p.subtle.Render("( )")

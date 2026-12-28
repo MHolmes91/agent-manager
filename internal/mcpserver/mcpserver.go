@@ -54,8 +54,6 @@ type readTerminalArgs struct {
 	TerminalID string `json:"terminal_id" jsonschema:"terminal id returned by list_terminals or create_terminal"`
 }
 
-type listSessionsArgs struct{}
-
 type createSessionArgs struct {
 	Name        string  `json:"name,omitempty" jsonschema:"kebab-case name for the new session, 2-4 words naming the work it will do (e.g. payments-retry-fix); leave empty only when the task is unknown, and the new agent will name itself"`
 	Prompt      string  `json:"prompt,omitempty" jsonschema:"first task to hand the new agent, written as a full instruction; an empty task sends only the saved prompt when one is selected, otherwise it starts idle"`
@@ -76,6 +74,11 @@ type sessionTargetArgs struct {
 	SessionID string `json:"session_id" jsonschema:"session id returned by list_sessions or create_session"`
 }
 
+type reviveSessionArgs struct {
+	SessionID string `json:"session_id" jsonschema:"session id returned by list_sessions or create_session"`
+	Resume    string `json:"resume,omitempty" jsonschema:"conversation id to resume instead of the one the session holds; later revives keep it"`
+}
+
 type sendSessionArgs struct {
 	SessionID string `json:"session_id" jsonschema:"session id returned by list_sessions or create_session"`
 	Message   string `json:"message,omitempty" jsonschema:"message typed into that agent's prompt as its next turn; write it as a full instruction, since the other agent does not see this conversation; omit it to send only the saved prompt"`
@@ -84,12 +87,7 @@ type sendSessionArgs struct {
 
 type archiveSessionArgs struct {
 	SessionID string `json:"session_id" jsonschema:"session id returned by list_sessions"`
-	Archived  *bool  `json:"archived,omitempty" jsonschema:"true archives the session out of the active list, false restores it; defaults to true"`
-}
-
-type moveSessionArgs struct {
-	SessionID string `json:"session_id" jsonschema:"session id returned by list_sessions"`
-	Group     string `json:"group" jsonschema:"existing group path to file it under, from list_groups; empty for the root group"`
+	Archived  *bool  `json:"archived,omitempty" jsonschema:"true stops the session and the terminals nested under it and archives them, false restores it and starts it again; defaults to true"`
 }
 
 type endSelfArgs struct {
@@ -193,18 +191,21 @@ type issueReporter interface {
 }
 
 type sessionCommands interface {
-	List(sessionID string) ([]sessioncmd.Session, error)
+	List(sessionID string, includeArchived bool) ([]sessioncmd.Session, error)
 	Create(sessionID string, opts sessioncmd.CreateSessionOptions) (sessioncmd.Session, error)
 	Send(sessionID, targetID, message string) (sessioncmd.SendResult, error)
 	ExpandSaved(name, text string) (string, error)
 	Wait(ctx context.Context, sessionID, targetID string, until []string, timeout time.Duration) (sessioncmd.WaitResult, error)
 	MessageStatus(sessionID string, messageID int64) (sessioncmd.MessageState, error)
 	Read(sessionID, targetID string) (sessioncmd.SessionScreen, error)
+	Focus(targetID string, enter bool) (sessioncmd.Session, error)
 	Revive(sessionID, targetID string) (sessioncmd.Session, error)
+	ReviveConversation(sessionID, targetID, resume string) (sessioncmd.Session, error)
 	Kill(sessionID, targetID string) (sessioncmd.Session, error)
 	Delete(sessionID, targetID string) (sessioncmd.Deletion, error)
 	Archive(sessionID, targetID string, archived bool) (sessioncmd.Session, error)
 	Move(sessionID, targetID, group string) (sessioncmd.Session, error)
+	Reorder(sessionID, target string, delta, to int) (sessioncmd.Reordered, error)
 	EndAfterTurn(sessionID, action string) (sessioncmd.AfterTurn, error)
 	CancelAfterTurn(sessionID string) (sessioncmd.AfterTurn, error)
 	Tasks(sessionID string) ([]sessioncmd.Task, error)
@@ -371,18 +372,18 @@ func newServerWithMailbox(sessionID, version string, proactive bool, terminals t
 	addTool(server, noCaller, &mcp.Tool{
 		Name: "list_sessions",
 		Description: "Call first whenever the work involves another agent: before delegating, before reporting what the fleet is doing, and to find the id of a session to read, prompt, revive, kill, delete or archive. " +
-			"Lists every agent session Agent Manager knows with ids, names, CLIs, groups, directories, worktree branches, statuses (starting, working, waiting, finished, idle, errored, dead) and which row is this session. " +
+			"Lists the agent sessions Agent Manager knows with ids, names, CLIs, groups, directories, worktree branches, statuses (starting, working, waiting, finished, idle, errored, dead) and which row is this session; archived ones only with include_archived, apart from this session's own row. " +
 			"These are separate CLI processes running on the user's machine, each with its own context and its own conversation, and any CLI the user configured: Claude Code, Codex, Gemini and others, not only Claude. " +
 			"They are not this conversation's subagents, they outlive this conversation, and the user watches them all in one list; nothing else this session can call reports them. " +
 			"Reuse a relevant idle session instead of creating another; otherwise call create_session. " +
 			"Sessions on the user's SSH connections follow this machine's, with host set and ids written host::id, which read_session, send_session, kill_session, delete_session, revive_session, archive_session and move_session take as they are.",
 		Annotations: toolAnnotations(true, false, false),
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args listSessionsArgs) (*mcp.CallToolResult, listSessionsOutput, error) {
-		listed, err := sessions.List(sessionID)
+		listed, err := sessions.List(sessionID, args.IncludeArchived)
 		if err != nil {
 			return nil, listSessionsOutput{}, err
 		}
-		text, output, err := remotes.listSessions(ctx, listed)
+		text, output, err := remotes.listSessions(ctx, listed, args.IncludeArchived)
 		if err != nil {
 			return nil, listSessionsOutput{}, err
 		}
@@ -438,6 +439,7 @@ func newServerWithMailbox(sessionID, version string, proactive bool, terminals t
 		Name: "read_session",
 		Description: "Read what another agent's screen currently shows: call it after create_session to confirm the agent started on the task, and again to check progress, read an answer, or see why a session is waiting. " +
 			"Returns the plain text visible in that session's pane, which is the current screen rather than its full history. " +
+			"A running session's screen leaves out the hint its CLI draws into an empty prompt, so text there is a draft nobody sent. " +
 			"A stopped session returns the last screen Agent Manager captured.",
 		Annotations: toolAnnotations(true, false, false),
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args sessionTargetArgs) (*mcp.CallToolResult, sessioncmd.SessionScreen, error) {
@@ -451,6 +453,7 @@ func newServerWithMailbox(sessionID, version string, proactive bool, terminals t
 		}
 		return textContent(sessioncmd.FormatSessionScreen(screen)), screen, nil
 	})
+	addFocusSession(server, noCaller, sessions)
 
 	addTool(server, noCaller, &mcp.Tool{
 		Name: "send_session",
@@ -483,9 +486,10 @@ func newServerWithMailbox(sessionID, version string, proactive bool, terminals t
 
 	addTool(server, noCaller, &mcp.Tool{
 		Name: "message_status",
-		Description: "Check what happened to a message send_session queued: still queued, held, delivered into the agent's prompt, dropped, or answered. " +
+		Description: "Check what happened to a message send_session queued: still queued, held, submitted, delivered into the agent's prompt, unsubmitted, dropped, or answered. " +
 			"Call it when you need to know a handoff landed before you build on it, instead of reading the other agent's screen. " +
-			"Held means nothing will type it in as things stand: the recipient's screen is showing a dialog that has to be answered first, or its session is archived or no longer running, and reason says which. " +
+			"Held means nothing will type it in as things stand: the recipient's screen is showing a dialog that has to be answered first, its prompt holds text that has to be sent or cleared first, or its session is archived or no longer running, and reason says which. " +
+			"Submitted means it was typed in and sent, and the recipient has not reported a turn on it yet, since a hook there can still turn a prompt away. Check again later. Unsubmitted means it was pasted into the prompt and was last seen still sitting there unsent, or the recipient came to rest without reporting a turn on it. It will not be retried, and an Enter pressed in that session may still send it, so read that session before sending it again. " +
 			"Dropped means it never reached the prompt and will not be retried, so send it again.",
 		Annotations: toolAnnotations(true, false, false),
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args messageStatusArgs) (*mcp.CallToolResult, sessioncmd.MessageState, error) {
@@ -520,12 +524,15 @@ func newServerWithMailbox(sessionID, version string, proactive bool, terminals t
 		Name: "revive_session",
 		Description: "Bring a dead session back on its old row, resuming the conversation it held where its CLI supports that. " +
 			"An agent that quit while its window stayed open comes back inside that same pane. " +
+			"Pass resume to bring it back on another conversation its CLI saved, such as the one /background or /fork moved it to; later revives keep that conversation. " +
 			"Call when list_sessions or send_session reports a session is not running and its work should continue.",
 		Annotations: toolAnnotations(false, false, true),
-	}, func(ctx context.Context, req *mcp.CallToolRequest, args sessionTargetArgs) (*mcp.CallToolResult, sessioncmd.Session, error) {
-		revive := func() (sessioncmd.Session, error) { return sessions.Revive(sessionID, args.SessionID) }
+	}, func(ctx context.Context, req *mcp.CallToolRequest, args reviveSessionArgs) (*mcp.CallToolResult, sessioncmd.Session, error) {
+		revive := func() (sessioncmd.Session, error) {
+			return sessions.ReviveConversation(sessionID, args.SessionID, args.Resume)
+		}
 		if ref, ok := remote.ParseRef(args.SessionID); ok {
-			revive = func() (sessioncmd.Session, error) { return remotes.revive(ctx, ref) }
+			revive = func() (sessioncmd.Session, error) { return remotes.revive(ctx, ref, args.Resume) }
 		}
 		revived, err := revive()
 		if err != nil {
@@ -555,10 +562,10 @@ func newServerWithMailbox(sessionID, version string, proactive bool, terminals t
 
 	addTool(server, noCaller, &mcp.Tool{
 		Name: "archive_session",
-		Description: "File a finished session out of the active list, or restore an archived one with archived false. " +
-			"Use it to keep the user's list readable once a session's work is done; the row and its last screen are kept, and a running pane keeps running. " +
-			"To archive yourself, call archive_self.",
-		Annotations: toolAnnotations(false, false, false),
+		Description: "Archive another session the way the user's archive key does: Agent Manager keeps its last screen, stops its agent and the terminals nested under it, and files the row out of the active list. " +
+			"Pass archived false to restore an archived session the way the restore key does, starting it again on the conversation it held. " +
+			"Archiving interrupts work in progress, so use it once a session's work is done. To archive yourself, call archive_self.",
+		Annotations: toolAnnotations(false, true, false),
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args archiveSessionArgs) (*mcp.CallToolResult, sessioncmd.Session, error) {
 		archived := true
 		if args.Archived != nil {
@@ -575,23 +582,7 @@ func newServerWithMailbox(sessionID, version string, proactive bool, terminals t
 		return textContent(sessioncmd.FormatArchiveState(updated)), updated, nil
 	})
 
-	addTool(server, noCaller, &mcp.Tool{
-		Name: "move_session",
-		Description: "File a session under another group, the way the user's move key does; terminals nested under it go with it. " +
-			"Use it when the user asks to file or tidy sessions into the group their work belongs to. The group must already exist: call list_groups, or create_group first. " +
-			"Only where the row is filed changes; the agent keeps running.",
-		Annotations: toolAnnotations(false, false, false),
-	}, func(ctx context.Context, req *mcp.CallToolRequest, args moveSessionArgs) (*mcp.CallToolResult, sessioncmd.Session, error) {
-		move := func() (sessioncmd.Session, error) { return sessions.Move(sessionID, args.SessionID, args.Group) }
-		if ref, ok := remote.ParseRef(args.SessionID); ok {
-			move = func() (sessioncmd.Session, error) { return remotes.move(ctx, ref, args.Group) }
-		}
-		moved, err := move()
-		if err != nil {
-			return nil, sessioncmd.Session{}, err
-		}
-		return textContent("moved " + sessioncmd.FormatSession(moved)), moved, nil
-	})
+	addPlacementTools(server, noCaller, sessions, remotes, sessionID)
 
 	endSelf := func(action string) func(context.Context, *mcp.CallToolRequest, endSelfArgs) (*mcp.CallToolResult, sessioncmd.AfterTurn, error) {
 		return func(ctx context.Context, req *mcp.CallToolRequest, args endSelfArgs) (*mcp.CallToolResult, sessioncmd.AfterTurn, error) {
@@ -722,7 +713,7 @@ func newServerWithMailbox(sessionID, version string, proactive bool, terminals t
 
 	addTool(server, noCaller, &mcp.Tool{
 		Name: "list_groups",
-		Description: "List the groups sessions and terminals are filed under, with each group's default directory, worktree default and session count. " +
+		Description: "List the groups sessions and terminals are filed under, with each group's default directory, worktree default, base ref and session count. " +
 			"Call before passing a group to create_session or create_terminal, since a group must already exist. " +
 			"Groups on the user's SSH connections follow this machine's with host set; pass that host beside the path.",
 		Annotations: toolAnnotations(true, false, false),
@@ -907,32 +898,6 @@ func newServerWithMailbox(sessionID, version string, proactive bool, terminals t
 	})
 
 	return server
-}
-
-// addTool registers a tool that refuses outright when the server has no
-// calling session, so no tool, present or future, opens the workspace to a
-// CLI running outside Agent Manager.
-func addTool[In, Out any](server *mcp.Server, noCaller error, tool *mcp.Tool, handler mcp.ToolHandlerFor[In, Out]) {
-	mcp.AddTool(server, tool, func(ctx context.Context, req *mcp.CallToolRequest, args In) (*mcp.CallToolResult, Out, error) {
-		if noCaller != nil {
-			var none Out
-			return nil, none, noCaller
-		}
-		return handler(ctx, req, args)
-	})
-}
-
-func toolAnnotations(readOnly, destructive, openWorld bool) *mcp.ToolAnnotations {
-	return &mcp.ToolAnnotations{
-		ReadOnlyHint:    readOnly,
-		DestructiveHint: &destructive,
-		IdempotentHint:  readOnly,
-		OpenWorldHint:   &openWorld,
-	}
-}
-
-func textContent(message string) *mcp.CallToolResult {
-	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: message}}}
 }
 
 // applyFailure carries the declarations a review call already applied

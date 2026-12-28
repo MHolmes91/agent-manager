@@ -31,11 +31,11 @@ func TestRelaunchInPaneHonorsTheMCPSetting(t *testing.T) {
 		h, id := start(t)
 		manager := registering(t)
 		tool := testConfigTool(t, "echoer")
-		tool.MCP = "claude"
-		if _, _, err := RelaunchInPane(h.driver, h.store, manager, nil, id, tool, ""); err != nil {
+		tool.MCP = registerFile
+		if _, _, err := RelaunchInPane(h.driver, h.store, manager, nil, id, tool, "", resumeOverride{}); err != nil {
 			t.Fatalf("RelaunchInPane: %v", err)
 		}
-		if _, err := os.Stat(filepath.Join(manager.Dir(), "mcp-claude.json")); err != nil {
+		if _, err := os.Stat(filepath.Join(manager.Dir(), registrationFile)); err != nil {
 			t.Fatalf("a CLI left on wrote no registration: %v", err)
 		}
 	})
@@ -43,14 +43,14 @@ func TestRelaunchInPaneHonorsTheMCPSetting(t *testing.T) {
 		h, id := start(t)
 		manager := registering(t)
 		tool := testConfigTool(t, "echoer")
-		tool.MCP = "claude"
+		tool.MCP = registerFile
 		if err := h.store.SetMCPDisabled(map[string]bool{"echoer": true}); err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := RelaunchInPane(h.driver, h.store, manager, nil, id, tool, ""); err != nil {
+		if _, _, err := RelaunchInPane(h.driver, h.store, manager, nil, id, tool, "", resumeOverride{}); err != nil {
 			t.Fatalf("RelaunchInPane: %v", err)
 		}
-		if _, err := os.Stat(filepath.Join(manager.Dir(), "mcp-claude.json")); !os.IsNotExist(err) {
+		if _, err := os.Stat(filepath.Join(manager.Dir(), registrationFile)); !os.IsNotExist(err) {
 			t.Fatalf("a CLI turned off wrote a registration: %v", err)
 		}
 	})
@@ -58,13 +58,13 @@ func TestRelaunchInPaneHonorsTheMCPSetting(t *testing.T) {
 		h, id := start(t)
 		manager := registering(t)
 		tool := testConfigTool(t, "echoer")
-		tool.MCP = "claude"
+		tool.MCP = registerFile
 		breakMCPSettingRead(t, h)
 		_, want := h.store.MCPDisabled()
-		if _, _, err := RelaunchInPane(h.driver, h.store, manager, nil, id, tool, ""); err == nil || !strings.Contains(err.Error(), want.Error()) {
+		if _, _, err := RelaunchInPane(h.driver, h.store, manager, nil, id, tool, "", resumeOverride{}); err == nil || !strings.Contains(err.Error(), want.Error()) {
 			t.Fatalf("RelaunchInPane = %v, want the failed settings read %q", err, want)
 		}
-		if _, err := os.Stat(filepath.Join(manager.Dir(), "mcp-claude.json")); !os.IsNotExist(err) {
+		if _, err := os.Stat(filepath.Join(manager.Dir(), registrationFile)); !os.IsNotExist(err) {
 			t.Fatalf("a failed read still wrote a registration: %v", err)
 		}
 	})

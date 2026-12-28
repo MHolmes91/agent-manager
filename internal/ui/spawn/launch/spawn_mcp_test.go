@@ -1,6 +1,7 @@
 package launch
 
 import (
+	"context"
 	"database/sql"
 	"path/filepath"
 	"strings"
@@ -12,6 +13,10 @@ import (
 	"github.com/YoanWai/agent-manager/internal/store"
 	"github.com/YoanWai/agent-manager/internal/tmux"
 )
+
+func noopRegistration(_ context.Context, _, _, command string, _ map[string]string) (string, error) {
+	return command, nil
+}
 
 func mcpServices(t *testing.T) (Services, string) {
 	t.Helper()
@@ -32,7 +37,7 @@ func mcpServices(t *testing.T) (Services, string) {
 	return Services{
 		Lifecycle: lifecycle,
 		Store:     st,
-		Config:    config.Config{Tools: map[string]config.Tool{"claude": {Command: "cat", PromptFlag: "-p", MCP: "claude"}}},
+		Config:    config.Config{CLIs: map[string]config.CLI{"claude": {Command: "cat", PromptFlag: "-p", Adapter: config.Adapter{MCP: noopRegistration}}}},
 	}, dbPath
 }
 

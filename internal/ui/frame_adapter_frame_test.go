@@ -11,7 +11,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/YoanWai/agent-manager/internal/config"
+	"github.com/YoanWai/agent-manager/clis"
 	"github.com/YoanWai/agent-manager/internal/diff"
 	"github.com/YoanWai/agent-manager/internal/git"
 	"github.com/YoanWai/agent-manager/internal/keybind"
@@ -30,6 +30,8 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/muesli/termenv"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestViewPinsTheFrameToTheTerminalHeight(t *testing.T) {
@@ -74,7 +76,7 @@ func TestZZShot(t *testing.T) {
 	case "settings":
 		m.push(newSettingsSurface(m, uisettings.State{
 			ToolNames: []string{"claude", "codex", "grok", "opencode"},
-			ToolIndex: 0, ThemeIndex: 1, Field: uisettings.FieldTheme, LayoutSplit: true,
+			ToolIndex: 0, ThemeIndex: 1, SectionOpen: true, Field: uisettings.FieldTheme, LayoutSplit: true,
 		}))
 		m.release.Version = "0.9.2"
 	case "help":
@@ -82,14 +84,10 @@ func TestZZShot(t *testing.T) {
 	}
 	if phase := os.Getenv("AM_SHOT_PHASE"); phase != "" {
 		n, err := strconv.Atoi(phase)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, err)
 		m.startup.BannerPhase = n
 	}
-	if err := os.WriteFile(out, []byte(preparedView(m)), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(out, []byte(preparedView(m)), 0o644))
 }
 
 // A frame line wider than the terminal wraps, which pushes the whole
@@ -227,9 +225,7 @@ func TestHeaderShowsUpdateBadgeBesideWordmark(t *testing.T) {
 
 func TestViewLegendPaintsWaitingMessagesWarm(t *testing.T) {
 	st, err := store.Open(filepath.Join(t.TempDir(), "state.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	t.Cleanup(func() { st.Close() })
 	waiting := &Model{
 		services: services{store: st, keys: keybind.DefaultSession(), listKeys: keybind.DefaultList()},
@@ -377,9 +373,7 @@ func TestEscapeControlsKeepsTextWhoseBytesLookLikeC1(t *testing.T) {
 func TestSessionNameCannotDriveTheTerminal(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	openReviewOn(t, m, "named", gitRepoWithTwoChangedFiles(t))
 	m.layout.width, m.layout.height = 120, 40
 	for i := range m.workspace.sessions {
@@ -430,9 +424,7 @@ func TestMultiLineGitErrorKeepsItsLines(t *testing.T) {
 func TestReviewedFileCannotDriveTheTerminal(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	// An OSC window-title set and a clear-screen, sequences our renderer
 	// never emits, so finding them in the frame is unambiguous.
 	payload := "const banner = \"\x1b]0;PWNED\x07\x1b[2J\x1b[31mgotcha\"\n"
@@ -457,9 +449,7 @@ func TestReviewedFileCannotDriveTheTerminal(t *testing.T) {
 func TestCleanReviewFrameCarriesOnlySGR(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	openReviewOn(t, m, "clean", gitRepoWithTwoChangedFiles(t))
 	m.layout.width, m.layout.height = 120, 40
 	if stray := strayControl(m.viewDiffFull()); stray != "" {
@@ -472,9 +462,7 @@ func TestCleanReviewFrameCarriesOnlySGR(t *testing.T) {
 func TestReviewedPathCannotDriveTheTerminal(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	dir := committedRepo(t)
 	name := "w\x1b]0;P\x07.go"
 	if err := os.WriteFile(filepath.Join(dir, name), []byte("package a\n"), 0o644); err != nil {
@@ -516,9 +504,7 @@ func committedRepo(t *testing.T) string {
 
 func writeFile(t *testing.T, dir, name, content string) {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644))
 }
 
 func runGit(t *testing.T, dir string, args ...string) {
@@ -577,12 +563,12 @@ func TestFooterInFocusMode(t *testing.T) {
 }
 
 func TestPagingHintFitsFullFocusFooter(t *testing.T) {
-	shipped, err := config.Default()
+	shipped, err := clis.Default()
 	if err != nil {
 		t.Fatalf("default config: %v", err)
 	}
 	m, sessID := focusedWithHistory(t, "paging-footer")
-	m.services.cfg.Tools["gemini"] = shipped.Tools["gemini"]
+	m.services.cfg.CLIs["gemini"] = shipped.CLIs["gemini"]
 	for i := range m.workspace.sessions {
 		if m.workspace.sessions[i].ID == sessID {
 			m.workspace.sessions[i].Tool = "gemini"
@@ -592,7 +578,7 @@ func TestPagingHintFitsFullFocusFooter(t *testing.T) {
 	m.prefs.fullLayout = true
 	m.layout.width = 110
 	footer := ansi.Strip(m.viewFooter())
-	if !strings.Contains(footer, "pgup/pgdn scroll") {
+	if !strings.Contains(footer, "pgup/pgdn/shift+↑↓ scroll") {
 		t.Fatalf("full focus footer omits paging: %q", footer)
 	}
 	if got := lipgloss.Height(m.viewFooter()); got != 1 {
@@ -763,7 +749,7 @@ func TestFooterTogglesNameTheNextAction(t *testing.T) {
 	}
 
 	m.rail.SetArchived(true)
-	if footer := m.viewFooter(); !strings.Contains(footer, uitheme.KeyCapQuiet("t", "back to active")) {
+	if footer := m.viewFooter(); !strings.Contains(footer, uitheme.KeyCapQuiet("T", "back to active")) {
 		t.Fatalf("the archived view should offer the way back:\n%s", ansi.Strip(footer))
 	}
 }
@@ -895,20 +881,20 @@ func TestQuickPromptFooterKeys(t *testing.T) {
 	m.quick().SetTools([]string{"claude"}, 0)
 
 	footerOne := m.viewFooter()
-	if strings.Contains(footerOne, "shift+tab") || strings.Contains(footerOne, "previous tool") {
-		t.Errorf("one tool enabled, footer shouldn't have shift+tab: %q", footerOne)
+	if strings.Contains(footerOne, "shift+tab") || strings.Contains(footerOne, "previous CLI") {
+		t.Errorf("one CLI enabled, footer shouldn't have shift+tab: %q", footerOne)
 	}
-	if !strings.Contains(footerOne, "tab tool") {
-		t.Errorf("one tool enabled, missing tab pair: %q", footerOne)
+	if !strings.Contains(footerOne, "tab CLI") {
+		t.Errorf("one CLI enabled, missing tab pair: %q", footerOne)
 	}
 
 	m.quick().SetTools([]string{"claude", "codex"}, 0)
 	footerTwo := m.viewFooter()
-	if !strings.Contains(footerTwo, "shift+tab") || !strings.Contains(footerTwo, "previous tool") {
-		t.Errorf("two tools enabled, missing shift+tab pair: %q", footerTwo)
+	if !strings.Contains(footerTwo, "shift+tab") || !strings.Contains(footerTwo, "previous CLI") {
+		t.Errorf("two CLIs enabled, missing shift+tab pair: %q", footerTwo)
 	}
-	if !strings.Contains(footerTwo, "tab tool") {
-		t.Errorf("two tools enabled, missing tab pair: %q", footerTwo)
+	if !strings.Contains(footerTwo, "tab CLI") {
+		t.Errorf("two CLIs enabled, missing tab pair: %q", footerTwo)
 	}
 	if !strings.Contains(footerTwo, "ctrl+t worktree") {
 		t.Errorf("missing ctrl+t worktree pair: %q", footerTwo)

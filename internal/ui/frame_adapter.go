@@ -42,7 +42,7 @@ func (m *Model) prepareFrame() {
 	if !m.prefs.terminalBackground && lipgloss.ColorProfile() != termenv.Ascii {
 		frame = uitheme.FillBackdrop(frame, m.layout.width, uitheme.Current().Bg, uitheme.Current().Text)
 	}
-	m.layout.frame = frame
+	m.layout.frame, m.layout.frameLink = frame, m.hoveredLink()
 }
 
 func (m *Model) renderFrame() string {
@@ -50,7 +50,7 @@ func (m *Model) renderFrame() string {
 	if m.layout.width == 0 {
 		return m.syncCursorAnchor("loading...")
 	}
-	if m.startup.Booting {
+	if m.startup.Booting || m.env.colorStartup.active {
 		var lines []string
 		for _, line := range uistartup.Ring(m.glyphs(), m.layout.width, m.layout.height, "loading", m.startup.LoadPhase, uitheme.Current()) {
 			lines = append(lines, uitheme.Paint(line, m.layout.width, uitheme.BackdropHex()))
@@ -385,7 +385,7 @@ func (m *Model) transientFooter(section legendSection) legend {
 func (m *Model) listGlyph(actions ...string) string {
 	joined := ""
 	for _, action := range actions {
-		glyph := m.services.listKeys.Binding(action).Text("/", m.prefs.glyphMode.Effective() == presentation.GlyphModeAdvanced)
+		glyph := m.services.listKeys.Binding(action).Text("/", m.prefs.glyphMode.Effective() != presentation.GlyphModeBasic)
 		if glyph == "" {
 			continue
 		}

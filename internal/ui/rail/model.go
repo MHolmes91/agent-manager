@@ -29,6 +29,7 @@ type Session struct {
 	LastStatusAt   time.Time
 	LaunchAt       time.Time
 	AgentSessionID string
+	Branch         string
 	ParentID       string
 	Prompt         string
 	PaneLine       string
@@ -43,6 +44,20 @@ type Session struct {
 	// Pending is the action this manager has queued on the row, worded as
 	// it is happening ("archiving"), until the action completes.
 	Pending string
+}
+
+// markTarget is the status the mark key gives the row, empty where the key
+// does nothing.
+func (s Session) markTarget() string {
+	switch {
+	case s.Archived:
+		return ""
+	case s.Status == "finished" || s.Status == "waiting":
+		return "idle"
+	case s.Status == "idle" && !s.IsShell:
+		return "waiting"
+	}
+	return ""
 }
 
 // Snapshot is an immutable-by-convention inventory copied at the root
@@ -174,6 +189,8 @@ type Model struct {
 	listClickAt     time.Time
 	listClickKey    string
 	clickFocusKey   string
+	pressKey        string
+	doubleKey       string
 	showArchived    bool
 	hideEmptyGroups bool
 	filter          statusFilter

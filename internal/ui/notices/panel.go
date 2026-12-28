@@ -186,7 +186,7 @@ func (p *Panel) Key(msg tea.KeyMsg, notices []Notice, f Frame) Outcome {
 	case "tab", "right", "l":
 		p.stepTab(notices, 1)
 	case "shift+tab", "left", "h":
-		p.stepTab(notices, len(tabLabels)-1)
+		p.stepTab(notices, -1)
 	case "f":
 		if p.onRelease(notices) && p.tab == TabChanges {
 			p.filter = changeFilters[(slices.Index(changeFilters, p.filter)+1)%len(changeFilters)]
@@ -223,7 +223,8 @@ func (p *Panel) Key(msg tea.KeyMsg, notices []Notice, f Frame) Outcome {
 
 func (p *Panel) stepTab(notices []Notice, step int) {
 	if p.onRelease(notices) {
-		p.tab = Tab((int(p.tab) + step) % len(tabLabels))
+		count := len(notices[p.cursor].tabs())
+		p.tab = Tab((int(p.tab) + step + count) % count)
 		p.scroll = 0
 	}
 }
@@ -266,7 +267,7 @@ func (p Panel) ScrollLimit(notices []Notice, f Frame) int {
 	_, pane := inboxWidths(notices, f.Width, splitView)
 	inner, _ := inboxWidths(notices, f.Width, splitView)
 	_, stack := p.footLayout(notices, inner, f)
-	room := bodyRoom(f.Height, p.rowsAbovePane(notices, f, splitView), len(frameTail(f))+1+len(stack))
+	_, room := p.tailAndRoom(notices, f, splitView, pane, len(stack))
 	layout := p.message(notices[p.cursor], pane, room, f)
 	return max(0, len(layout.body)-layout.room)
 }
@@ -361,8 +362,12 @@ func (p *Panel) scrollBy(notices []Notice, rows int, f Frame) {
 	p.scroll = min(max(min(p.scroll, limit)+rows, 0), limit)
 }
 
-func bodyRoom(height, above, tailRows int) int {
-	return max(1, height-2-above-tailRows)
+// tailAndRoom is the rows under the message, a blank last, and the room they
+// leave it. A long status gives way before the message's last row does.
+func (p Panel) tailAndRoom(notices []Notice, f Frame, splitView bool, width, footRows int) ([]string, int) {
+	left := f.Height - 2 - p.rowsAbovePane(notices, f, splitView) - footRows
+	tail := append(frameTail(f, width, left-2), "")
+	return tail, max(1, left-len(tail))
 }
 
 // rowsAbovePane is the blank top row, and when stacked the list and its rule.
@@ -375,7 +380,7 @@ func (p Panel) rowsAbovePane(notices []Notice, f Frame, splitView bool) int {
 	return len(list) + 2
 }
 
-func frameTail(f Frame) []string {
+func frameTail(f Frame, width, room int) []string {
 	var tail []string
 	if f.Refreshing {
 		tail = append(tail, lipgloss.NewStyle().Foreground(f.Theme.Accent2).Render(presentation.GlyphsFor(f.GlyphMode).RefreshGlyph+" refreshing releases and messages…"))
@@ -387,7 +392,7 @@ func frameTail(f Frame) []string {
 		tail = append(tail, lipgloss.NewStyle().Foreground(f.Theme.Accent).Render(presentation.GlyphsFor(f.GlyphMode).DownloadGlyph+" downloading "+f.Latest+"…"))
 	}
 	if f.Status != "" {
-		tail = append(tail, f.Status)
+		tail = append(tail, presentation.WrapStatus(f.Status, width, room-len(tail))...)
 	}
 	return tail
 }
@@ -407,7 +412,7 @@ func (p *Panel) View(notices []Notice, f Frame) []string {
 	}
 	if len(notices) == 0 {
 		rows := []string{t.Muted.Render("nothing new")}
-		rows = append(rows, frameTail(f)...)
+		rows = append(rows, frameTail(f, inner, f.Height-2-len(rows)-len(footRows))...)
 		return cardFrame(rows, footRows, inner, legend(t), "", foot, t, f.GlyphMode)
 	}
 	listColumn := inner
@@ -416,9 +421,7 @@ func (p *Panel) View(notices []Notice, f Frame) []string {
 	}
 	list, owners := listRows(notices, p.cursor, listColumn, t, f.GlyphMode, splitView)
 
-	tail := frameTail(f)
-	tail = append(tail, "")
-	room := bodyRoom(f.Height, p.rowsAbovePane(notices, f, splitView), len(tail)+len(footRows))
+	tail, room := p.tailAndRoom(notices, f, splitView, pane, len(footRows))
 	layout := p.message(notices[p.cursor], pane, room, f)
 	body, offset := layout.body, 0
 	if layout.scrolls {
@@ -502,7 +505,7 @@ func noticeCloseKeys(binding keybind.Binding, mode presentation.GlyphMode) strin
 	closeKeys := "esc/q"
 	for _, key := range closeBinding(binding).Keys() {
 		if key.Tea() != "q" {
-			closeKeys += "/" + keybind.Keys(key).Text("", mode.Effective() == presentation.GlyphModeAdvanced)
+			closeKeys += "/" + keybind.Keys(key).Text("", mode.Effective() != presentation.GlyphModeBasic)
 		}
 	}
 	return closeKeys

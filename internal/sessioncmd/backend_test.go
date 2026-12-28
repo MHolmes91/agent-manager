@@ -7,36 +7,32 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/YoanWai/agent-manager/internal/config"
+	"github.com/YoanWai/agent-manager/clis"
 	"github.com/YoanWai/agent-manager/internal/hooks"
 	"github.com/YoanWai/agent-manager/internal/keybind"
 	"github.com/YoanWai/agent-manager/internal/store"
 	"github.com/YoanWai/agent-manager/internal/tmux"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func storeReviewKey(t *testing.T, h *sessionHarness, spec string) {
 	t.Helper()
 	key, err := keybind.Parse(spec)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := h.store.SetKeys(keybind.DefaultSession().With(keybind.Review, keybind.Keys(key))); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
+	testenv.Must(t, h.store.SetKeys(keybind.DefaultSession().With(keybind.Review, keybind.Keys(key))))
 }
 
 func TestOwnedBackendReloadsBindingsBeforeCreatingATerminal(t *testing.T) {
 	h := newSessionHarness(t)
 	storeReviewKey(t, h, "ctrl+g")
-	cfg, err := config.Default()
-	if err != nil {
-		t.Fatal(err)
-	}
+	cfg, err := clis.Default()
+	testenv.Must(t, err)
 	backend := &Backend{configDir: h.sessions.configDir, owned: true, opened: true, runtime: Runtime{
 		Config: cfg, Store: h.store, Driver: h.driver, Hooks: hooks.NewManager(h.sessions.configDir), Snapshot: h.store.SetSnapshot,
 	}}
 	sessions := NewSessionsWithBackend(backend, MCPVocabulary())
-	if _, err := sessions.List(h.caller.ID); err != nil {
+	if _, err := sessions.List(h.caller.ID, false); err != nil {
 		t.Fatal(err)
 	}
 	storeReviewKey(t, h, "alt+g")
@@ -67,17 +63,13 @@ func TestOwnedBackendCanOpenAfterItsStoreIsRepaired(t *testing.T) {
 		t.Skip("tmux not installed")
 	}
 	dir := filepath.Join(t.TempDir(), "agent-manager")
-	if err := os.WriteFile(dir, nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(dir, nil, 0o644))
 	backend := OpenBackend(dir)
 	defer backend.Close()
 	if _, err := backend.Lifecycle(); err == nil {
 		t.Fatal("a config directory that is a file was accepted")
 	}
-	if err := os.Remove(dir); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.Remove(dir))
 	if _, err := backend.Lifecycle(); err != nil {
 		t.Fatalf("backend retained the repaired open error: %v", err)
 	}
@@ -85,23 +77,17 @@ func TestOwnedBackendCanOpenAfterItsStoreIsRepaired(t *testing.T) {
 
 func TestBorrowedBackendReadsCoordinationFromItsStore(t *testing.T) {
 	h := newSessionHarness(t)
-	cfg, err := config.Default()
-	if err != nil {
-		t.Fatal(err)
-	}
+	cfg, err := clis.Default()
+	testenv.Must(t, err)
 	backend, err := BorrowBackend(Runtime{
 		Config: cfg, Store: h.store, Driver: h.driver,
 		Hooks: hooks.NewManager(h.sessions.configDir), Snapshot: h.store.SetSnapshot,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if proactive, err := backend.ProactiveCoordination(); err != nil || proactive {
 		t.Fatalf("default coordination = %v, %v; want on request", proactive, err)
 	}
-	if err := h.store.SetProactiveCoordination(true); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, h.store.SetProactiveCoordination(true))
 	if proactive, err := backend.ProactiveCoordination(); err != nil || !proactive {
 		t.Fatalf("stored coordination = %v, %v; want proactive", proactive, err)
 	}
@@ -110,15 +96,11 @@ func TestBorrowedBackendReadsCoordinationFromItsStore(t *testing.T) {
 func TestBackendReadsConnectionsFromItsStore(t *testing.T) {
 	h := newSessionHarness(t)
 	backend, err := BorrowBackend(harnessRuntime(t, h))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if connections, err := backend.Connections(); err != nil || len(connections) != 0 {
 		t.Fatalf("connections = %v, %v; want none", connections, err)
 	}
-	if err := h.store.AddConnection(store.Connection{Name: "build-box", Destination: "me@build"}); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, h.store.AddConnection(store.Connection{Name: "build-box", Destination: "me@build"}))
 	connections, err := backend.Connections()
 	if err != nil || len(connections) != 1 || connections[0].Name != "build-box" {
 		t.Fatalf("connections = %v, %v; want build-box", connections, err)
@@ -128,9 +110,7 @@ func TestBackendReadsConnectionsFromItsStore(t *testing.T) {
 func TestBorrowBackendKeepsItsStoreOpenAndFailsClosed(t *testing.T) {
 	h := newSessionHarness(t)
 	backend, err := BorrowBackend(harnessRuntime(t, h))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	cli := NewSessionsWithBackend(backend, CLIVocabulary())
 	mcp := NewSessionsWithBackend(backend, MCPVocabulary())
 
@@ -147,19 +127,17 @@ func TestBorrowBackendKeepsItsStoreOpenAndFailsClosed(t *testing.T) {
 			}
 		})
 	}
-	if _, err := cli.List(h.caller.ID); err != nil {
+	if _, err := cli.List(h.caller.ID, false); err != nil {
 		t.Fatalf("first command: %v", err)
 	}
-	if _, err := mcp.List(h.caller.ID); err != nil {
+	if _, err := mcp.List(h.caller.ID, false); err != nil {
 		t.Fatalf("second command reused a closed store: %v", err)
 	}
-	if err := backend.Close(); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, backend.Close())
 	if _, err := h.store.ListSessions(true); err != nil {
 		t.Fatalf("closing a borrowed backend closed its store: %v", err)
 	}
-	if _, err := cli.List(h.caller.ID); err == nil || !strings.Contains(err.Error(), "backend is closed") {
+	if _, err := cli.List(h.caller.ID, false); err == nil || !strings.Contains(err.Error(), "backend is closed") {
 		t.Fatalf("command after close = %v", err)
 	}
 }

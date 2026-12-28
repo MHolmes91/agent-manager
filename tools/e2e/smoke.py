@@ -55,7 +55,22 @@ class Sandbox:
             self.env.pop(key, None)
         closed = 'http://127.0.0.1:1'
         self.env.update(HTTP_PROXY=closed, HTTPS_PROXY=closed, http_proxy=closed, https_proxy=closed)
+        self.state_color_preference()
         self.log = self.artifacts / 'commands.jsonl'
+
+    def state_color_preference(self):
+        """A desktop that prefers dark, so the setup has no question for the terminal.
+
+        On Linux the setup asks the desktop first and the terminal second. Its
+        question to the terminal switches the tty to non-blocking reads, and a
+        key pressed meanwhile can end the manager's input for good.
+        """
+        fixtures = self.home / 'fixture-bin'
+        fixtures.mkdir()
+        gsettings = fixtures / 'gsettings'
+        gsettings.write_text('#!/bin/sh\necho prefer-dark\n')
+        gsettings.chmod(0o700)
+        self.env['PATH'] = f"{fixtures}:{self.env['PATH']}"
 
     def seed_feed_cache(self):
         """A fresh, empty message feed, so no scenario races a GitHub fetch.
@@ -116,6 +131,8 @@ class Sandbox:
                   f'2>{shlex.quote(str(self.artifacts / "manager-stderr.txt"))}; '
                   f'am_status=$?; printf "%s\\n" "$am_status" >{exit_file}; exit "$am_status"')
         self.tmux('set-option', '-w', '-t', session, 'remain-on-exit', 'on')
+        # tmux 3.2a, which RHEL 9 ships, ignores -x and -y on a detached session.
+        self.tmux('resize-window', '-t', session, '-x', '110', '-y', '30')
 
     def wait_manager_exit(self, target, name='manager-exit'):
         # Linux tmux can mark the pane dead and never record its status, so the
@@ -162,8 +179,20 @@ class Sandbox:
                 errors.append(f'socket directory: {error}')
         return errors
 
+    def process_snapshot(self, name):
+        panes = self.tmux('list-panes', '-a', '-F',
+                          '#{pid} #{session_name} #{pane_id} #{pane_pid} #{pane_current_command} '
+                          '#{pane_dead} #{pane_dead_status}', socket='agentmgr', check=False)
+        (self.artifacts / (name + '-panes.txt')).write_text(panes.stdout + panes.stderr)
+        processes = self.run(['ps', '-eo', 'pid,ppid,pgid,sess,stat,comm'], check=False)
+        (self.artifacts / (name + '-processes.txt')).write_text(processes.stdout + processes.stderr)
+
     def failure_frames(self):
         errors = []
+        try:
+            self.process_snapshot('failure')
+        except Exception as error:
+            errors.append(f'process snapshot: {error}')
         for socket, target in [('e2e-outer', 'smoke:0.0'), ('agentmgr', '%0')]:
             try:
                 capture = self.tmux('capture-pane', '-p', '-t', target, socket=socket, check=False)
@@ -171,6 +200,16 @@ class Sandbox:
             except Exception as error:
                 errors.append(f'{socket}: {error}')
         return errors
+
+
+def open_list(sandbox, cwd, binary):
+    """Start the manager and reach the list, past the setup a release build opens on its first run."""
+    sandbox.start_manager('smoke', cwd, binary)
+    if 'quick setup' in sandbox.frame('startup', 'A G E N T'):
+        sandbox.key('Escape')
+        sandbox.frame('setup-leave', 'Leave the setup?')
+        sandbox.key('y')
+        sandbox.frame('setup-left', 'A G E N T', 'quick setup')
 
 
 def smoke(sandbox, binary):
@@ -184,8 +223,7 @@ def smoke(sandbox, binary):
                  '-c', 'user.email=e2e@example.invalid', '-c', 'commit.gpgsign=false',
                  'commit', '-m', 'fixture baseline'])
     changed.write_text('after_review_e2e\n')
-    sandbox.start_manager('smoke', repo, binary)
-    sandbox.frame('startup', 'A G E N T')
+    open_list(sandbox, repo, binary)
     sandbox.key('Escape')
     sandbox.key('?')
     sandbox.frame('help-open', '? Keys')
@@ -215,7 +253,7 @@ def smoke(sandbox, binary):
     sandbox.frame('group-form-name', 'e2e-group')
     sandbox.key('Enter')
     sandbox.frame('group-created', 'e2e-group', 'New Group')
-    sandbox.key('T')
+    sandbox.key('t')
     sandbox.frame('terminal-row', 'terminal-')
     panes = sandbox.wait('terminal-panes',
                         lambda: sandbox.tmux('list-panes', '-a', '-F',

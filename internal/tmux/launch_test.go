@@ -32,13 +32,11 @@ func TestCreateDeliversLongCommand(t *testing.T) {
 	}
 	t.Cleanup(func() { driver.Kill(id) })
 
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
+	if testenv.WaitFor(3*time.Second, func() bool {
 		data, err := os.ReadFile(marker)
-		if err == nil && string(data) == payload {
-			return
-		}
-		time.Sleep(50 * time.Millisecond)
+		return err == nil && string(data) == payload
+	}) {
+		return
 	}
 	pane, _ := driver.CapturePane(id)
 	got, _ := os.ReadFile(marker)
@@ -118,14 +116,15 @@ var deviceAttributesReply = regexp.MustCompile(`\x1b\[\?[0-9;]*c$`)
 // waitForReply waits for the pane to have written path up to a match of end.
 func waitForReply(t *testing.T, driver *Driver, id, path string, end *regexp.Regexp) string {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if data, err := os.ReadFile(path); err == nil && end.Match(data) {
-			return string(data)
-		}
-		time.Sleep(50 * time.Millisecond)
+	var data []byte
+	if testenv.WaitFor(3*time.Second, func() bool {
+		var err error
+		data, err = os.ReadFile(path)
+		return err == nil && end.Match(data)
+	}) {
+		return string(data)
 	}
-	data, _ := os.ReadFile(path)
+	data, _ = os.ReadFile(path)
 	pane, _ := driver.CapturePane(id)
 	t.Fatalf("pane wrote %q to %s, want it to end in a match of %s; pane:\n%s", data, path, end, pane)
 	return ""
@@ -181,9 +180,7 @@ func TestCreateExportsSessionEnvIntoTheShell(t *testing.T) {
 	fixture := t.TempDir()
 	marker := fixture + "/env"
 	shell := fixture + "/shell"
-	if err := os.WriteFile(shell, []byte("#!/bin/sh\nPS1='am-shell-ready> ' exec /bin/sh -i\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(shell, []byte("#!/bin/sh\nPS1='am-shell-ready> ' exec /bin/sh -i\n"), 0o700))
 	t.Setenv("SHELL", shell)
 	env := map[string]string{
 		"AGENT_MANAGER_SESSION_ID":  "abc123",
@@ -211,6 +208,31 @@ func TestCreateExportsSessionEnvIntoTheShell(t *testing.T) {
 	}
 }
 
+// Inside a session the user's own value is the one its launch carried, even
+// where the launch added to it. A profile's value belongs to the session.
+func TestUserEnvInsideASessionIsWhatItsLaunchCarried(t *testing.T) {
+	t.Setenv("AM_THEIRS", "theirs")
+	t.Setenv("AM_PROFILES", "also theirs")
+	env := map[string]string{"AM_PROFILES": "the profile's"}
+	for _, name := range []string{"AM_THEIRS", "AM_PROFILES", "AM_NOBODYS"} {
+		CarryUserEnv(env, name)
+	}
+	if env["AM_THEIRS"] != "theirs" || env["AM_PROFILES"] != "the profile's" || len(env) != 3 {
+		t.Fatalf("the launch exports %v, want the user's value where the profile has none", env)
+	}
+	env["AM_THEIRS"] += " and more"
+	for name, value := range env {
+		t.Setenv(name, value)
+	}
+	t.Setenv(envKeysVar, strings.Join(sortedKeys(env), " "))
+	t.Setenv("AM_UNTOUCHED", "from the server")
+	for name, want := range map[string]string{"AM_THEIRS": "theirs", "AM_PROFILES": "", "AM_UNTOUCHED": "from the server"} {
+		if got := UserEnv(name); got != want {
+			t.Errorf("UserEnv(%s) = %q, want %q", name, got, want)
+		}
+	}
+}
+
 // The pane is where the user is looking when the agent exits, so the way
 // back to a wired agent is named there.
 func TestCreateNamesTheWayBackWhenTheAgentExits(t *testing.T) {
@@ -229,19 +251,13 @@ func TestCreateExecutesLaunchScriptAsPaneRoot(t *testing.T) {
 	dir := t.TempDir()
 	calls := filepath.Join(dir, "calls")
 	stub := filepath.Join(dir, "tmux")
-	if err := os.WriteFile(stub, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" >> "+ShellQuote(calls)+"\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(stub, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" >> "+ShellQuote(calls)+"\n"), 0o700))
 	driver := &Driver{bin: stub, socket: testSocket}
 	id := "launch-root"
 	t.Cleanup(func() { _ = os.Remove(launchScriptPath(id)) })
-	if err := driver.Create(id, dir, "cat", nil, 80, 24); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, driver.Create(id, dir, "cat", nil, 80, 24))
 	args, err := os.ReadFile(calls)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	for _, arg := range strings.Split(string(args), "\n") {
 		if strings.Contains(arg, launchScriptPath(id)) {
 			if !strings.HasPrefix(arg, "exec sh ") {

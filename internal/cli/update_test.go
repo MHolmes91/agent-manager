@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/YoanWai/agent-manager/internal/update"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // swapUpdateSeams steers the update path: exec, detection and the refresh
@@ -51,17 +53,23 @@ func TestUpdateReportsAdviceOnlyManagers(t *testing.T) {
 	}
 }
 
-func TestUpdateScoopRequiresClosedManager(t *testing.T) {
-	swapUpdateSeams(t, `C:\Users\Jane\scoop\apps\agent-manager\current\agent-manager.exe`,
-		update.Manager{}, update.Result{}, nil)
-	updateDetect = update.DetectManager
-	updateRefresh = func(context.Context, string, string) (update.Result, error) {
-		t.Fatal("Scoop update must not download or replace its managed binary")
-		return update.Result{}, nil
-	}
-	err := runUpdate("0.43.0")(&bytes.Buffer{}, nil, t.TempDir())
-	if err == nil || !strings.Contains(err.Error(), "Close agent-manager, then run scoop update, then scoop update agent-manager") {
-		t.Fatalf("Scoop update returned %v", err)
+func TestUpdateRequiresClosedManager(t *testing.T) {
+	for _, tc := range []struct{ name, path, want string }{
+		{"Scoop", `C:\Users\Jane\scoop\apps\agent-manager\current\agent-manager.exe`, "Close agent-manager, then run scoop update, then scoop update agent-manager"},
+		{"winget", `C:\Users\Jane\AppData\Local\Microsoft\WinGet\Links\agent-manager.exe`, "close agent-manager, then run winget upgrade --id YoanWai.AgentManager -e"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			swapUpdateSeams(t, tc.path, update.Manager{}, update.Result{}, nil)
+			updateDetect = update.DetectManager
+			updateRefresh = func(context.Context, string, string) (update.Result, error) {
+				t.Fatalf("%s update must not download or replace its managed binary", tc.name)
+				return update.Result{}, nil
+			}
+			err := runUpdate("0.43.0")(&bytes.Buffer{}, nil, t.TempDir())
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("%s update returned %v", tc.name, err)
+			}
+		})
 	}
 }
 
@@ -103,9 +111,7 @@ func TestUpdateDelegatedTellsCurrentFromStuck(t *testing.T) {
 				}
 				return
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, err)
 			if !strings.Contains(out.String(), tc.wantOut) {
 				t.Fatalf("out = %q, want %q", out.String(), tc.wantOut)
 			}
@@ -267,5 +273,28 @@ func TestUpdateReportsProgressWriteFailures(t *testing.T) {
 	}
 	if applied {
 		t.Fatal("apply ran despite the failed progress write")
+	}
+}
+
+func TestUpdateNightlyRefusesPackageManagers(t *testing.T) {
+	for _, name := range []string{"Homebrew", "Scoop", "winget", "pacman", "mise", "Nix"} {
+		t.Run(name, func(t *testing.T) {
+			swapUpdateSeams(t, "agent-manager", update.Manager{Name: name}, update.Result{}, nil)
+			updateRefresh = func(context.Context, string, string) (update.Result, error) {
+				t.Fatal("managed nightly fetched releases")
+				return update.Result{}, nil
+			}
+			err := runUpdate("v0.49.0")(&bytes.Buffer{}, []string{"--channel", "nightly"}, t.TempDir())
+			if err == nil || !strings.Contains(err.Error(), "separate direct binary") || !strings.Contains(err.Error(), "docs/install.md") {
+				t.Fatalf("%s: %v", name, err)
+			}
+		})
+	}
+}
+
+func TestUpdateRejectsUnknownChannel(t *testing.T) {
+	err := runUpdate("v0.49.0")(&bytes.Buffer{}, []string{"--channel", "preview"}, t.TempDir())
+	if err == nil || !strings.Contains(err.Error(), "channel must be nightly or stable") {
+		t.Fatalf("invalid channel: %v", err)
 	}
 }

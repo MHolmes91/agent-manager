@@ -36,8 +36,8 @@ func (s *Sessions) Kill(sessionID, targetID string) (Session, error) {
 	// Some CLIs keep the conversation they are on only while they run,
 	// and no manager screen may be open to have followed it.
 	var followErr error
-	if tool, known := runtime.cfg.Tools[target.Tool]; known && runtime.driver.Exists(target.ID) {
-		target, followErr = FollowConversation(runtime.store, lifecycle.runtime.Hooks, &conversation.Reader{}, target, tool.SessionReport)
+	if tool, known := runtime.cfg.CLIs[target.Tool]; known && runtime.driver.Exists(target.ID) {
+		target, followErr = FollowConversation(runtime.store, lifecycle.runtime.Hooks, &conversation.Reader{}, target, tool)
 	}
 	killed, err := lifecycle.Kill(target)
 	if err != nil {
@@ -107,6 +107,12 @@ func (s *Sessions) Delete(sessionID, targetID string) (Deletion, error) {
 // group and history, and resuming the conversation it held where the tool
 // can.
 func (s *Sessions) Revive(sessionID, targetID string) (Session, error) {
+	return s.ReviveConversation(sessionID, targetID, "")
+}
+
+// ReviveConversation revives the target on conversation resume instead of
+// the one its row holds, and keeps that conversation for later revives.
+func (s *Sessions) ReviveConversation(sessionID, targetID, resume string) (Session, error) {
 	runtime, err := s.open()
 	if err != nil {
 		return Session{}, err
@@ -123,7 +129,7 @@ func (s *Sessions) Revive(sessionID, targetID string) (Session, error) {
 	if err != nil {
 		return Session{}, err
 	}
-	revived, err := lifecycle.Revive(target, PaneSize{})
+	revived, err := lifecycle.ReviveConversation(target, PaneSize{}, resume)
 	if err != nil {
 		return Session{}, err
 	}
@@ -132,9 +138,10 @@ func (s *Sessions) Revive(sessionID, targetID string) (Session, error) {
 	return result, nil
 }
 
-// Archive parks a session out of the active list, or restores it. A live
-// pane keeps running; archiving only changes where the row is filed, and
-// the last screen is captured first so an archived row still shows one.
+// Archive takes the archive key's steps on a session and the terminals
+// nested under it: it saves each one's last screen, stops them, and files
+// them out of the active list. Restoring takes the restore key's steps and
+// starts a stopped session again on the conversation it held.
 func (s *Sessions) Archive(sessionID, targetID string, archived bool) (Session, error) {
 	request := ArchiveRequest{CallerID: sessionID, TargetID: targetID, Archived: archived, Words: s.words}
 	if s.archiveOwner != nil {
@@ -221,7 +228,7 @@ func (r *runtime) agentCaller(sessionID string) (store.Session, error) {
 	if err != nil {
 		return store.Session{}, err
 	}
-	if r.cfg.Tools[caller.Tool].Shell {
+	if r.cfg.IsTool(caller.Tool) {
 		return store.Session{}, errors.New("this session is a terminal, which has no turns to end")
 	}
 	return caller, nil

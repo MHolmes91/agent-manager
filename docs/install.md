@@ -38,7 +38,7 @@ curl -fsSL -o install.sh https://github.com/wainmann/agent-manager/releases/late
 With `gh` logged in, verify it:
 
 ```bash
-gh attestation verify install.sh --repo wainmann/agent-manager
+gh attestation verify install.sh --repo wainmann/agent-manager --signer-workflow wainmann/agent-manager/.github/workflows/release.yml
 ```
 
 Run it only when the download succeeded, and the verify too if you ran it. Read `install.sh` first:
@@ -79,7 +79,7 @@ Reads the GitHub release directly, so it needs no registry entry. Install tmux a
 go install github.com/YoanWai/agent-manager@latest
 ```
 
-Requires Go 1.27.4+, tmux 3.1+, and git; installs to `$(go env GOPATH)/bin`.
+Requires Go 1.27.5+, tmux 3.1+, and git; installs to `$(go env GOPATH)/bin`.
 
 ## Prebuilt binaries
 
@@ -98,15 +98,13 @@ scoop install yoanwai/agent-manager
 
 Installs the version published in [YoanWai/scoop-bucket](https://github.com/YoanWai/scoop-bucket), and Scoop installs psmux from the main bucket. The bucket is updated on its own, so it can lag the latest release. The zip and install script below install the current release. Install git and PowerShell 7 with `scoop install git pwsh` if they are missing.
 
-<!--
-winget is not listed yet. Each release opens a manifest PR to
-microsoft/winget-pkgs (the winget block in .goreleaser.yaml), and
-microsoft/winget-pkgs has no YoanWai.AgentManager until one merges.
-Open on 2026-11-03: microsoft/winget-pkgs#453457 (new package, 0.43.1)
-and microsoft/winget-pkgs#469116 (0.47.1).
-When the package is published, add it here and to the README install block:
+### winget
+
+```powershell
 winget install --id YoanWai.AgentManager -e
--->
+```
+
+Installs the version published in [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs/tree/master/manifests/y/YoanWai/AgentManager), and winget installs psmux with it. Each release opens a manifest pull request there, so winget can lag the latest release until that pull request is reviewed and merged. The zip and install script below install the current release. Install git and PowerShell 7 with `winget install --id Git.Git -e` and `winget install --id Microsoft.PowerShell -e` if they are missing.
 
 ### Download and verify the zip
 
@@ -141,7 +139,7 @@ Optionally verify provenance before extracting. This needs a logged-in GitHub CL
 ```powershell
 Get-Command gh -ErrorAction Stop | Out-Null
 if ($?) {
-    gh attestation verify $archive --repo wainmann/agent-manager
+    gh attestation verify $archive --repo wainmann/agent-manager --signer-workflow wainmann/agent-manager/.github/workflows/release.yml
     if ($LASTEXITCODE -ne 0) { throw 'Attestation verification failed' }
 }
 ```
@@ -184,7 +182,7 @@ irm https://github.com/wainmann/agent-manager/releases/latest/download/install.p
 if ($?) {
     Get-Command gh -ErrorAction Stop | Out-Null
     if ($?) {
-        gh attestation verify .\install.ps1 --repo wainmann/agent-manager
+        gh attestation verify .\install.ps1 --repo wainmann/agent-manager --signer-workflow wainmann/agent-manager/.github/workflows/release.yml
         if ($LASTEXITCODE -ne 0) { throw 'attestation verification failed' }
         if ($LASTEXITCODE -eq 0) {
             Get-Content .\install.ps1
@@ -213,20 +211,49 @@ irm https://github.com/wainmann/agent-manager/releases/latest/download/install.p
 
 Differences from macOS and Linux:
 
-- Each session runs on its own psmux server. The manager does not use psmux's control mode, so previews poll the pane rather than streaming it, and a focused session is captured again as each typed key lands. psmux does not report whether a program hides its cursor, so the focused view draws the caret wherever the pane's cursor sits.
+- Each session runs on its own psmux server. A focused session streams over a psmux control client, as on tmux. On psmux 3.4.0 each typed key still starts one `psmux` process, since 3.4.0 does not answer keys sent over the control client; on a psmux build that does, keys ride the client. Mouse reports and extended keys start one `psmux` process each. psmux 3.4.0 does not report whether a program hides its cursor, so the focused view draws the caret wherever the pane's cursor sits.
 - Inside an attached session, the review and editor keys detach through a short PowerShell `run-shell`, so they take a moment longer than on tmux.
-- Command Code (`cmd`) shares its name with `cmd.exe`, so it is not supported natively: it is left out of the tool pickers, and a session asking for it is refused.
+- Command Code (`cmd`) shares its name with `cmd.exe`, so it is not supported natively: it is left out of the CLI pickers, and a session asking for it is refused.
 - An agent CLI installed only as a `.cmd` or `.bat` file is refused, since cmd.exe would run a prompt holding `"` as commands. CLIs installed with npm work, because npm adds a `.ps1` beside each `.cmd`.
 - A CLI the setup dialog installs with npm lands in `%APPDATA%\npm`. When that directory was not on `Path` before the manager started, the manager keeps its old `Path`, so start it again before spawning that CLI.
 
 agent-manager also still runs inside [WSL2](https://learn.microsoft.com/windows/wsl/install), on tmux: in a WSL shell, install with the install script, with Homebrew, or grab the Linux binary from Releases. The agent CLIs then belong in the distro too. WSL appends the Windows `PATH` to the distro's, so a CLI installed on the Windows side is visible in a WSL shell, and running it there starts a Windows process or fails without a Linux runtime. A spawn finding only that copy stops on the setup dialog, which names where the Windows copy is and the command that installs the CLI in the distro. The install script skips Linux clipboard and notification packages under WSL. Paste and toasts there go through the Windows host.
+
+## Experimental nightly archives
+
+Published `nightly-*` prereleases on the [releases page](https://github.com/wainmann/agent-manager/releases)
+use the release note `Prerelease build of main at <sha>. Not a stable release.`
+Only the five newest published nightlies from `github-actions[bot]` are retained.
+Download the archive for the operating system and architecture, plus `checksums.txt`.
+Compare the archive's SHA-256 with its entry in `checksums.txt` using `sha256sum`
+on Linux, `shasum -a 256` on macOS, or `Get-FileHash -Algorithm SHA256` in PowerShell.
+Verify provenance with `gh attestation verify <archive> --repo wainmann/agent-manager --signer-workflow wainmann/agent-manager/.github/workflows/nightly.yml --source-ref refs/heads/main`.
+For a direct install, opt in with `agent-manager update --channel nightly`.
+The installed binary's version selects the update channel. A `nightly-<8 hex>`
+build checks for newer published nightlies, and both `agent-manager update` and
+the TUI update action install them in place. A nightly counts as newer only when
+the release list still holds the running nightly and the candidate was published
+after it. When the running nightly has expired or been withdrawn, the release
+list can no longer prove a newer build, so neither path updates on its own. The
+messages panel says so and links here, and `agent-manager update` exits with the
+recovery command. `agent-manager update --channel nightly` then installs the latest
+published nightly, which can be older. Release highlights and
+version-bounded feed messages stay stable-only. Return to the newest stable
+release with `agent-manager update --channel stable`.
+
+For a package-manager install (Homebrew, Scoop, winget, AUR, mise or Nix), extract a
+nightly archive into a separate directory and run that binary by its explicit
+path. `--channel nightly` refuses to replace a package manager's binary.
+Package managers and install scripts track stable releases. Remove the separate
+binary to return to the installed stable binary, or use
+`agent-manager update --channel stable` on the separate binary.
 
 ## Checking a download
 
 The release workflow attests every digest in `checksums.txt`. That covers the archives, `install.ps1` and `install.sh`. `gh` must be logged in, and it has to be a build that provides `gh attestation`. The current upstream release does. An anonymous call stops at `gh auth login`, and the attestation API is rate-limited like the rest of GitHub's API.
 
 ```bash
-gh attestation verify <archive> --repo wainmann/agent-manager
+gh attestation verify <archive> --repo wainmann/agent-manager --signer-workflow wainmann/agent-manager/.github/workflows/release.yml
 ```
 
 `<archive>` is the file you downloaded, such as `agent-manager_0.47.1_linux_amd64.tar.gz`. The same command checks `install.ps1` or `install.sh`. Releases before v0.47.1 verify with `--owner YoanWai --signer-repo YoanWai/agent-manager` in place of `--repo wainmann/agent-manager`.
@@ -235,9 +262,11 @@ The install scripts run this check only when `AGENT_MANAGER_VERIFY_ATTESTATION=1
 
 ## Updating
 
-The manager checks GitHub Releases every ten minutes and shows a `↑ vX.Y.Z available` badge once your install can receive that version. A package-manager install waits for its own channel: the Homebrew formula until homebrew-core has the release, mise until `mise latest` returns it (mise holds new releases back for a day by default), and the Homebrew cask, Scoop and the AUR until their packages land. A Nix install shows no badge, because the manager cannot see which version your Nix configuration offers. The badge sits in the header. With the header hidden, the same badge sits in the top edge of the frame. Press `u` on the update message (or `enter` on the version row in Settings) and what happens next follows the install. A Homebrew, mise, or AUR install hands the terminal to that package manager's own upgrade command, so its progress and any password prompt behave as they would in a shell. An install-script, `go install`, or manual download is updated in place, by downloading the release and swapping the binary. After a successful update the manager restarts into the new build with every session still running.
+The manager checks GitHub Releases every ten minutes and shows a `↑ vX.Y.Z available` badge once your install can receive that version. A package-manager install waits for its own channel: the Homebrew formula until homebrew-core has the release, mise until `mise latest` returns it (mise holds new releases back for a day by default), and the Homebrew cask, Scoop, winget and the AUR until their packages land. A Nix install shows no badge, because the manager cannot see which version your Nix configuration offers. The badge sits in the header. With the header hidden, the same badge sits in the top edge of the frame. Press `u` on the update message (or `enter` on the version row in Settings > About / help) and what happens next follows the install. A Homebrew, mise, or AUR install hands the terminal to that package manager's own upgrade command, so its progress and any password prompt behave as they would in a shell. An install-script, `go install`, or manual download is updated in place, by downloading the release and swapping the binary. After a successful update the manager restarts into the new build with every session still running.
 
 Scoop refuses to update a running app. For a Scoop install, the manager shows instructions instead of replacing the binary or running an update that Scoop would skip. Close agent-manager, run `scoop update`, then `scoop update agent-manager`, then start it again. For a global install, add `--global` to the second command in an elevated PowerShell. Agent sessions keep running while the manager is closed.
+
+winget cannot replace a running binary either, and live sessions keep one running as their MCP server. For a winget install, the manager shows instructions too. Kill the live sessions with `X`, close agent-manager, then run `Stop-Process -Name agent-manager` in PowerShell to end any copy that a filtered or archived session still runs. Run `winget upgrade --id YoanWai.AgentManager -e`, start agent-manager again and revive the sessions you need with `v`. For a machine-wide install, run the command in an elevated PowerShell. Releases up to 0.51.0 replaced the binary in place, and winget refuses to upgrade a package that was modified that way. Add `--force` to the command once to get past it.
 
 Two cases update by hand. A pacman-owned install needs an AUR helper (`yay` or `paru`) on PATH, and without one the manager runs nothing and prints the command to use instead: `yay -S agent-manager-bin`. A Nix install lives in the read-only store, so the manager runs nothing and points you at Nix instead, such as `nix profile upgrade agent-manager` or your flake or NixOS config.
 
@@ -248,6 +277,7 @@ brew upgrade agent-manager                                                      
 brew upgrade --cask yoanwai/tap/agent-manager                                             # Homebrew cask
 scoop update                                                                              # Scoop, after closing agent-manager
 scoop update agent-manager                                                                # Scoop, second step
+winget upgrade --id YoanWai.AgentManager -e                                               # winget, after killing live sessions and closing agent-manager
 curl -fsSL https://github.com/wainmann/agent-manager/releases/latest/download/install.sh | sh   # install script
 mise upgrade --bump github:wainmann/agent-manager                                         # mise
 mise upgrade --bump ubi:wainmann/agent-manager                                            # mise, earlier installs
@@ -255,7 +285,7 @@ mise upgrade --bump ubi:YoanWai/agent-manager                                   
 go install github.com/YoanWai/agent-manager@latest                                        # Go
 ```
 
-Later, `agent-manager update` brings the binary to the newest release without re-running any of these: it hands the update to the package manager that installed it, or downloads and swaps the binary itself.
+Later, `agent-manager update` brings the binary to the newest release without re-running any of these: it hands the update to the package manager that installed it, prints the commands to run for a Scoop or winget install, or downloads and swaps the binary itself.
 
 ## Uninstalling
 
@@ -295,7 +325,7 @@ $entries = @($userPath -split ';' | Where-Object { $_ -and $_.TrimEnd('\') -ne $
 
 ### Settings and state
 
-Removing the binary keeps your settings, sessions and caches. They live in one directory. It is `AGENT_MANAGER_CONFIG_DIR` when that is set, otherwise `agent-manager` under `XDG_CONFIG_HOME` when that is set, otherwise `agent-manager` under your OS user config directory. It holds `state.db`, the release and message caches, and the generated hook and MCP files the launches load. On macOS it also holds the notification helper app. Delete it to remove everything:
+Removing the binary keeps your settings, sessions and caches. They live in one directory. It is `AGENT_MANAGER_CONFIG_DIR` when that is set, otherwise `agent-manager` under `XDG_CONFIG_HOME` when that is set (it must be an absolute path, and a relative value is an error), otherwise `agent-manager` under your OS user config directory. It holds `state.db`, the release and message caches, and the generated hook and MCP files the launches load. On macOS it also holds the notification helper app. Delete it to remove everything:
 
 ```bash
 rm -rf ~/Library/Application\ Support/agent-manager        # macOS

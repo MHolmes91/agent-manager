@@ -50,7 +50,9 @@ type Rect struct {
 }
 
 type RenderContext struct {
-	GlyphMode       presentation.GlyphMode
+	GlyphMode presentation.GlyphMode
+	// AgentIcons is each tool's icon, nil when rows paint none.
+	AgentIcons      map[string]string
 	Width           int
 	Height          int
 	TerminalWidth   int
@@ -71,12 +73,15 @@ type RenderContext struct {
 // Frame is the immutable geometry and content prepared for one display.
 // The following input receives this exact value.
 type Frame struct {
-	Lines     []Line
-	Window    Range
-	Width     int
-	Handles   map[string]int
-	Menu      []string
-	MenuRect  Rect
+	Lines    []Line
+	Window   Range
+	Width    int
+	Handles  map[string]int
+	Menu     []string
+	MenuRect Rect
+	// MenuFirst is the first menu item shown when the menu is taller than
+	// the terminal and scrolls.
+	MenuFirst int
 	FootStart int
 	FootLines int
 	visible   map[string]bool
@@ -123,39 +128,47 @@ type palette struct {
 func newPalette(theme Theme) palette {
 	return palette{
 		theme:       theme,
-		section:     lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color(theme.Accent)),
-		muted:       lipgloss.NewStyle().Foreground(lipgloss.Color(theme.Dim)),
-		subtle:      lipgloss.NewStyle().Foreground(lipgloss.Color(theme.Subtle)),
-		value:       lipgloss.NewStyle().Foreground(lipgloss.Color(theme.Text)),
-		key:         lipgloss.NewStyle().Foreground(lipgloss.Color(theme.Accent)).Bold(true),
-		searchMatch: lipgloss.NewStyle().Foreground(lipgloss.Color(theme.Bg)).Background(lipgloss.Color(theme.Accent)),
-		scopeBadge:  lipgloss.NewStyle().Foreground(lipgloss.Color(theme.Bg)).Background(lipgloss.Color(theme.Accent2)).Bold(true).Padding(0, 1),
-		focusBadge:  lipgloss.NewStyle().Foreground(lipgloss.Color(theme.Bg)).Background(lipgloss.Color(theme.Accent)).Bold(true),
-		inboxBadge:  lipgloss.NewStyle().Foreground(lipgloss.Color(theme.Accent)).Bold(true),
+		section:     lipgloss.NewStyle().Bold(true).Foreground(colorOf(theme.Accent)),
+		muted:       lipgloss.NewStyle().Foreground(colorOf(theme.Dim)),
+		subtle:      lipgloss.NewStyle().Foreground(colorOf(theme.Subtle)),
+		value:       lipgloss.NewStyle().Foreground(colorOf(theme.Text)),
+		key:         lipgloss.NewStyle().Foreground(colorOf(theme.Accent)).Bold(true),
+		searchMatch: lipgloss.NewStyle().Foreground(colorOf(theme.Bg)).Background(colorOf(theme.Accent)),
+		scopeBadge:  lipgloss.NewStyle().Foreground(colorOf(theme.Bg)).Background(colorOf(theme.Accent2)).Bold(true).Padding(0, 1),
+		focusBadge:  lipgloss.NewStyle().Foreground(colorOf(theme.Bg)).Background(colorOf(theme.Accent)).Bold(true),
+		inboxBadge:  lipgloss.NewStyle().Foreground(colorOf(theme.Accent)).Bold(true),
 	}
 }
 
 func (p palette) panel() string       { return mix(p.theme.Bg, p.theme.Surface, 0.55) }
 func (p palette) selected() string    { return p.theme.Surface }
 func (p palette) searchField() string { return mix(p.panel(), p.theme.Accent, 0.2) }
-func (p palette) lifted() string      { return mix(p.theme.Surface, p.theme.Accent, 0.3) }
+func (p palette) lifted() string      { return mix(p.theme.Surface, p.theme.Accent, 0.4) }
 func (p palette) drop() string        { return mix(p.theme.Surface, p.theme.Accent2, 0.3) }
 func (p palette) restingMark() string { return mix(p.theme.Bg, p.theme.Text, 0.3) }
 
-func (p palette) statusColor(state string) lipgloss.Color {
+func (p palette) statusColor(state string) lipgloss.TerminalColor {
+	return colorOf(p.statusHex(state))
+}
+
+func (p palette) statusHex(state string) string {
 	switch state {
 	case "working", "starting":
-		return lipgloss.Color(p.theme.Working)
+		return p.theme.Working
 	case "waiting":
-		return lipgloss.Color(p.theme.Waiting)
+		return p.theme.Waiting
 	case "finished":
-		return lipgloss.Color(p.theme.Finished)
+		return p.theme.Finished
 	case "errored", "dead":
-		return lipgloss.Color(p.theme.Errored)
+		return p.theme.Errored
 	default:
-		return lipgloss.Color(p.theme.Idle)
+		return p.theme.Idle
 	}
 }
+
+// colorOf is a token as a color the rail can paint without converting it
+// again: these styles are built while a frame renders, once per row.
+func colorOf(hex string) lipgloss.TerminalColor { return theme.StyleColor(hex) }
 
 func statusLabel(state string) string {
 	if state == "starting" {
@@ -184,7 +197,7 @@ func (p palette) keyCap(key, label string) string {
 }
 
 func (p palette) inbox(g presentation.GlyphSet, count int) string {
-	return p.inboxBadge.Render(g.InboxGlyph + strconv.Itoa(count))
+	return p.inboxBadge.Render(g.InboxGlyph + " " + strconv.Itoa(count))
 }
 
 func paint(text string, width int, bg string) string {
@@ -220,17 +233,21 @@ func splitLines(text string) []string {
 
 func oneLine(text string) string { return strings.Join(strings.Fields(text), " ") }
 
-func relSince(at time.Time) string {
-	d := time.Since(at)
+func relSinceAt(at, now time.Time) string {
+	value, unit := ageBucket(now.Sub(at))
+	return fmt.Sprintf("%d%c ago", value, unit)
+}
+
+func ageBucket(d time.Duration) (int, byte) {
 	switch {
 	case d < time.Minute:
-		return fmt.Sprintf("%ds ago", int(d.Seconds()/5)*5)
+		return int(d.Seconds()/5) * 5, 's'
 	case d < time.Hour:
-		return fmt.Sprintf("%dm ago", int(d.Minutes()))
+		return int(d.Minutes()), 'm'
 	case d < 24*time.Hour:
-		return fmt.Sprintf("%dh ago", int(d.Hours()))
+		return int(d.Hours()), 'h'
 	default:
-		return fmt.Sprintf("%dd ago", int(d.Hours()/24))
+		return int(d.Hours() / 24), 'd'
 	}
 }
 

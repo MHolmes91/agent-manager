@@ -8,18 +8,18 @@ import (
 	"github.com/YoanWai/agent-manager/internal/ui/presentation"
 	"github.com/YoanWai/agent-manager/internal/ui/theme"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestCompatibleRailMeasuresRemappedKeys(t *testing.T) {
 	key, err := keybind.Parse("backspace")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	for _, mode := range []presentation.GlyphMode{presentation.GlyphModeBasic, presentation.GlyphModeAdvanced} {
 		ctx := RenderContext{GlyphMode: mode, ListKeys: keybind.DefaultList().With(keybind.Settings, keybind.Keys(key)), Theme: theme.Palettes[0], TerminalWidth: 80}
 		r := renderer{ctx: ctx, palette: newPalette(ctx.Theme)}
 		r.model.menu = rowMenu{title: "root", items: []menuItem{{label: "Settings", action: OpenSettings}}}
-		rows := r.renderMenu()
+		rows := r.renderMenu(0, len(r.model.menu.items))
 		mark := presentation.KeyLabel(mode, "⌫")
 		if !strings.Contains(ansi.Strip(strings.Join(rows, "\n")), mark) {
 			t.Fatalf("menu missing %s", mark)
@@ -42,7 +42,7 @@ func TestCompatibleMenuCornersKeepLayout(t *testing.T) {
 		ctx.GlyphMode = mode
 		r := renderer{ctx: ctx, palette: newPalette(ctx.Theme)}
 		r.model.menu = rowMenu{title: "root", items: []menuItem{{label: "Settings", action: OpenSettings}}}
-		rows := r.renderMenu()
+		rows := r.renderMenu(0, len(r.model.menu.items))
 		top, bottom := "+", "+"
 		if mode == presentation.GlyphModeAdvanced {
 			top, bottom = "╭", "╰"

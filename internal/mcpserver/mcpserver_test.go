@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -102,11 +103,18 @@ type fakeSessionCommands struct {
 	releasedPaths []string
 	reservations  []sessioncmd.Reservation
 	revivedID     string
+	revivedResume string
 	killedID      string
+	focusedID     string
+	focusEntered  bool
 	deletedID     string
 	archivedID    string
 	archived      bool
+	listAll       bool
 	movedID       string
+	reorderTarget string
+	reorderDelta  int
+	reorderTo     int
 	endedAction   string
 	endCanceled   bool
 	groupPath     string
@@ -114,8 +122,12 @@ type fakeSessionCommands struct {
 	err           error
 }
 
-func (f *fakeSessionCommands) List(string) ([]sessioncmd.Session, error) {
-	return f.listed, f.err
+func (f *fakeSessionCommands) List(_ string, includeArchived bool) ([]sessioncmd.Session, error) {
+	f.listAll = includeArchived
+	listed := slices.DeleteFunc(slices.Clone(f.listed), func(sess sessioncmd.Session) bool {
+		return sess.Archived && !includeArchived
+	})
+	return listed, f.err
 }
 
 func (f *fakeSessionCommands) Create(_ string, opts sessioncmd.CreateSessionOptions) (sessioncmd.Session, error) {
@@ -156,6 +168,11 @@ func (f *fakeSessionCommands) MessageStatus(_ string, messageID int64) (sessionc
 	return sessioncmd.MessageState{MessageID: messageID, SessionID: "a1b2c3d4", State: "delivered"}, f.err
 }
 
+func (f *fakeSessionCommands) Focus(id string, enter bool) (sessioncmd.Session, error) {
+	f.focusedID, f.focusEntered = id, enter
+	return f.created, f.err
+}
+
 func (f *fakeSessionCommands) Read(_ string, id string) (sessioncmd.SessionScreen, error) {
 	f.readID = id
 	return f.screen, f.err
@@ -164,6 +181,11 @@ func (f *fakeSessionCommands) Read(_ string, id string) (sessioncmd.SessionScree
 func (f *fakeSessionCommands) Revive(_ string, id string) (sessioncmd.Session, error) {
 	f.revivedID = id
 	return f.created, f.err
+}
+
+func (f *fakeSessionCommands) ReviveConversation(sessionID, id, resume string) (sessioncmd.Session, error) {
+	f.revivedResume = resume
+	return f.Revive(sessionID, id)
 }
 
 func (f *fakeSessionCommands) Kill(_ string, id string) (sessioncmd.Session, error) {
@@ -191,6 +213,11 @@ func (f *fakeSessionCommands) Move(_ string, id, group string) (sessioncmd.Sessi
 	moved := f.created
 	moved.Group = group
 	return moved, f.err
+}
+
+func (f *fakeSessionCommands) Reorder(_ string, target string, delta, to int) (sessioncmd.Reordered, error) {
+	f.reorderTarget, f.reorderDelta, f.reorderTo = target, delta, to
+	return sessioncmd.Reordered{Kind: "session", Target: target, Position: 1, Siblings: 3}, f.err
 }
 
 func (f *fakeSessionCommands) EndAfterTurn(_ string, action string) (sessioncmd.AfterTurn, error) {
@@ -303,9 +330,7 @@ func connectServer(t *testing.T, server *mcp.Server) *mcp.ClientSession {
 	}
 	client := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "test"}, nil)
 	session, err := client.Connect(context.Background(), clientTransport, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	t.Cleanup(func() { session.Close() })
 	return session
 }
@@ -352,9 +377,7 @@ func gitRepo(t *testing.T) string {
 func TestListsAllTools(t *testing.T) {
 	session := connect(t, t.TempDir(), "abc123")
 	tools, err := session.ListTools(context.Background(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	names := map[string]bool{}
 	for _, tool := range tools.Tools {
 		names[tool.Name] = true
@@ -374,9 +397,7 @@ func TestListsAllTools(t *testing.T) {
 func TestTheMCPVocabularyNamesRealTools(t *testing.T) {
 	session := connect(t, t.TempDir(), "abc123")
 	tools, err := session.ListTools(context.Background(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	registered := map[string]bool{}
 	for _, tool := range tools.Tools {
 		registered[tool.Name] = true
@@ -442,9 +463,7 @@ func TestServerTeachesProactiveTerminalWorkflow(t *testing.T) {
 func TestTerminalDescriptionsTeachWhenAndHowToChainTools(t *testing.T) {
 	session := connect(t, t.TempDir(), "abc123")
 	listed, err := session.ListTools(context.Background(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	descriptions := map[string]string{}
 	for _, tool := range listed.Tools {
 		descriptions[tool.Name] = tool.Description
@@ -563,9 +582,7 @@ func TestCreateTerminalForwardsNest(t *testing.T) {
 func TestTerminalToolAnnotationsDescribeLocalRisk(t *testing.T) {
 	session := connect(t, t.TempDir(), "abc123")
 	listed, err := session.ListTools(context.Background(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	tools := map[string]*mcp.Tool{}
 	for _, tool := range listed.Tools {
 		tools[tool.Name] = tool
@@ -633,9 +650,7 @@ func TestReviewRepoWritesMailbox(t *testing.T) {
 		t.Fatalf("review_repo error: %q", text)
 	}
 	content, err := os.ReadFile(hooks.NewManager(configDir).ReviewRepoFile("abc123"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	resolvedRepo, _ := filepath.EvalSymlinks(repo)
 	resolvedGot, _ := filepath.EvalSymlinks(strings.TrimSpace(string(content)))
 	if resolvedGot != resolvedRepo {
@@ -703,9 +718,7 @@ func TestReviewModeWritesMailbox(t *testing.T) {
 			t.Fatalf("review mode %q error: %q", scope, text)
 		}
 		content, err := os.ReadFile(hooks.NewManager(configDir).ReviewScopeFile("abc123"))
-		if err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, err)
 		if got := strings.TrimSpace(string(content)); got != scope {
 			t.Fatalf("mailbox scope = %q, want %q", got, scope)
 		}
@@ -715,18 +728,12 @@ func TestReviewModeWritesMailbox(t *testing.T) {
 func TestReviewCommentToolWritesHandledState(t *testing.T) {
 	configDir := t.TempDir()
 	st, err := store.Open(filepath.Join(configDir, "state.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	const commentID = "0123456789abcdef"
-	if err := st.SetReviewState("abc123", "/repo", store.ReviewState{Comments: []store.ReviewComment{{
+	testenv.Must(t, st.SetReviewState("abc123", "/repo", store.ReviewState{Comments: []store.ReviewComment{{
 		ID: commentID, Round: 1, Point: 1, Text: "fix this",
-	}}}); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.Close(); err != nil {
-		t.Fatal(err)
-	}
+	}}}))
+	testenv.Must(t, st.Close())
 	session := connect(t, configDir, "abc123")
 
 	text, isError := callText(t, session, "review_comment", map[string]any{"comment_id": commentID})
@@ -734,16 +741,12 @@ func TestReviewCommentToolWritesHandledState(t *testing.T) {
 		t.Fatalf("mark handled = %q, error=%v", text, isError)
 	}
 	st, err = store.Open(filepath.Join(configDir, "state.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	state, err := st.ReviewState("abc123", "/repo")
 	if err != nil || len(state.Comments) != 1 || !state.Comments[0].Resolved {
 		t.Fatalf("handled comment = %+v, %v", state.Comments, err)
 	}
-	if err := st.Close(); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.Close())
 
 	text, isError = callText(t, session, "review_comment", map[string]any{"comment_id": commentID, "handled": false})
 	if isError || !strings.Contains(text, "reopened") {
@@ -756,9 +759,7 @@ func TestReviewCommentToolWritesHandledState(t *testing.T) {
 		}
 	}
 	st, err = store.Open(filepath.Join(configDir, "state.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	defer st.Close()
 	state, err = st.ReviewState("abc123", "/repo")
 	if err != nil || len(state.Comments) != 1 || state.Comments[0].Resolved {
@@ -769,16 +770,14 @@ func TestReviewCommentToolWritesHandledState(t *testing.T) {
 func TestListsFleetTools(t *testing.T) {
 	session := connect(t, t.TempDir(), "abc123")
 	tools, err := session.ListTools(context.Background(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	names := map[string]bool{}
 	for _, tool := range tools.Tools {
 		names[tool.Name] = true
 	}
 	for _, want := range []string{
-		"list_sessions", "create_session", "read_session", "send_session",
-		"revive_session", "kill_session", "delete_session", "archive_session", "move_session", "archive_self", "kill_self",
+		"list_sessions", "create_session", "read_session", "focus_session", "send_session",
+		"revive_session", "kill_session", "delete_session", "archive_session", "move_session", "reorder", "archive_self", "kill_self",
 		"list_groups", "create_group", "delete_group", "message_status", "wait_for_session",
 		"task",
 		"reserve_files", "release_files", "list_reservations",
@@ -848,9 +847,7 @@ func TestServerInstructionsSurviveTheClientLimit(t *testing.T) {
 func TestSessionDescriptionsTeachWhenAndHowToChainTools(t *testing.T) {
 	session := connect(t, t.TempDir(), "abc123")
 	listed, err := session.ListTools(context.Background(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	descriptions := map[string]string{}
 	for _, tool := range listed.Tools {
 		descriptions[tool.Name] = tool.Description
@@ -859,13 +856,14 @@ func TestSessionDescriptionsTeachWhenAndHowToChainTools(t *testing.T) {
 		"list_sessions":    {"Call first", "create_session"},
 		"create_session":   {"without waiting for the user", "worktree", "cannot see this conversation", "read_session"},
 		"read_session":     {"after create_session", "current screen"},
+		"focus_session":    {"only when the user asked", "stays open"},
 		"send_session":     {"self-contained instruction", "read_session", "at rest", "ordinary work", "five messages a minute"},
 		"message_status":   {"delivered", "queued"},
 		"wait_for_session": {"instead of calling read_session in a loop", "timeout is a normal answer", "reached false"},
 		"revive_session":   {"dead session"},
 		"kill_session":     {"revive_session", "ask first", "kill_self"},
 		"delete_session":   {"worktree", "notice", "ask first", "kill_self"},
-		"archive_session":  {"archived false", "archive_self"},
+		"archive_session":  {"archived false", "archive_self", "stops its agent"},
 		"move_session":     {"list_groups", "create_group", "keeps running"},
 		"archive_self":     {"once the turn making this call ends", "finish your reply", "cancel true", "archive_session"},
 		"kill_self":        {"once the turn making this call ends", "finish your reply", "cancel true", "revive_session", "kill_session"},
@@ -958,6 +956,13 @@ func TestSessionToolsExposeStructuredResultsAndForwardArguments(t *testing.T) {
 		t.Fatalf("read_session = %q, isError=%v", text, isError)
 	}
 
+	if text, isError := callText(t, session, "focus_session", map[string]any{"session_id": "a1b2c3d4"}); isError || !strings.HasPrefix(text, "focused ") {
+		t.Fatalf("focus_session = %q, isError=%v", text, isError)
+	}
+	if fake.focusedID != "a1b2c3d4" || !fake.focusEntered {
+		t.Fatalf("focus args = id %q enter %v", fake.focusedID, fake.focusEntered)
+	}
+
 	if text, isError := callText(t, session, "wait_for_session", map[string]any{
 		"session_id": "a1b2c3d4", "until": []string{"finished"}, "timeout_s": 30,
 	}); isError || !strings.Contains(text, "finished") {
@@ -1008,6 +1013,27 @@ func TestSessionToolsExposeStructuredResultsAndForwardArguments(t *testing.T) {
 		t.Fatalf("move reached the layer with id %q group %q", fake.movedID, fake.groupPath)
 	}
 
+	if text, isError := callText(t, session, "reorder", map[string]any{"target": "a1b2c3d4", "direction": "up"}); isError || !strings.Contains(text, "position 1 of 3") {
+		t.Fatalf("reorder text = %q, error %v", text, isError)
+	}
+	if fake.reorderTarget != "a1b2c3d4" || fake.reorderDelta != -1 || fake.reorderTo != -1 {
+		t.Fatalf("reorder up reached the layer as %q delta %d to %d", fake.reorderTarget, fake.reorderDelta, fake.reorderTo)
+	}
+	if _, isError := callText(t, session, "reorder", map[string]any{"target": "api", "position": 0}); isError || fake.reorderTarget != "api" || fake.reorderDelta != 0 || fake.reorderTo != 0 {
+		t.Fatalf("reorder to 0 reached the layer as %q delta %d to %d", fake.reorderTarget, fake.reorderDelta, fake.reorderTo)
+	}
+	fake.reorderTarget = ""
+	for _, bad := range []map[string]any{
+		{"target": "a1b2c3d4"},
+		{"target": "a1b2c3d4", "direction": "up", "position": 1},
+		{"target": "a1b2c3d4", "direction": "sideways"},
+		{"target": "box::a1", "direction": "up"},
+	} {
+		if _, isError := callText(t, session, "reorder", bad); !isError || fake.reorderTarget != "" {
+			t.Fatalf("reorder %v should be refused before the layer", bad)
+		}
+	}
+
 	for tool, action := range map[string]string{"archive_self": store.AfterTurnArchive, "kill_self": store.AfterTurnKill} {
 		text, isError := callText(t, session, tool, map[string]any{})
 		if isError || !strings.Contains(text, "once the current turn ends") {
@@ -1050,16 +1076,14 @@ func TestSessionToolsExposeStructuredResultsAndForwardArguments(t *testing.T) {
 func TestSessionToolAnnotationsDescribeLocalRisk(t *testing.T) {
 	session := connect(t, t.TempDir(), "abc123")
 	listed, err := session.ListTools(context.Background(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	tools := map[string]*mcp.Tool{}
 	for _, tool := range listed.Tools {
 		tools[tool.Name] = tool
 	}
 	// A rename is the change this test exists to catch, and reading the
 	// annotations off a tool that is no longer there panics the package.
-	for _, name := range []string{"list_sessions", "read_session", "list_groups", "kill_session", "delete_session", "kill_self", "archive_self", "create_session", "send_session"} {
+	for _, name := range []string{"list_sessions", "read_session", "list_groups", "kill_session", "delete_session", "kill_self", "archive_self", "archive_session", "create_session", "send_session"} {
 		if tools[name] == nil {
 			t.Fatalf("%s is not registered", name)
 		}
@@ -1072,7 +1096,7 @@ func TestSessionToolAnnotationsDescribeLocalRisk(t *testing.T) {
 			t.Fatalf("%s has no structured output schema", name)
 		}
 	}
-	for _, name := range []string{"kill_session", "delete_session", "kill_self", "archive_self"} {
+	for _, name := range []string{"kill_session", "delete_session", "kill_self", "archive_self", "archive_session"} {
 		if annotations := tools[name].Annotations; annotations == nil || annotations.DestructiveHint == nil || !*annotations.DestructiveHint {
 			t.Fatalf("%s annotations = %+v", name, annotations)
 		}
@@ -1279,9 +1303,7 @@ func TestReportIssueRefusalsAreToolErrors(t *testing.T) {
 func TestReportIssueDescriptionTeachesTheConfirmFlow(t *testing.T) {
 	session := connect(t, t.TempDir(), "abc123")
 	tools, err := session.ListTools(context.Background(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	var tool *mcp.Tool
 	for _, listed := range tools.Tools {
 		if listed.Name == "report_issue" {
@@ -1330,9 +1352,7 @@ func TestOnRequestServerWaitsForTheUserBeforeReachingOtherSessions(t *testing.T)
 
 	descriptions := func(session *mcp.ClientSession) map[string]string {
 		listed, err := session.ListTools(context.Background(), nil)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, err)
 		byName := map[string]string{}
 		for _, tool := range listed.Tools {
 			byName[tool.Name] = tool.Description
@@ -1361,9 +1381,7 @@ func TestOnRequestServerWaitsForTheUserBeforeReachingOtherSessions(t *testing.T)
 
 func TestBoundMailboxToolsRejectClosedBackend(t *testing.T) {
 	backend := sessioncmd.OpenBackend(t.TempDir())
-	if err := backend.Close(); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, backend.Close())
 	session := connectServer(t, NewServerWithBackend(t.TempDir(), "cafe", "test", false, backend))
 	for _, tc := range []struct {
 		name string
@@ -1387,18 +1405,12 @@ func TestBoundMailboxToolsRejectClosedBackend(t *testing.T) {
 func TestBoundMailboxToolsIgnoreAlternateProfile(t *testing.T) {
 	dir, alternate := t.TempDir(), t.TempDir()
 	st, err := store.Open(filepath.Join(dir, "state.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	t.Cleanup(func() { _ = st.Close() })
 	backend, err := sessioncmd.BorrowBackend(sessioncmd.Runtime{Store: st, Driver: new(tmux.Driver), Hooks: hooks.NewManager(dir), Snapshot: st.SetSnapshot})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	const comment = "0123456789abcdef"
-	if err := st.SetReviewState("cafe", "/repo", store.ReviewState{Comments: []store.ReviewComment{{ID: comment, Round: 1, Point: 1, Text: "fix"}}}); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.SetReviewState("cafe", "/repo", store.ReviewState{Comments: []store.ReviewComment{{ID: comment, Round: 1, Point: 1, Text: "fix"}}}))
 	session := connectServer(t, NewServerWithBackend(alternate, "cafe", "test", false, backend))
 	for _, tc := range []struct {
 		name string
@@ -1455,17 +1467,13 @@ func TestArchiveOwnerServerKeepsTheExplicitDurableOwner(t *testing.T) {
 func TestBackendServerKeepsTheExplicitCoordinationMode(t *testing.T) {
 	configDir := t.TempDir()
 	st, err := store.Open(filepath.Join(configDir, "state.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	t.Cleanup(func() { _ = st.Close() })
 	backend, err := sessioncmd.BorrowBackend(sessioncmd.Runtime{
 		Store: st, Driver: new(tmux.Driver), Hooks: hooks.NewManager(configDir),
 		Snapshot: func(string, string) error { return nil },
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	session := connectServer(t, NewServerWithBackend(configDir, "cafe", "test", false, backend))
 	if instructions := session.InitializeResult().Instructions; !strings.Contains(instructions, "when the user asks") {
 		t.Fatalf("backend server lost on-request mode:\n%s", instructions)
@@ -1474,9 +1482,7 @@ func TestBackendServerKeepsTheExplicitCoordinationMode(t *testing.T) {
 
 func TestServerRunnersReturnCoordinationModeReadErrors(t *testing.T) {
 	configDir := t.TempDir()
-	if err := os.Mkdir(filepath.Join(configDir, "state.db"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.Mkdir(filepath.Join(configDir, "state.db"), 0o755))
 	owner := &recordingArchiveOwner{}
 	plainErr := Run(configDir, "cafe", "test")
 	ownerErr := RunWithArchiveOwner(configDir, "cafe", "test", owner)
@@ -1489,19 +1495,13 @@ func TestServerRunnersReturnCoordinationModeReadErrors(t *testing.T) {
 
 	backendDir := t.TempDir()
 	st, err := store.Open(filepath.Join(backendDir, "state.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	backend, err := sessioncmd.BorrowBackend(sessioncmd.Runtime{
 		Store: st, Driver: new(tmux.Driver), Hooks: hooks.NewManager(backendDir),
 		Snapshot: func(string, string) error { return nil },
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := st.Close(); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
+	testenv.Must(t, st.Close())
 	if err := RunWithBackend(backendDir, "cafe", "test", backend); err == nil {
 		t.Fatal("backend runner swallowed a coordination mode read error")
 	}
@@ -1510,33 +1510,25 @@ func TestServerRunnersReturnCoordinationModeReadErrors(t *testing.T) {
 func TestCreateSessionPresetSchemaIsOptional(t *testing.T) {
 	session := connectServer(t, newServer(t.TempDir(), "abc123", "test", true, &fakeTerminalCommands{}, &fakeSessionCommands{}, &fakeReporter{}))
 	listed, err := session.ListTools(context.Background(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	for _, tool := range listed.Tools {
 		if tool.Name != "create_session" {
 			continue
 		}
 		schema, err := json.Marshal(tool.InputSchema)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, err)
 		var decoded struct {
 			Properties map[string]json.RawMessage
 			Required   []string
 		}
-		if err := json.Unmarshal(schema, &decoded); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, json.Unmarshal(schema, &decoded))
 		rawPreset, ok := decoded.Properties["saved"]
 		var preset struct {
 			Type        string
 			Description string
 		}
 		if ok {
-			if err := json.Unmarshal(rawPreset, &preset); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, json.Unmarshal(rawPreset, &preset))
 		}
 		if !ok || preset.Type != "string" || !strings.Contains(preset.Description, "Settings") {
 			t.Fatalf("preset schema missing or incomplete: %s", schema)
@@ -1564,5 +1556,44 @@ func TestCreateSessionForwardsSessionPreset(t *testing.T) {
 	result = callTool(t, session, "create_session", map[string]any{})
 	if result.IsError || fake.createdOpts.Preset != "" {
 		t.Fatalf("omitted preset: %+v %+v", result, fake.createdOpts)
+	}
+}
+
+func TestReviveSessionForwardsTheResumeConversation(t *testing.T) {
+	fake := &fakeSessionCommands{created: sessioncmd.Session{ID: "a1b2c3d4", Name: "payments-retry", AgentSessionID: "conv-new"}}
+	session := connectServer(t, newServer(t.TempDir(), "abc123", "test", true, &fakeTerminalCommands{}, fake, &fakeReporter{}))
+
+	text, isError := callText(t, session, "revive_session", map[string]any{"session_id": "a1b2c3d4", "resume": "conv-new"})
+	if isError || !strings.Contains(text, "on conversation conv-new") {
+		t.Fatalf("revive_session with resume = %q (error %v)", text, isError)
+	}
+	if fake.revivedID != "a1b2c3d4" || fake.revivedResume != "conv-new" {
+		t.Fatalf("revive got id %q resume %q", fake.revivedID, fake.revivedResume)
+	}
+	fake.revivedResume = "unset"
+	if _, isError := callText(t, session, "revive_session", map[string]any{"session_id": "a1b2c3d4"}); isError {
+		t.Fatal("revive_session returned an error")
+	}
+	if fake.revivedResume != "" {
+		t.Fatalf("plain revive passed resume %q", fake.revivedResume)
+	}
+}
+
+func TestRemoteReviveSessionForwardsTheResumeConversation(t *testing.T) {
+	remoteSession := sessioncmd.Session{ID: "r1", Name: "remote-worker", Tool: "claude", Status: "idle", AgentSessionID: "conv-new"}
+	f := newRemoteFixture(t, "cafe", func(destination string, words []string) ([]byte, []byte, error) {
+		return mustJSON(t, remoteSession), nil, nil
+	})
+	text, isError := callText(t, f.session, "revive_session", map[string]any{"session_id": "gpu::r1", "resume": "conv-new"})
+	if isError || !strings.Contains(text, "revived remote-worker (id gpu::r1)") {
+		t.Fatalf("remote revive_session = %q (error %v)", text, isError)
+	}
+	calls := f.hosts.recorded()
+	want := []string{"revive", "--json", "--resume=conv-new", "--", "r1"}
+	if len(calls) != 1 || !reflect.DeepEqual(calls[0].words, want) {
+		t.Fatalf("remote calls = %+v, want one running %q", calls, want)
+	}
+	if f.local.revivedID != "" {
+		t.Fatalf("a routed revive also ran locally on %q", f.local.revivedID)
 	}
 }

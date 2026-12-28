@@ -39,7 +39,7 @@ func (m *Model) connectionIntent(intent uirail.Intent) (tea.Cmd, bool) {
 		return nil, false
 	}
 	switch intent.Kind {
-	case uirail.Quit, uirail.OpenSettings, uirail.Resize, uirail.OpenMessages, uirail.OpenHelp, uirail.Prompt, uirail.NewSession:
+	case uirail.Quit, uirail.OpenSettings, uirail.Resize, uirail.OpenMessages, uirail.OpenHelp, uirail.Prompt, uirail.NewSession, uirail.CopyValue:
 		return nil, false
 	}
 	row, ok := m.ssh.Row(intent.Target)
@@ -462,7 +462,7 @@ func (m *Model) remoteQuickSpawn(spawned spawn.Request) (tea.Cmd, bool) {
 		return nil, taken
 	}
 	if strings.HasPrefix(spawned.Prompt, "-") {
-		m.reportErr(`prompt cannot start with "-": the tool would read it as a flag`)
+		m.reportErr(`prompt cannot start with "-": the CLI would read it as a flag`)
 		return nil, true
 	}
 	group := row.Group

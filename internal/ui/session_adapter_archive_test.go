@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -11,13 +12,16 @@ import (
 
 	"github.com/YoanWai/agent-manager/internal/config"
 	"github.com/YoanWai/agent-manager/internal/keybind"
-	"github.com/YoanWai/agent-manager/internal/sessioncmd"
+	"github.com/YoanWai/agent-manager/internal/keybind/keybindtest"
+	"github.com/YoanWai/agent-manager/internal/mcpreg"
 	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/store"
 	"github.com/YoanWai/agent-manager/internal/testfixture"
 	uisession "github.com/YoanWai/agent-manager/internal/ui/session"
 	uilifecycle "github.com/YoanWai/agent-manager/internal/ui/session/lifecycle"
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func confirmYes(t *testing.T, m *Model) {
@@ -37,9 +41,7 @@ func TestFilteredKillTargetsAndEffects(t *testing.T) {
 			}
 			createSession(t, m, "needle-hidden", t.TempDir(), "hidden/deep")
 			inventory := append([]store.Session(nil), m.workspace.sessions...)
-			if err := m.services.store.SetGroupArchived("hidden", true); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, m.services.store.SetGroupArchived("hidden", true))
 			m.applyCmd(t, m.refreshCmd())
 			m.rail.SetSearch("needle", false)
 			m.selectGroupRow(t, "work")
@@ -83,9 +85,7 @@ func TestArchivedLiveRowsRefuseUIKill(t *testing.T) {
 	m := buildModel(t)
 	createSession(t, m, "archived-live", t.TempDir(), "")
 	sess := m.workspace.sessions[0]
-	if err := m.services.store.SetArchived(sess.ID, true); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetArchived(sess.ID, true))
 	m.rail.SetArchived(true)
 	m.applyCmd(t, m.refreshCmd())
 	m.selectSessionRow(t, sess.Name)
@@ -141,12 +141,8 @@ func TestReviveParentExcludesArchivedChildren(t *testing.T) {
 	createSession(t, m, "parent", t.TempDir(), "")
 	parent := m.sessionRows()[0]
 	child := store.Session{ID: newID(), Name: "archived-child", Tool: parent.Tool, Cwd: parent.Cwd, ParentID: parent.ID, Status: status.Dead, Archived: true}
-	if err := m.services.store.CreateSession(child); err != nil {
-		t.Fatal(err)
-	}
-	if err := m.services.tmux.Kill(parent.ID); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.CreateSession(child))
+	testenv.Must(t, m.services.tmux.Kill(parent.ID))
 	m.applyCmd(t, m.refreshCmd())
 	m.selectSessionRow(t, "parent")
 	_, cmd := m.reviveSelected()
@@ -161,13 +157,9 @@ func TestArchivedDeadHintUsesRestoreBinding(t *testing.T) {
 	m := buildModel(t)
 	createSession(t, m, "archived", t.TempDir(), "")
 	sess := m.sessionRows()[0]
-	if err := m.services.store.SetArchived(sess.ID, true); err != nil {
-		t.Fatal(err)
-	}
-	keys := m.services.listKeys.With(keybind.Restore, bindingOf(t, "U"))
-	if err := m.services.store.SetKeys(keys); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetArchived(sess.ID, true))
+	keys := m.services.listKeys.With(keybind.Restore, keybindtest.Binding(t, "U"))
+	testenv.Must(t, m.services.store.SetKeys(keys))
 	if err := uilifecycle.DeadSessionError(m.services.store, sess.ID); err == nil || err.Error() != "session is archived - press U to restore" {
 		t.Fatalf("hint = %v", err)
 	}
@@ -191,13 +183,9 @@ func TestFilteredReviveTargetsAndEffects(t *testing.T) {
 			createSession(t, m, "needle-hidden", t.TempDir(), "hidden/deep")
 			inventory := append([]store.Session(nil), m.workspace.sessions...)
 			for _, sess := range inventory {
-				if err := m.services.tmux.Kill(sess.ID); err != nil {
-					t.Fatal(err)
-				}
+				testenv.Must(t, m.services.tmux.Kill(sess.ID))
 			}
-			if err := m.services.store.SetGroupArchived("hidden", true); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, m.services.store.SetGroupArchived("hidden", true))
 			m.applyCmd(t, m.refreshCmd())
 			m.rail.SetSearch("needle", false)
 			m.selectGroupRow(t, "work")
@@ -226,9 +214,7 @@ func TestReviveDeadChildRejectsChangedFamily(t *testing.T) {
 	createSession(t, m, "parent", t.TempDir(), "")
 	m.selectSessionRow(t, "parent")
 	child := spawnTerminal(t, m)
-	if err := m.services.tmux.Kill(child.ID); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.tmux.Kill(child.ID))
 	m.applyCmd(t, m.refreshCmd())
 	m.selectSessionRow(t, "parent")
 	m.reviveSelected()
@@ -236,9 +222,7 @@ func TestReviveDeadChildRejectsChangedFamily(t *testing.T) {
 		t.Fatalf("targets=%+v", sessions)
 	}
 	extra := store.Session{ID: newID(), Name: "extra", Tool: child.Tool, Cwd: child.Cwd, ParentID: child.ParentID, Status: status.Dead}
-	if err := m.services.store.CreateSession(extra); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.CreateSession(extra))
 	confirmYes(t, m)
 	if !strings.Contains(m.errBar.text, "sessions changed since confirmation") {
 		t.Fatalf("notice=%q", m.errBar.text)
@@ -254,9 +238,7 @@ func TestReviveRootLabelAndEmptyNotice(t *testing.T) {
 		createSession(t, m, name, t.TempDir(), "")
 	}
 	for _, sess := range m.workspace.sessions {
-		if err := m.services.tmux.Kill(sess.ID); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, m.services.tmux.Kill(sess.ID))
 	}
 	m.applyCmd(t, m.refreshCmd())
 	m.selectGroupRow(t, "")
@@ -278,9 +260,7 @@ func TestDeadSessionErrorPreservesGoneIdentity(t *testing.T) {
 	m := buildModel(t)
 	createSession(t, m, "deleted", t.TempDir(), "")
 	sess := m.workspace.sessions[0]
-	if err := m.services.store.Delete(sess.ID); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.Delete(sess.ID))
 	if err := uilifecycle.DeadSessionError(m.services.store, sess.ID); !errors.Is(err, store.ErrSessionGone) {
 		t.Fatalf("deleted row error=%v", err)
 	}
@@ -301,10 +281,8 @@ func TestDeadRecoveryHintFollowsSavedBindings(t *testing.T) {
 			m := buildModel(t)
 			createSession(t, m, "dead", t.TempDir(), "")
 			sess := m.workspace.sessions[0]
-			keys := m.services.listKeys.With(keybind.Revive, bindingOf(t, test.revive...)).With(keybind.Restart, bindingOf(t, test.restart...))
-			if err := m.services.store.SetKeys(keys); err != nil {
-				t.Fatal(err)
-			}
+			keys := m.services.listKeys.With(keybind.Revive, keybindtest.Binding(t, test.revive...)).With(keybind.Restart, keybindtest.Binding(t, test.restart...))
+			testenv.Must(t, m.services.store.SetKeys(keys))
 			if err := uilifecycle.DeadSessionError(m.services.store, sess.ID); err == nil || err.Error() != test.want {
 				t.Fatalf("hint=%v want %q", err, test.want)
 			}
@@ -315,22 +293,16 @@ func TestDeadRecoveryHintFollowsSavedBindings(t *testing.T) {
 func TestRestoreArchivedGroupRecoversLegacyHiddenRowsWithoutRevivingDead(t *testing.T) {
 	m := buildModel(t)
 	seedGroups(t, m, "legacy/deep")
-	if err := m.services.store.SetGroupArchived("legacy", true); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetGroupArchived("legacy", true))
 	dir := t.TempDir()
 	live := store.Session{ID: newID(), Name: "hidden-live", Tool: "claude", Cwd: dir, Group: "legacy/deep", Status: status.Idle}
 	dead := store.Session{ID: newID(), Name: "hidden-dead", Tool: "claude", Cwd: dir, Group: "legacy/deep", Status: status.Dead}
 	stash := store.Session{ID: newID(), Name: "archived", Tool: "claude", Cwd: dir, Group: "legacy/deep", Status: status.Dead, Archived: true}
 	// Legacy rows bypassed active placement validation when they were created.
 	for _, sess := range []store.Session{live, dead, stash} {
-		if err := m.services.store.CreateSession(sess); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, m.services.store.CreateSession(sess))
 	}
-	if err := m.services.tmux.Create(live.ID, dir, m.services.cfg.Tools[live.Tool].Command, nil, 80, 24); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.tmux.Create(live.ID, dir, m.services.cfg.CLIs[live.Tool].Command, nil, 80, 24))
 	m.applyCmd(t, m.refreshCmd())
 	if m.focusSession(live.ID) || m.focusSession(dead.ID) {
 		t.Fatal("legacy hidden rows unexpectedly listed in active view")
@@ -364,20 +336,12 @@ func TestNestedGroupRestoreIsVisibleAcrossPolls(t *testing.T) {
 	sibling := store.Session{ID: newID(), Name: "sibling-stash", Tool: "claude", Cwd: t.TempDir(), Group: "a/sibling", Status: status.Dead}
 	sleeper := store.Session{ID: newID(), Name: "outside-dead", Tool: "claude", Cwd: t.TempDir(), Group: "outside", Status: status.Dead}
 	for _, sess := range []store.Session{restored, live, parent, sibling, sleeper} {
-		if err := m.services.store.CreateSession(sess); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, m.services.store.CreateSession(sess))
 	}
-	if err := m.services.store.SetGroupArchived("a", true); err != nil {
-		t.Fatal(err)
-	}
-	if err := m.services.tmux.Create(live.ID, live.Cwd, m.services.cfg.Tools[live.Tool].Command, nil, 80, 24); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetGroupArchived("a", true))
+	testenv.Must(t, m.services.tmux.Create(live.ID, live.Cwd, m.services.cfg.CLIs[live.Tool].Command, nil, 80, 24))
 	beforePID, err := m.services.tmux.PanePID(live.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	m.rail.SetArchived(true)
 	m.applyCmd(t, m.refreshCmd())
 	m.selectGroupRow(t, "a/b")
@@ -428,9 +392,7 @@ func TestNestedGroupRestoreIsVisibleAcrossPolls(t *testing.T) {
 func TestRestoreEmptyNestedGroupClearsAncestors(t *testing.T) {
 	m := buildModel(t)
 	seedGroups(t, m, "a", "a/b")
-	if err := m.services.store.SetGroupArchived("a", true); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetGroupArchived("a", true))
 	m.rail.SetArchived(true)
 	m.applyCmd(t, m.refreshCmd())
 	m.selectGroupRow(t, "a/b")
@@ -454,9 +416,7 @@ func TestWholeGroupArchiveRestoreIncludesFilteredAndArchivedRows(t *testing.T) {
 		if sess.Group == "zone" {
 			rows = append(rows, sess)
 			if sess.Name == "stash" {
-				if err := m.services.store.SetArchived(sess.ID, true); err != nil {
-					t.Fatal(err)
-				}
+				testenv.Must(t, m.services.store.SetArchived(sess.ID, true))
 			}
 		}
 	}
@@ -495,20 +455,12 @@ func TestLivePublicArchiveRestoresWithoutRelaunchBeforeKill(t *testing.T) {
 	m := buildModel(t)
 	createSession(t, m, "live", t.TempDir(), "")
 	sess := m.workspace.sessions[0]
-	if err := m.services.store.SetAgentSessionID(sess.ID, "conversation-proof"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetAgentSessionID(sess.ID, "conversation-proof"))
 	before, err := m.services.store.Get(sess.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	pid, err := m.services.tmux.PanePID(sess.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := m.services.lifecycle.SetArchivedForSession("", sess.ID, true, sessioncmd.Vocabulary{}); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
+	testenv.Must(t, m.services.store.SetArchived(sess.ID, true))
 	m.rail.SetArchived(true)
 	m.applyCmd(t, m.refreshCmd())
 	m.selectSessionRow(t, sess.Name)
@@ -520,9 +472,7 @@ func TestLivePublicArchiveRestoresWithoutRelaunchBeforeKill(t *testing.T) {
 	m.restoreSelected()
 	confirmYes(t, m)
 	after, err := m.services.store.Get(sess.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if current, err := m.services.tmux.PanePID(sess.ID); err != nil || current != pid || after.AgentSessionID != before.AgentSessionID || !after.AgentLaunchedAt.Equal(before.AgentLaunchedAt) {
 		t.Fatalf("restore relaunched archived pane: %+v PID=%d %v", after, current, err)
 	}
@@ -538,14 +488,44 @@ func TestLivePublicArchiveRestoresWithoutRelaunchBeforeKill(t *testing.T) {
 	}
 }
 
+// The restore key starts a stopped session again, so an agent that started
+// without the agent-manager tools is reported the way a revive reports it.
+func TestRestoreKeyReportsAnAgentStartedWithoutTheTools(t *testing.T) {
+	m := buildModel(t)
+	timedOut := &mcpreg.TimeoutError{Tool: "slowmcp", Limit: time.Minute}
+	m.services.cfg.CLIs["slowmcp"] = config.CLI{
+		Command:       testfixture.Cat(),
+		DefaultStatus: status.Idle,
+		Adapter: config.Adapter{MCP: func(context.Context, string, string, string, map[string]string) (string, error) {
+			return "", timedOut
+		}},
+	}
+	sess := store.Session{ID: newID(), Name: "slow", Tool: "slowmcp", Cwd: t.TempDir(), Status: status.Dead, Archived: true}
+	testenv.Must(t, m.services.store.CreateSession(sess))
+	m.rail.SetArchived(true)
+	m.applyCmd(t, m.refreshCmd())
+	m.selectSessionRow(t, sess.Name)
+
+	_, cmd := m.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'u'}})
+	m.applyCmd(t, cmd)
+	confirmYes(t, m)
+
+	if !m.services.tmux.Exists(sess.ID) {
+		t.Fatalf("restore did not start the session: %s", m.errBar.text)
+	}
+	if !strings.Contains(m.errBar.text, timedOut.Error()) {
+		t.Fatalf("status line = %q, want the registration timeout named", m.errBar.text)
+	}
+}
+
 func TestGroupRestoreRetryKeepsScopeAndRollsBackFailedLaunches(t *testing.T) {
 	for _, failFirst := range []bool{false, true} {
 		t.Run(fmt.Sprintf("first=%v", failFirst), func(t *testing.T) {
 			m := buildModel(t)
 			seedGroups(t, m, "zone", "zone/nested")
 			missingTool := "codex"
-			m.services.cfg.Tools["claude"] = config.Tool{Command: testfixture.Cat(), DefaultStatus: status.Idle}
-			m.services.cfg.Tools[missingTool] = config.Tool{Command: "am-missing-cli-564", DefaultStatus: status.Idle}
+			m.services.cfg.CLIs["claude"] = config.CLI{Command: testfixture.Cat(), DefaultStatus: status.Idle}
+			m.services.cfg.CLIs[missingTool] = config.CLI{Command: "am-missing-cli-564", DefaultStatus: status.Idle}
 			first := store.Session{ID: newID(), Name: "first", Group: "zone", Tool: "claude", Cwd: t.TempDir(), Status: status.Dead, Archived: true}
 			second := store.Session{ID: newID(), Name: "second", Group: "zone/nested", Tool: missingTool, Cwd: t.TempDir(), Status: status.Dead, Archived: true}
 			if failFirst {
@@ -553,13 +533,9 @@ func TestGroupRestoreRetryKeepsScopeAndRollsBackFailedLaunches(t *testing.T) {
 			}
 			sleeper := store.Session{ID: newID(), Name: "sleeper", Group: "zone", Tool: "claude", Cwd: t.TempDir(), Status: status.Dead}
 			for _, sess := range []store.Session{first, second, sleeper} {
-				if err := m.services.store.CreateSession(sess); err != nil {
-					t.Fatal(err)
-				}
+				testenv.Must(t, m.services.store.CreateSession(sess))
 			}
-			if err := m.services.store.SetGroupArchived("zone/nested", true); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, m.services.store.SetGroupArchived("zone/nested", true))
 			m.rail.SetArchived(true)
 			m.applyCmd(t, m.refreshCmd())
 			m.selectGroupRow(t, "zone")
@@ -585,7 +561,7 @@ func TestGroupRestoreRetryKeepsScopeAndRollsBackFailedLaunches(t *testing.T) {
 				retry := fix.Retry
 				m.Pop()
 				if attempt == 1 {
-					m.services.cfg.Tools[missingTool] = config.Tool{Command: testfixture.Cat(), DefaultStatus: status.Idle}
+					m.services.cfg.CLIs[missingTool] = config.CLI{Command: testfixture.Cat(), DefaultStatus: status.Idle}
 				}
 				m.enqueueEffect(retry, 0, false)
 				m.drainEffects(t)
@@ -597,9 +573,7 @@ func TestGroupRestoreRetryKeepsScopeAndRollsBackFailedLaunches(t *testing.T) {
 				}
 			}
 			groups, err := m.services.store.Groups()
-			if err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, err)
 			for _, group := range groups {
 				if (group.Name == "zone" || group.Name == "zone/nested") && group.Archived {
 					t.Fatalf("group still archived: %+v", group)
@@ -619,24 +593,14 @@ func TestNestedRestoreAncestorFailureRollsBackAndRetries(t *testing.T) {
 	dead := store.Session{ID: newID(), Name: "dead", Tool: "claude", Cwd: t.TempDir(), Group: "a/b", Status: status.Dead}
 	live := store.Session{ID: newID(), Name: "live", Tool: "claude", Cwd: t.TempDir(), Group: "a/b", Status: status.Idle}
 	for _, sess := range []store.Session{dead, live} {
-		if err := m.services.store.CreateSession(sess); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, m.services.store.CreateSession(sess))
 	}
-	if err := m.services.store.SetGroupArchived("a", true); err != nil {
-		t.Fatal(err)
-	}
-	if err := m.services.tmux.Create(live.ID, live.Cwd, m.services.cfg.Tools[live.Tool].Command, nil, 80, 24); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetGroupArchived("a", true))
+	testenv.Must(t, m.services.tmux.Create(live.ID, live.Cwd, m.services.cfg.CLIs[live.Tool].Command, nil, 80, 24))
 	pid, err := m.services.tmux.PanePID(live.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	db, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	defer db.Close()
 	if _, err := db.Exec(`CREATE TRIGGER refuse_ancestor BEFORE UPDATE OF archived ON groups WHEN OLD.name='a' AND NEW.archived=0 BEGIN SELECT RAISE(ABORT,'ancestor refused'); END`); err != nil {
 		t.Fatal(err)
@@ -682,15 +646,11 @@ func TestNestedRestoreInstallCompletesCapturedGroup(t *testing.T) {
 			first := store.Session{ID: newID(), Name: "first", Tool: "claude", Cwd: t.TempDir(), Group: "a/b", Status: status.Dead, Archived: true}
 			second := store.Session{ID: newID(), Name: "missing", Tool: installRetryTool, Cwd: t.TempDir(), Group: "a/b/deep", Status: status.Dead, Archived: true}
 			sleeper := store.Session{ID: newID(), Name: "sleeper", Tool: "claude", Cwd: t.TempDir(), Group: "a/sibling", Status: status.Dead}
-			if err := m.services.store.SetGroupArchived("a", true); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, m.services.store.SetGroupArchived("a", true))
 			for _, sess := range []store.Session{first, second, sleeper} {
-				if err := m.services.store.CreateSession(sess); err != nil {
-					t.Fatal(err)
-				}
+				testenv.Must(t, m.services.store.CreateSession(sess))
 			}
-			m.services.cfg.Tools[installRetryTool] = config.Tool{Command: "am-fake-cli", DefaultStatus: status.Idle}
+			m.services.cfg.CLIs[installRetryTool] = config.CLI{Command: "am-fake-cli", DefaultStatus: status.Idle}
 			m.rail.SetArchived(true)
 			m.applyCmd(t, m.refreshCmd())
 			m.selectGroupRow(t, "a/b")

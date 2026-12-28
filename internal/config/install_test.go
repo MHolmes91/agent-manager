@@ -10,7 +10,10 @@ import (
 	"testing"
 
 	"github.com/YoanWai/agent-manager/internal/deps"
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
+
+var vendorInstall = deps.Recipe{Unix: "curl -fsSL https://acme.example/install.sh | bash", Windows: "irm https://acme.example/install.ps1 | iex"}
 
 func TestCheckInstalledAcceptsPresentBinary(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -46,7 +49,7 @@ func TestCheckInstalledNamesOfficialInstaller(t *testing.T) {
 	lookPath = func(string) (string, error) { return "", exec.ErrNotFound }
 	t.Cleanup(func() { lookPath = orig })
 
-	err := CheckInstalled("claude")
+	err := CLI{Install: vendorInstall}.CheckInstalled("claude")
 	var missing MissingToolError
 	if !errors.As(err, &missing) {
 		t.Fatalf("got %v", err)
@@ -54,7 +57,7 @@ func TestCheckInstalledNamesOfficialInstaller(t *testing.T) {
 	if missing.Binary != "claude" {
 		t.Fatalf("binary = %q", missing.Binary)
 	}
-	if official := deps.Command("claude"); official == "" || !strings.Contains(err.Error(), official) {
+	if official := vendorInstall.Command("claude"); official == "" || !strings.Contains(err.Error(), official) {
 		t.Fatalf("error = %q", err)
 	}
 }
@@ -104,9 +107,7 @@ func installBinary(t *testing.T, name string) (dir, path string) {
 	t.Helper()
 	dir = t.TempDir()
 	path = filepath.Join(dir, name)
-	if err := os.WriteFile(path, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(path, []byte("#!/bin/sh\nexit 0\n"), 0o755))
 	return dir, path
 }
 
@@ -122,7 +123,7 @@ func TestCheckInstalledUnderWSLRejectsAWindowsOnlyInstall(t *testing.T) {
 			stubWSL(t, windows)
 			t.Setenv("PATH", windows)
 
-			err := CheckInstalled(tool + " --resume")
+			err := CLI{Install: vendorInstall}.CheckInstalled(tool + " --resume")
 			var missing MissingToolError
 			if !errors.As(err, &missing) {
 				t.Fatalf("got %v, want the Windows install reported missing", err)
@@ -192,9 +193,7 @@ func TestCheckInstalledOutsideWSLKeepsTheFirstHit(t *testing.T) {
 	t.Cleanup(func() { isWSL, onWindowsMount = originalWSL, originalMount })
 	t.Setenv("PATH", windows)
 
-	if err := CheckInstalled("claude"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, CheckInstalled("claude"))
 }
 
 // A command naming a path asked for that exact file, so a tool block
@@ -206,9 +205,7 @@ func TestCheckInstalledUnderWSLKeepsAnExplicitPath(t *testing.T) {
 	windows, path := installBinary(t, "claude")
 	stubWSL(t, windows)
 
-	if err := CheckInstalled(path + " --resume"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, CheckInstalled(path+" --resume"))
 }
 
 func TestCheckInstalledKeepsMountLookupErrors(t *testing.T) {

@@ -1,214 +1,19 @@
 package hooks
 
 import (
-	"encoding/base64"
-	"encoding/binary"
-	"encoding/json"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strings"
 	"sync"
 	"testing"
 	"time"
-	"unicode/utf16"
 
 	"github.com/YoanWai/agent-manager/internal/status"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
-
-// hookScript is the script a hook command runs: the command itself, or on
-// Windows the PowerShell its -EncodedCommand carries.
-func hookScript(t *testing.T, command string) string {
-	t.Helper()
-	if runtime.GOOS != "windows" {
-		return command
-	}
-	encoded, ok := strings.CutPrefix(command, "powershell.exe -NoProfile -NonInteractive -EncodedCommand ")
-	if !ok {
-		t.Fatalf("hook command %q does not run an encoded PowerShell script", command)
-	}
-	raw, err := base64.StdEncoding.DecodeString(encoded)
-	if err != nil || len(raw)%2 != 0 {
-		t.Fatalf("hook command %q carries no UTF-16LE base64: %v", command, err)
-	}
-	units := make([]uint16, len(raw)/2)
-	for i := range units {
-		units[i] = binary.LittleEndian.Uint16(raw[2*i:])
-	}
-	return string(utf16.Decode(units))
-}
-
-// stateWrite is the part of a hook script that writes state.
-func stateWrite(state string) string {
-	if runtime.GOOS == "windows" {
-		return "'" + state + "')"
-	}
-	return "printf " + state
-}
-
-func TestWriteSettingsWritesValidHookJSON(t *testing.T) {
-	manager := NewManager(t.TempDir())
-	path, err := manager.WriteSettings("abcd1234", "0", "")
-	if err != nil {
-		t.Fatalf("WriteSettings: %v", err)
-	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read settings: %v", err)
-	}
-	var parsed struct {
-		Hooks map[string][]struct {
-			Matcher string `json:"matcher"`
-			Hooks   []struct {
-				Type    string `json:"type"`
-				Command string `json:"command"`
-			} `json:"hooks"`
-		} `json:"hooks"`
-	}
-	if err := json.Unmarshal(raw, &parsed); err != nil {
-		t.Fatalf("settings is not valid JSON: %v", err)
-	}
-	events := []string{"UserPromptSubmit", "PreToolUse", "PostToolUse", "Notification", "Stop", "StopFailure", "SessionStart", "SessionEnd"}
-	if len(parsed.Hooks) != len(events) {
-		t.Fatalf("hooks has %d events, want %d: %v", len(parsed.Hooks), len(events), parsed.Hooks)
-	}
-	target := `"$` + EnvStatusFile + `"`
-	if runtime.GOOS == "windows" {
-		target = `$env:` + EnvStatusFile
-	}
-	for _, event := range events {
-		matchers, ok := parsed.Hooks[event]
-		if !ok {
-			t.Fatalf("event %s missing from settings", event)
-		}
-		for _, matcher := range matchers {
-			for _, hook := range matcher.Hooks {
-				if hook.Type != "command" {
-					t.Fatalf("event %s hook type = %q, want command", event, hook.Type)
-				}
-				if !strings.Contains(hookScript(t, hook.Command), target) {
-					t.Fatalf("event %s command does not write the status file: %q", event, hook.Command)
-				}
-			}
-		}
-	}
-	for _, event := range []string{"PreToolUse", "PostToolUse"} {
-		if got := parsed.Hooks[event][0].Matcher; got != "*" {
-			t.Fatalf("%s matcher = %q, want *", event, got)
-		}
-	}
-	notification := parsed.Hooks["Notification"][0]
-	if notification.Matcher != blockingNotifications {
-		t.Fatalf("Notification matcher = %q, want %q", notification.Matcher, blockingNotifications)
-	}
-	// the idle reminder, auth success and background agents finishing all
-	// arrive as Notification too, and the matcher is what keeps them out
-	for _, unwanted := range []string{"idle_prompt", "auth_success", "agent_completed"} {
-		if strings.Contains(notification.Matcher, unwanted) {
-			t.Fatalf("Notification matcher %q subscribes to %s", notification.Matcher, unwanted)
-		}
-	}
-	if command := hookScript(t, notification.Hooks[0].Command); !strings.Contains(command, stateWrite(status.Waiting)) || strings.Contains(command, "grep") {
-		t.Fatalf("Notification command = %q, want a plain %s write", command, status.Waiting)
-	}
-	if got := parsed.Hooks["SessionStart"][0].Matcher; got != "startup|resume|clear" {
-		t.Fatalf("SessionStart matcher = %q, want startup|resume|clear", got)
-	}
-	stopFailure := parsed.Hooks["StopFailure"][0]
-	if stopFailure.Matcher != "" {
-		t.Fatalf("StopFailure matcher = %q, want every error type", stopFailure.Matcher)
-	}
-	if command := hookScript(t, stopFailure.Hooks[0].Command); !strings.Contains(command, stateWrite(status.Errored)) {
-		t.Fatalf("StopFailure command = %q, want a plain %s write", command, status.Errored)
-	}
-}
-
-// /background reruns a conversation under Claude Code's daemon, whose environment is another session's.
-func TestWriteSettingsCarriesTheSessionIdentity(t *testing.T) {
-	manager := NewManager(t.TempDir())
-	for _, id := range []string{"aaaa1111", "bbbb2222"} {
-		path, err := manager.WriteSettings(id, "1700000000000000000", "")
-		if err != nil {
-			t.Fatalf("WriteSettings %s: %v", id, err)
-		}
-		if path != manager.SettingsFile(id) {
-			t.Fatalf("WriteSettings %s path = %q, want %q", id, path, manager.SettingsFile(id))
-		}
-		raw, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatalf("read settings: %v", err)
-		}
-		var parsed struct {
-			Env map[string]string `json:"env"`
-		}
-		if err := json.Unmarshal(raw, &parsed); err != nil {
-			t.Fatalf("settings is not valid JSON: %v", err)
-		}
-		want := map[string]string{EnvSessionID: id, EnvLaunch: "1700000000000000000", EnvStatusFile: manager.StatusFile(id)}
-		if len(parsed.Env) != len(want) || parsed.Env[EnvSessionID] != want[EnvSessionID] ||
-			parsed.Env[EnvLaunch] != want[EnvLaunch] || parsed.Env[EnvStatusFile] != want[EnvStatusFile] {
-			t.Fatalf("settings env for %s = %v, want %v", id, parsed.Env, want)
-		}
-	}
-}
-
-// Every way a conversation starts reports it, /branch and /resume included,
-// while the status write keeps its narrower matcher.
-func TestWriteSettingsReportsEveryConversationStart(t *testing.T) {
-	manager := NewManager(t.TempDir())
-	path, err := manager.WriteSettings("abcd1234", "0", "'/bin/am' track-conversation --tool claude --key session_id")
-	if err != nil {
-		t.Fatalf("WriteSettings: %v", err)
-	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read settings: %v", err)
-	}
-	var parsed settingsFile
-	if err := json.Unmarshal(raw, &parsed); err != nil {
-		t.Fatalf("settings is not valid JSON: %v", err)
-	}
-	starts := parsed.Hooks["SessionStart"]
-	if len(starts) != 2 {
-		t.Fatalf("SessionStart entries = %+v, want the status write and the report", starts)
-	}
-	if starts[0].Matcher != "startup|resume|clear" || starts[0].Hooks[0].Command != statusCommand(status.Idle) {
-		t.Fatalf("status entry = %+v", starts[0])
-	}
-	report := starts[1]
-	if report.Matcher != "" || len(report.Hooks) != 1 || report.Hooks[0].Command != "'/bin/am' track-conversation --tool claude --key session_id" {
-		t.Fatalf("report entry = %+v, want the track command with no matcher", report)
-	}
-}
-
-func TestWriteSettingsIdempotent(t *testing.T) {
-	manager := NewManager(t.TempDir())
-	first, err := manager.WriteSettings("abcd1234", "0", "track")
-	if err != nil {
-		t.Fatalf("first WriteSettings: %v", err)
-	}
-	info, err := os.Stat(first)
-	if err != nil {
-		t.Fatalf("stat: %v", err)
-	}
-	second, err := manager.WriteSettings("abcd1234", "0", "track")
-	if err != nil {
-		t.Fatalf("second WriteSettings: %v", err)
-	}
-	if first != second {
-		t.Fatalf("paths differ: %q vs %q", first, second)
-	}
-	again, err := os.Stat(second)
-	if err != nil {
-		t.Fatalf("stat: %v", err)
-	}
-	if !info.ModTime().Equal(again.ModTime()) {
-		t.Fatal("unchanged settings should not be rewritten")
-	}
-}
 
 func TestStatusFilePath(t *testing.T) {
 	configDir := t.TempDir()
@@ -266,28 +71,65 @@ func TestReadWhitelist(t *testing.T) {
 		}
 	}
 
-	for _, valid := range []string{status.Working, status.Waiting, status.Finished, status.Idle, status.Errored} {
+	for _, valid := range []string{Submitted, status.Working, status.Waiting, status.Finished, status.Idle, status.Errored} {
 		writeStatus(valid)
 		got, ok := manager.Read("x")
-		if !ok || got != valid {
-			t.Fatalf("Read(%q) = %q, %v; want value, true", valid, got, ok)
+		if !ok || got.State != valid {
+			t.Fatalf("Read(%q) = %q, %v; want value, true", valid, got.State, ok)
 		}
 	}
 
 	writeStatus("working\n")
-	if got, ok := manager.Read("x"); !ok || got != status.Working {
-		t.Fatalf("trailing newline should trim to working, got %q, %v", got, ok)
+	if got, ok := manager.Read("x"); !ok || got.State != status.Working {
+		t.Fatalf("trailing newline should trim to working, got %q, %v", got.State, ok)
 	}
 
 	for _, invalid := range []string{"garbage", "", "dead"} {
 		writeStatus(invalid)
 		if got, ok := manager.Read("x"); ok {
-			t.Fatalf("Read(%q) accepted %q, want rejection", invalid, got)
+			t.Fatalf("Read(%q) accepted %q, want rejection", invalid, got.State)
 		}
 	}
 
 	if _, ok := manager.Read("no-such-session"); ok {
 		t.Fatal("missing file should not read ok")
+	}
+}
+
+// A send tells a new report from the one it read before by when the hooks
+// wrote it, so the time read back is the write's own.
+func TestReadReportsWhenTheHookWrote(t *testing.T) {
+	manager := NewManager(t.TempDir())
+	if err := os.MkdirAll(filepath.Dir(manager.StatusFile("x")), 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(manager.StatusFile("x"), []byte(Submitted), 0o644); err != nil {
+		t.Fatalf("write status: %v", err)
+	}
+	written := time.Date(2026, 12, 3, 18, 54, 55, 0, time.UTC)
+	if err := os.Chtimes(manager.StatusFile("x"), written, written); err != nil {
+		t.Fatalf("chtimes: %v", err)
+	}
+	got, ok := manager.Read("x")
+	if !ok || got.State != Submitted || !got.At.Equal(written) {
+		t.Fatalf("Read = %+v, %v; want %s written at %s", got, ok, Submitted, written)
+	}
+}
+
+// Only an event inside a turn proves the prompt before it started one: a
+// submit can still be turned away, and a session start runs no turn.
+func TestReportTurnStartedOnlyOnTurnEvents(t *testing.T) {
+	for state, want := range map[string]bool{
+		Submitted:       false,
+		status.Idle:     false,
+		status.Working:  true,
+		status.Waiting:  true,
+		status.Finished: true,
+		status.Errored:  true,
+	} {
+		if got := (Report{State: state}).TurnStarted(); got != want {
+			t.Fatalf("TurnStarted for %s = %v, want %v", state, got, want)
+		}
 	}
 }
 
@@ -340,19 +182,13 @@ func TestReviewRepoMailbox(t *testing.T) {
 		t.Fatal("no mailbox should exist yet")
 	}
 	path := manager.ReviewRepoFile("abc")
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte("  /repos/alpha\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	testenv.Must(t, os.WriteFile(path, []byte("  /repos/alpha\n"), 0o644))
 	root, found := manager.ReadReviewRepo("abc")
 	if !found || root != "/repos/alpha" {
 		t.Fatalf("read = %q, %v; want /repos/alpha, true", root, found)
 	}
-	if err := manager.RemoveReviewRepo("abc"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, manager.RemoveReviewRepo("abc"))
 	if _, found := manager.ReadReviewRepo("abc"); found {
 		t.Fatal("mailbox should be gone after removal")
 	}
@@ -364,27 +200,19 @@ func TestReviewBaseMailbox(t *testing.T) {
 		t.Fatal("no mailbox should exist yet")
 	}
 	path := manager.ReviewBaseFile("abc")
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte("  /repos/alpha\nmain\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	testenv.Must(t, os.WriteFile(path, []byte("  /repos/alpha\nmain\n"), 0o644))
 	root, ref, found := manager.ReadReviewBase("abc")
 	if !found || root != "/repos/alpha" || ref != "main" {
 		t.Fatalf("read = %q, %q, %v; want /repos/alpha, main, true", root, ref, found)
 	}
 	// A clear writes the root with an empty ref line.
-	if err := os.WriteFile(path, []byte("/repos/alpha\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(path, []byte("/repos/alpha\n"), 0o644))
 	root, ref, found = manager.ReadReviewBase("abc")
 	if !found || root != "/repos/alpha" || ref != "" {
 		t.Fatalf("cleared read = %q, %q, %v; want /repos/alpha, empty, true", root, ref, found)
 	}
-	if err := manager.RemoveReviewBase("abc"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, manager.RemoveReviewBase("abc"))
 	if _, _, found := manager.ReadReviewBase("abc"); found {
 		t.Fatal("mailbox should be gone after removal")
 	}
@@ -396,18 +224,12 @@ func TestReviewScopeMailbox(t *testing.T) {
 		t.Fatal("no mailbox should exist yet")
 	}
 	path := manager.ReviewScopeFile("abc")
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte("  last_commit\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	testenv.Must(t, os.WriteFile(path, []byte("  last_commit\n"), 0o644))
 	if scope, found := manager.ReadReviewScope("abc"); !found || scope != "last_commit" {
 		t.Fatalf("read = %q, %v; want last_commit, true", scope, found)
 	}
-	if err := manager.RemoveReviewScope("abc"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, manager.RemoveReviewScope("abc"))
 	if _, found := manager.ReadReviewScope("abc"); found {
 		t.Fatal("mailbox should be gone after removal")
 	}
@@ -431,13 +253,9 @@ func TestRemoveIdempotent(t *testing.T) {
 
 func TestRemoveAgentFilesDropsWhatLaunchesRecorded(t *testing.T) {
 	manager := NewManager(filepath.Join(t.TempDir(), "[config]"))
-	if err := os.MkdirAll(manager.Dir(), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(manager.Dir(), 0o755))
 	for _, path := range []string{manager.AgentFile("x"), manager.TelemetryFile("x", 0), manager.TelemetryFile("x", 42), manager.AgentFile("y"), manager.TelemetryFile("y", 0)} {
-		if err := os.WriteFile(path, []byte("1 0 /dev/ttys001\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, os.WriteFile(path, []byte("1 0 /dev/ttys001\n"), 0o644))
 	}
 	for range 2 {
 		if err := manager.RemoveAgentFiles("x"); err != nil {
@@ -735,61 +553,6 @@ func TestClaimedRequestReportsWhatWasClaimed(t *testing.T) {
 			}
 			if err := manager.ReleaseName("x"); err != nil {
 				t.Fatalf("ReleaseName: %v", err)
-			}
-		})
-	}
-}
-
-// Claude Code ends a failed turn with StopFailure instead of Stop, and the
-// prompt already wrote working. Every error type, a new one included, has
-// to leave errored behind or the session stays working.
-func TestStopFailureWritesErroredForEveryErrorType(t *testing.T) {
-	manager := NewManager(t.TempDir())
-	path, err := manager.WriteSettings("fail1234", "0", "")
-	if err != nil {
-		t.Fatalf("WriteSettings: %v", err)
-	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read settings: %v", err)
-	}
-	var parsed settingsFile
-	if err := json.Unmarshal(raw, &parsed); err != nil {
-		t.Fatalf("settings is not valid JSON: %v", err)
-	}
-	for _, errorType := range []string{"authentication_failed", "billing_error", "rate_limit", "server_error", "max_output_tokens", "unknown", "some_future_error"} {
-		t.Run(errorType, func(t *testing.T) {
-			var commands []string
-			for _, matcher := range parsed.Hooks["StopFailure"] {
-				// Claude Code reads an empty or "*" matcher as every value and anything else as a regex
-				if matcher.Matcher != "" && matcher.Matcher != "*" && !regexp.MustCompile("^(?:"+matcher.Matcher+")$").MatchString(errorType) {
-					continue
-				}
-				for _, hook := range matcher.Hooks {
-					commands = append(commands, hook.Command)
-				}
-			}
-			if len(commands) != 1 {
-				t.Fatalf("StopFailure %s runs %d hooks, want 1", errorType, len(commands))
-			}
-			if !strings.Contains(hookScript(t, commands[0]), stateWrite(status.Errored)) {
-				t.Fatalf("StopFailure %s command = %q, want an %s write", errorType, commands[0], status.Errored)
-			}
-			if runtime.GOOS == "windows" {
-				return
-			}
-			statusFile := manager.StatusFile("fail1234")
-			if err := os.WriteFile(statusFile, []byte(status.Working), 0o644); err != nil {
-				t.Fatalf("seed working: %v", err)
-			}
-			cmd := exec.Command("sh", "-c", commands[0])
-			cmd.Env = append(os.Environ(), EnvStatusFile+"="+statusFile)
-			cmd.Stdin = strings.NewReader(`{"hook_event_name":"StopFailure","error":"` + errorType + `"}`)
-			if out, err := cmd.CombinedOutput(); err != nil {
-				t.Fatalf("run StopFailure hook: %v: %s", err, out)
-			}
-			if got, ok := manager.Read("fail1234"); !ok || got != status.Errored {
-				t.Fatalf("status after StopFailure %s = %q, %v, want %s", errorType, got, ok, status.Errored)
 			}
 		})
 	}

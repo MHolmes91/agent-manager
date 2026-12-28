@@ -4,6 +4,8 @@ import (
 	uiframe "github.com/YoanWai/agent-manager/internal/ui/frame"
 	"strings"
 
+	"github.com/YoanWai/agent-manager/internal/config"
+	"github.com/YoanWai/agent-manager/internal/crashreport"
 	"github.com/YoanWai/agent-manager/internal/keybind"
 	"github.com/YoanWai/agent-manager/internal/systheme"
 	uionboarding "github.com/YoanWai/agent-manager/internal/ui/onboarding"
@@ -25,7 +27,7 @@ func (m *Model) setupSurface() (*uionboarding.Surface, bool) {
 func (m *Model) setupOpen() bool { _, ok := m.setupSurface(); return ok }
 
 func (m *Model) openSetup(firstRun bool) tea.Cmd {
-	m.push(uionboarding.NewSurface(onboardingRoot{m}, m.services.cfg.AgentToolNames(), m.setupChoices(), firstRun))
+	m.push(uionboarding.NewSurface(onboardingRoot{m}, m.services.cfg.CLINames(), m.setupChoices(), firstRun))
 	if firstRun {
 		return nil
 	}
@@ -42,11 +44,12 @@ func (m *Model) setupChoices() uionboarding.Choices {
 	cache := m.settings.Cache
 	flag := func(key string) bool { return uisettings.FlagOn(key, cache.Value(key)) }
 	return uionboarding.Choices{
-		Hidden:      uipersist.Tools(m.services.cfg).KnownHidden(cache.Hidden()),
-		FullLayout:  flag(uisettings.SessionLayoutSetting),
-		Comfortable: flag(uisettings.ListDensitySetting),
-		Theme:       uitheme.Palettes[uitheme.Index(cache.Value(uisettings.ThemeSetting))].Name,
-		ThemeAuto:   flag(uisettings.ThemeAutoSetting),
+		Hidden:       uipersist.Tools(m.services.cfg).KnownHidden(cache.Hidden()),
+		FullLayout:   flag(uisettings.SessionLayoutSetting),
+		Comfortable:  flag(uisettings.ListDensitySetting),
+		Theme:        uitheme.Palettes[uitheme.Index(cache.Value(uisettings.ThemeSetting))].Name,
+		ThemeAuto:    flag(uisettings.ThemeAutoSetting),
+		CrashReports: flag(uisettings.CrashReportsSetting),
 	}
 }
 
@@ -55,11 +58,11 @@ func (m *Model) setupProbeCmd() tea.Cmd {
 	if !ok {
 		return nil
 	}
-	commands := make(map[string]string)
-	for _, name := range m.services.cfg.AgentToolNames() {
-		commands[name] = m.services.cfg.Tools[name].Command
+	supported := make(map[string]config.CLI)
+	for _, name := range m.services.cfg.CLINames() {
+		supported[name] = m.services.cfg.CLIs[name]
 	}
-	m.enqueueEffect(onboardingruntime.ProbeRequest{Target: setup.ID(), Commands: commands}, 0, false)
+	m.enqueueEffect(onboardingruntime.ProbeRequest{Target: setup.ID(), CLIs: supported}, 0, false)
 	return m.nextEffectCmd()
 }
 
@@ -146,6 +149,7 @@ func (m *Model) saveSetup(choices uionboarding.Choices) tea.Cmd {
 	d.ShowTools(uipersist.Tools(m.services.cfg), m.settings.Cache.Value(uisettings.DefaultToolSetting))
 	d.FullLayout, d.ComfortableRows = choices.FullLayout, choices.Comfortable
 	d.ThemeAuto, d.ManualTheme = choices.ThemeAuto, choices.Theme
+	d.CrashReports = choices.CrashReports
 	setup, _ := m.setupSurface()
 	d.ShowTheme(setup.Palette(choices, uitheme.Current().Name))
 	m.applySettingsPrefs(&d)
@@ -168,7 +172,7 @@ func (m *Model) setupKeys() uionboarding.Keys {
 		if len(keys) == 0 {
 			return ""
 		}
-		return keybind.Keys(keys[0]).Text("", m.prefs.glyphMode.Effective() == presentation.GlyphModeAdvanced)
+		return keybind.Keys(keys[0]).Text("", m.prefs.glyphMode.Effective() != presentation.GlyphModeBasic)
 	}
 	list := m.services.listKeys
 	enter, detach := first(list, keybind.Open), first(m.services.keys, keybind.Detach)
@@ -194,6 +198,17 @@ func (m *Model) setupKeys() uionboarding.Keys {
 	return keys
 }
 
+func crashOverride() string {
+	on, set := crashreport.EnvOverride()
+	if !set {
+		return ""
+	}
+	if on {
+		return "on"
+	}
+	return "off"
+}
+
 // setupMargin is the footer's inset when the setup's content is narrower.
 const setupMargin = 4
 
@@ -203,7 +218,7 @@ const setupMargin = 4
 func (m *Model) viewSetup(setup *uionboarding.Surface) string {
 	if setup.Leaving() {
 		return m.confirmCard("Leave setup", "Leave the setup?",
-			"What you set so far stays. The first-run setup row in Settings brings it back.", false, "leave")
+			"What you set so far stays. The first-run setup row in Settings > About / help brings it back.", false, "leave")
 	}
 	width, height := m.layout.width, m.layout.height
 	foot := uiframe.PaintInline(setup.Hints(m.prefs.glyphMode), max(width-2*setupMargin, 1), uiframe.LiveCap(m.prefs.glyphMode))
@@ -217,6 +232,8 @@ func (m *Model) viewSetup(setup *uionboarding.Surface) string {
 		Keys:      m.setupKeys(),
 		Status:    m.statusRow(),
 		Preview:   m.setupPreview,
+
+		CrashOverride: crashOverride(),
 	})
 	indent := strings.Repeat(" ", frame.Left)
 	lines := make([]string, 0, height)

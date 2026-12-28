@@ -72,7 +72,7 @@ func (m *Model) resizeKeys() keybind.Table {
 
 // resizeGlyph is the resize key as the gesture's own table spells it.
 func (m *Model) resizeGlyph() string {
-	advanced := m.prefs.glyphMode.Effective() == presentation.GlyphModeAdvanced
+	advanced := m.prefs.glyphMode.Effective() != presentation.GlyphModeBasic
 	return presentation.KeyLabel(m.prefs.glyphMode, m.resizeKeys().Binding(keybind.Resize).Text("/", advanced))
 }
 
@@ -80,7 +80,7 @@ func (m *Model) resizeGlyph() string {
 // costs a tool, the effect lane a pin rides, and the ratio save it starts.
 type paneSizing struct{ *Model }
 
-func (r paneSizing) FitsHeight(tool string) bool { return r.services.cfg.Tools[tool].FitsHeight }
+func (r paneSizing) FitsHeight(tool string) bool { return r.services.cfg.CLIs[tool].FitsHeight }
 
 func (r paneSizing) Queue(request uigeometrypanes.Resize) { r.queueGeometry(request) }
 

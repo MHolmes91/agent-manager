@@ -43,9 +43,9 @@
 
 > 本文是英文 [README](README.md) 的翻译。两者不一致时，以英文版为准。
 
-Claude Code、Codex、OpenCode、Grok、Gemini CLI、Antigravity CLI、Pi、Command Code、Hermes Agent、Muse Code、Oh My Pi 和 Cursor CLI 可以并排运行。每个工具都运行在自己的持久 tmux 会话中。
+Claude Code、Codex、OpenCode、Grok、Gemini CLI、Antigravity CLI、Pi、Command Code、Hermes Agent、Muse Code、Oh My Pi 和 Cursor CLI 可以并排运行。每个 CLI 都运行在自己的持久 tmux 会话中。
 
-agent-manager 是你已有 CLI 之上的一层薄壳。每个会话启动的都是你本机安装的原版工具：你的登录、订阅、配置文件、MCP 服务器，以及工具自带的所有功能都原样保留，和在普通终端里运行完全一样。
+agent-manager 是你已有 CLI 之上的一层薄壳。每个会话启动的都是你本机安装的原版 CLI：你的登录、订阅、配置文件、MCP 服务器，以及 CLI 自带的所有功能都原样保留，和在普通终端里运行完全一样。
 
 不用再在一堆终端标签页里找哪个智能体做完了、哪个卡住了。所有会话都显示在同一个列表里，带实时状态，并按项目树分组，可以折叠和排序。无需进入会话就能回复任何一个：`space` 把提示词直接发到会话的面板，或在选中的分组里启动一个新智能体。已退出的会话按 `v` 就能在原来的对话上恢复。`ctrl+r` 打开智能体改动的完整文件 diff，带语法高亮。你在代码行上留下的评论，按 `C` 后会合成一条审查提示发回智能体的面板。
 
@@ -55,7 +55,7 @@ agent-manager 是你已有 CLI 之上的一层薄壳。每个会话启动的都�
 
 ![Advanced 模式几何符号下的鼠标演示：滚轮移动光标，单击聚焦和离开会话，拖动 ⠿ 手柄排序，[…] 打开行操作](docs/demo-mouse.gif)
 
-和智能体一起用的工具也在同一个列表里：`T` 在选中的智能体或分组下打开一个 shell，用来构建、跑 Git 和临时命令。智能体可以启动另一个智能体、给它发消息，并等待它完成：每个支持 MCP 的会话在启动时都带有这些工具。
+和智能体一起用的工具也在同一个列表里：`t` 在选中的智能体或分组下打开一个 shell，用来构建、跑 Git 和临时命令。
 
 在设置里保存命名的指令，然后在新建会话表单、快速提示、聚焦的会话、`spawn --saved`、`send --saved` 或 `create_session` 中复用。详见 [Saved prompts](docs/usage.md#saved-prompts)。
 
@@ -63,7 +63,41 @@ agent-manager 是你已有 CLI 之上的一层薄壳。每个会话启动的都�
 
 **跳转到：** [安装](#安装) · [使用](#使用) · [按键](docs/usage.md#keys) · [Diff 审查](docs/usage.md#diff-review) · [配置](docs/configuration.md) · [文档站](https://agent-manager.dev/docs/)
 
-## 支持的工具
+## 智能体协同工作
+
+智能体之间可以互相交接任务，也可以跨 CLI。直接用自然语言说就行，例如"启动一个 Codex 智能体，在独立的 worktree 里修复登录问题，等它完成后审查它的 diff"。每个支持 MCP 的 CLI 启动时就带有这些工具，同样的命令也可以在用 `t` 打开的终端里使用，请先进入项目的 Git 仓库：
+
+```bash
+agent-manager spawn --tool codex --name api-login-fix --worktree --prompt "Fix the token expiry check in the login API"
+agent-manager send <session-id> "Add a test for the expired token too"
+agent-manager wait <session-id> --timeout 5m
+```
+
+- **交接任务。** `spawn` 启动另一个智能体 处理它自己的任务。`send` 会把消息排队，等对方空闲后再输入，因此不会落在审批提示上。
+- **等待结果。** `wait` 在对方停止工作、需要回答或等待超时时返回。
+- **共享任务列表。** 智能体通过 `agent-manager task` 创建、认领和完成任务。任务可以依赖其他任务，并且只能由一个智能体认领。
+- **共用同一个检出目录。** `agent-manager reserve` 会登记智能体即将编辑的文件，并报告与其他智能体登记的冲突。它仅供参考，不会阻止任何编辑。参见 [File reservations](docs/usage.md#file-reservations)。
+
+默认情况下，智能体只在你要求时才会协作。在设置中的 **coordination** 一行可以让它们主动协作。参见 [Spawning and steering other agents](docs/usage.md#spawning-and-steering-other-agents)。
+
+## 多个账号与订阅
+
+每个会话都使用对应 CLI 已有的登录，因此你的 Claude、ChatGPT 和其他订阅可以并行使用。要同时运行同一个 CLI 的两个账号（例如工作和个人账号），用环境配置给第二个账号单独的配置目录：
+
+```bash
+mkdir -p ~/.claude-work ~/.codex-work
+agent-manager env set claude-work CLAUDE_CONFIG_DIR="$HOME/.claude-work"
+agent-manager env set codex-work CODEX_HOME="$HOME/.codex-work"
+agent-manager spawn --tool claude --env claude-work
+```
+
+在该会话中登录一次，之后使用这个配置的所有会话都会使用该账号。可以在 `n` 表单中选择配置，也可以把它设为分组的默认值，让分组中的新会话从它开始。参见 [Environment profiles](docs/usage.md#environment-profiles)。
+
+请只使用属于你自己的账号，并先查看各厂商的条款，因为有些厂商只允许每人一个账号。
+
+即将推出：在界面中添加和切换账号（[#1324](https://github.com/wainmann/agent-manager/issues/1324)）。
+
+## 支持的 CLI
 
 状态检测支持 **Claude Code**、**OpenCode**、**Codex**、**Grok Build**、**Gemini CLI**、**Antigravity CLI**、**Pi**、**Command Code**、**Hermes Agent**、**Muse Code**、**Oh My Pi** 和 **Cursor CLI**。每个工具的启动、恢复、分叉和状态规则都内置在二进制文件中（Hermes、Antigravity、Oh My Pi 和 Cursor CLI 不支持分叉），所以升级一次就能拿到所有工具的最新规则（见 [Configuration](docs/configuration.md#agent-clis)）。想支持列表外的 CLI，请提交 [功能请求](https://github.com/wainmann/agent-manager/issues/new/choose)。
 
@@ -95,6 +129,11 @@ scoop bucket add yoanwai https://github.com/YoanWai/scoop-bucket
 scoop install yoanwai/agent-manager
 ```
 
+```powershell
+# winget（Windows）
+winget install --id YoanWai.AgentManager -e
+```
+
 各平台的预编译二进制文件见 [Releases](https://github.com/wainmann/agent-manager/releases)。依赖、校验下载、更新和卸载见 [docs/install.md](docs/install.md)。
 
 ## 使用
@@ -111,7 +150,7 @@ agent-manager
 
 | 按键 | 作用 |
 |-----|--------|
-| `n` | 新建会话（名称、工具、该工具提供的模型、推理强度和 profile、环境配置、目录、可选的初始提示词、分组） |
+| `n` | 新建会话（名称、CLI、该 CLI 提供的模型、推理强度和 profile、环境配置、目录、可选的初始提示词、分组） |
 | `space` | 快速提示模式：回复选中的会话，或在选中的分组里启动智能体 |
 | `enter` | 原地聚焦会话；按键发给智能体，列表保持可见 |
 | 单击 / 双击 | 从行或预览聚焦会话 / 折叠或展开分组。全屏布局中单击选中，双击聚焦 |
@@ -121,8 +160,8 @@ agent-manager
 | `→` / `←` | 进入和退出：`→` 聚焦会话或展开分组，`←` 折叠分组，或在聚焦智能体的提示词开头处返回列表。可以在设置里关闭这对按键 |
 | `ctrl+r` | 以完整文件 diff 审查会话的改动；`c` 评论一行，`C` 发送一轮编号的审查，已发送的评论会保留并显示为未处理或已处理 |
 | `x` / `v` | 结束会话以释放内存 / 在原对话上恢复 |
-| `R` | 以空上下文重启会话：名称、分组、目录和工具不变，对话重新开始 |
-| `s` | 设置（默认工具、主题或跟随系统明暗模式、列表密度、鼠标、审查布局、桌面通知、编辑器、按键绑定） |
+| `R` | 以空上下文重启会话：名称、分组、目录和 CLI 不变，对话重新开始 |
+| `s` | 设置（默认 CLI、主题或跟随系统明暗模式、列表密度、鼠标、审查布局、桌面通知、编辑器、按键绑定） |
 | `?` | 当前界面的按键表；审查界面只显示审查相关的绑定 |
 
 会话可以在独立的 git worktree 中启动（`<repo>-worktrees/<name>`，分支 `am/<name>`）。在 `n` 表单中切换，快速提示模式中按 `ctrl+t`，或在设置里设为默认。

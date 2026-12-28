@@ -2,8 +2,6 @@ package ui
 
 import (
 	"fmt"
-	uirelease "github.com/YoanWai/agent-manager/internal/ui/notices/release"
-	uilifecycle "github.com/YoanWai/agent-manager/internal/ui/session/lifecycle"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,8 +9,14 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/YoanWai/agent-manager/clis"
+	"github.com/YoanWai/agent-manager/internal/keybind/keybindtest"
+	uirelease "github.com/YoanWai/agent-manager/internal/ui/notices/release"
+	uilifecycle "github.com/YoanWai/agent-manager/internal/ui/session/lifecycle"
 
 	"github.com/YoanWai/agent-manager/internal/config"
 	"github.com/YoanWai/agent-manager/internal/execution"
@@ -31,6 +35,8 @@ import (
 	uilaunch "github.com/YoanWai/agent-manager/internal/ui/spawn/launch"
 	uiworkspace "github.com/YoanWai/agent-manager/internal/ui/workspace"
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // buildModel gives the test a model on a tmux server and store of its own,
@@ -96,14 +102,28 @@ func openTestStore(t *testing.T, path string) *store.Store {
 	return st
 }
 
+var shippedConfig = sync.OnceValues(clis.Default)
+
+func shippedCLI(t *testing.T, name string) config.CLI {
+	t.Helper()
+	cfg, err := shippedConfig()
+	testenv.Must(t, err)
+	cli, ok := cfg.CLIs[name]
+	if !ok {
+		t.Fatalf("no built-in CLI named %q", name)
+	}
+	return cli
+}
+
 func buildModelWithStorePath(t *testing.T, dbPath string) *Model {
 	t.Helper()
 	if _, err := exec.LookPath(tmux.Binary); err != nil {
 		t.Skip(tmux.Binary + " not installed")
 	}
+	claude := shippedCLI(t, "claude")
 	cfg := config.Config{
-		Tools: map[string]config.Tool{
-			"claude": {Command: "cat", DefaultStatus: status.Idle},
+		CLIs: map[string]config.CLI{
+			"claude": {Command: "cat", DefaultStatus: status.Idle, Adapter: config.Adapter{MCP: claude.MCP}},
 			// Parks the terminal cursor below its footer and paints the
 			// composer's caret itself, so the arrow step reads the
 			// placeholder instead of the cursor cell.
@@ -115,7 +135,7 @@ func buildModelWithStorePath(t *testing.T, dbPath string) *Model {
 			},
 			"claude-hooked": {
 				Command:        `sh -c 'exec cat' --`,
-				StatusSource:   "claude-hooks",
+				Adapter:        config.Adapter{StatusHooks: claude.StatusHooks},
 				DefaultStatus:  status.Idle,
 				ActivityCutoff: "(?m)^❯",
 				TurnEnd:        `^[✻✳✶✽✢·✦✧+*] \S+ for \d.*$`,
@@ -125,13 +145,6 @@ func buildModelWithStorePath(t *testing.T, dbPath string) *Model {
 					{State: status.Waiting, Pattern: "Enter to confirm"},
 					{State: status.Errored, Pattern: `(?im)^\s*error:`},
 				},
-			},
-			// The terminal tab, carrying no command and the shell flag, the
-			// way the generated config ships it.
-			"terminal": {
-				Shell:         true,
-				DefaultStatus: status.Idle,
-				InputPrefix:   `(?m)^\s*(?:(?:\S+\s+){0,3}[❯>$#›»→%➜]|PS [^\n>]*>)\s`,
 			},
 			// Shows every control character it is sent as ^X, with the tty
 			// flow and line-editing keys turned off so ctrl+q and ctrl+r
@@ -211,16 +224,23 @@ func buildModelWithStorePath(t *testing.T, dbPath string) *Model {
 				DefaultStatus: status.Idle,
 			},
 		},
+		// The terminal tab, carrying no command, the way the binary ships it.
+		Tools: map[string]config.Tool{
+			"terminal": {
+				DefaultStatus: status.Idle,
+				InputPrefix:   `(?m)^\s*(?:(?:\S+\s+){0,3}[❯>$#›»→%➜]|PS [^\n>]*>)\s`,
+			},
+		},
 	}
 	// Windows has no cat or sh: the tools run the test binary's stand-ins.
 	if runtime.GOOS == "windows" {
 		for _, name := range testfixture.Tools() {
-			tool, ok := cfg.Tools[name]
+			tool, ok := cfg.CLIs[name]
 			if !ok {
 				continue
 			}
 			tool.Command = testfixture.Command(name)
-			cfg.Tools[name] = tool
+			cfg.CLIs[name] = tool
 		}
 	}
 	st := openTestStore(t, dbPath)
@@ -514,16 +534,10 @@ func requireSpawned(t *testing.T, m *Model, name string) {
 // "<name>-worktrees" tree is cleaned up with it.
 func seedRepo(t *testing.T) string {
 	t.Helper()
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	dir := filepath.Join(t.TempDir(), "repo")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "seed.txt"), []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(dir, 0o755))
+	testenv.Must(t, os.WriteFile(filepath.Join(dir, "seed.txt"), []byte("x"), 0o644))
 	for _, args := range [][]string{
 		{"init", "-b", "main"},
 		{"config", "user.email", "test@test"},
@@ -623,7 +637,7 @@ func createSessionOn(t *testing.T, m *Model, name, tool, dir string) {
 	m.form().SetName(name)
 	m.form().SetDir(dir)
 	picked := false
-	for i, candidate := range m.services.cfg.AgentToolNames() {
+	for i, candidate := range m.services.cfg.CLINames() {
 		if candidate == tool {
 			setFormTool(m, i)
 			picked = true
@@ -679,13 +693,14 @@ func (m *Model) spawnSession(toolName, name, dir, group, prompt string, autoName
 // box to click.
 func waitForPreview(t *testing.T, m *Model) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for !paneBooted(m.workspace.preview) {
-		if time.Now().After(deadline) {
-			t.Fatal("the selected pane never drew")
+	if !testenv.WaitFor(10*time.Second, func() bool {
+		if paneBooted(m.workspace.preview) {
+			return true
 		}
-		time.Sleep(50 * time.Millisecond)
 		m.applyCmd(t, m.refreshCmd())
+		return false
+	}) {
+		t.Fatal("the selected pane never drew")
 	}
 }
 
@@ -694,20 +709,17 @@ func waitForPreview(t *testing.T, m *Model) {
 // before the child has exec'd the program it was asked for.
 func waitForPaneChild(t *testing.T, m *Model, sessID, name string) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
 	var children []string
-	for time.Now().Before(deadline) {
-		if pid, err := m.services.tmux.PanePID(sessID); err == nil {
-			children = sysstat.Trees([]int{pid})[pid].Children
-			for _, child := range children {
-				if filepath.Base(child) == name {
-					return
-				}
-			}
+	if !testenv.WaitFor(10*time.Second, func() bool {
+		pid, err := m.services.tmux.PanePID(sessID)
+		if err != nil {
+			return false
 		}
-		time.Sleep(50 * time.Millisecond)
+		children = sysstat.Trees([]int{pid})[pid].Children
+		return slices.ContainsFunc(children, func(child string) bool { return filepath.Base(child) == name })
+	}) {
+		t.Fatalf("pane never ran %s; children = %v", name, children)
 	}
-	t.Fatalf("pane never ran %s; children = %v", name, children)
 }
 
 // readyCat returns the wait for tool's cat to read the pane. On Windows the
@@ -724,9 +736,9 @@ func readyCat(t *testing.T, m *Model, tool string, catArgs ...string) (wait func
 		}
 	}
 	ready := filepath.Join(t.TempDir(), "ready")
-	definition := m.services.cfg.Tools[tool]
+	definition := m.services.cfg.CLIs[tool]
 	definition.Command = strings.Join(append([]string{testfixture.ModeCommand("cat-ready"), tmux.ShellQuote(ready)}, catArgs...), " ")
-	m.services.cfg.Tools[tool] = definition
+	m.services.cfg.CLIs[tool] = definition
 	return func(string) {
 		t.Helper()
 		testfixture.WaitForReady(t, ready)
@@ -760,29 +772,8 @@ func reloadModel(t *testing.T, m *Model) *Model {
 // read, the way the keys Settings stored would.
 func useSessionKeys(t *testing.T, m *Model, detach, review, editor []string) {
 	t.Helper()
-	m.services.keys = sessionOf(t, detach, review, editor)
+	m.services.keys = keybindtest.Session(t, detach, review, editor)
 	m.services.tmux.SetSessionKeys(m.services.keys)
-}
-
-func sessionOf(t *testing.T, detach, review, editor []string) keybind.Table {
-	t.Helper()
-	return keybind.DefaultSession().
-		With(keybind.Detach, bindingOf(t, detach...)).
-		With(keybind.Review, bindingOf(t, review...)).
-		With(keybind.Editor, bindingOf(t, editor...))
-}
-
-func bindingOf(t *testing.T, specs ...string) keybind.Binding {
-	t.Helper()
-	keys := make([]keybind.Key, 0, len(specs))
-	for _, spec := range specs {
-		key, err := keybind.Parse(spec)
-		if err != nil {
-			t.Fatalf("Parse(%q): %v", spec, err)
-		}
-		keys = append(keys, key)
-	}
-	return keybind.Keys(keys...)
 }
 
 func railMouse(t *testing.T, m *Model, name string, action tea.MouseAction, button tea.MouseButton) *Model {
@@ -916,17 +907,6 @@ func (m *Model) foregroundTestCmd(t *testing.T, cmd tea.Cmd) tea.Cmd {
 		t.Fatalf("expected one foreground message, got %d", len(messages))
 	}
 	return func() tea.Msg { return messages[0] }
-}
-
-func gitOutput(t *testing.T, dir string, args ...string) string {
-	t.Helper()
-	cmd := exec.Command("git", args...)
-	cmd.Dir = dir
-	out, err := cmd.Output()
-	if err != nil {
-		t.Fatalf("git %v: %v", args, err)
-	}
-	return strings.TrimSpace(string(out))
 }
 
 // savedListOpen reports the saved prompts list on the surface stack.
